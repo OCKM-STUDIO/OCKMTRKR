@@ -1,0 +1,51 @@
+#define TRACKER_TEST_MAIN
+#include "../src/main.mm"
+#include <cassert>
+int main(){@autoreleasepool {
+    [NSApplication sharedApplication];testMode=true;
+    TrackerView* v=[[TrackerView alloc]initWithFrame:NSMakeRect(0,0,1000,840)];
+    assert([v createSynthAtSlot:4]);[v buildSynthWindow];[v syncSynthControls];
+    auto category=[&](int c){[v->synthCategory selectItemAtIndex:c];[v synthCategoryChanged:v->synthCategory];};
+    auto choose=[&](int model){NSInteger i=[v->synthModel indexOfItemWithRepresentedObject:@(model)];assert(i>=0);[v->synthModel selectItemAtIndex:i];[v synthChanged:v->synthModel];};
+    NSDictionary* original=[v project];v->changed=NO;
+    category(FMMetallic);assert([[v project]isEqual:original]&&!v->changed);assert(v->synthModel.selectedItem.representedObject==nil);
+    // Moving a slider while browsing another family must keep the active model.
+    int initial=v->synthPatches[4].model;v->synthSliders[0].integerValue=73;[v synthChanged:v->synthSliders[0]];assert(v->synthPatches[4].model==initial&&v->synthPatches[4].timbre==73);
+    choose(25);assert(v->synthPatches[4].model==25);assert([v->synthTimbreHelp.stringValue containsString:@"Modulation amount"]);
+    // Every filtered row resolves to its original saved DSP model ID.
+    for(int model=0;model<SynthModels;model++){
+        category(synthModelInfo[model].category);choose(model);assert(v->synthPatches[4].model==model);
+        assert([v->synthTimbreHelp.stringValue isEqual:@(synthModelInfo[model].timbre)]);
+        assert([v->synthColourHelp.stringValue isEqual:@(synthModelInfo[model].colour)]);
+        assert([v->synthSliders[0].toolTip isEqual:v->synthTimbreHelp.stringValue]);
+    }
+    // Test preferences in an isolated disposable domain, never the user's favourites.
+    NSString* domain=[@"local.ockm.synth-browser-test." stringByAppendingString:NSUUID.UUID.UUIDString];
+    v->synthPreferences=[[NSUserDefaults alloc]initWithSuiteName:domain];[v loadSynthFavourites];assert(v->synthFavourites.count==0);
+    NSDictionary* beforeStars=[v project];v->changed=NO;category(FavouriteModels);assert(!v->synthModel.enabled);
+    [v toggleSynthFavourite:nil];assert(v->synthModel.enabled&&v->synthModel.numberOfItems==1);assert([v->synthModel.selectedItem.representedObject intValue]==46);
+    assert([[v project]isEqual:beforeStars]&&!v->changed);
+    TrackerView* other=[[TrackerView alloc]initWithFrame:NSMakeRect(0,0,1000,840)];other->synthPreferences=[[NSUserDefaults alloc]initWithSuiteName:domain];[other loadSynthFavourites];assert([other->synthFavourites containsIndex:46]);
+    assert([other restoreProject:beforeStars]);assert([[other project]isEqual:beforeStars]);
+    [v toggleSynthFavourite:nil];assert(v->synthFavourites.count==0&&!v->synthModel.enabled&&v->synthPatches[4].model==46);
+    // Window shortcuts target the browser, not pattern/song commands.
+    auto key=[&](NSString* text,NSEventModifierFlags flags){return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:flags timestamp:0 windowNumber:v->synthWindow.windowNumber context:nil characters:text charactersIgnoringModifiers:text isARepeat:NO keyCode:0];};
+    assert([v->synthWindow performKeyEquivalent:key(@"F",NSEventModifierFlagCommand|NSEventModifierFlagShift)]);assert([v->synthFavourites containsIndex:46]);
+    assert([v->synthWindow performKeyEquivalent:key(@"1",NSEventModifierFlagCommand)]);assert(v->synthWindow.firstResponder==v->synthCategory);
+    assert([v->synthWindow performKeyEquivalent:key(@"2",NSEventModifierFlagCommand)]);assert(v->synthWindow.firstResponder==v->synthModel);
+    [v->synthPreferences setObject:@[@(-1),@47,@3,@3,@"bad",@1.5,@46] forKey:@"braidsFavouriteModels"];
+    [other loadSynthFavourites];assert(other->synthFavourites.count==2&&[other->synthFavourites containsIndex:3]&&[other->synthFavourites containsIndex:46]);
+    // The Plaits page is a catalogue. Choosing a model fills the slot with that engine and that model's own id.
+    int braidsModel=v->synthPatches[4].model;assert(braidsModel==46&&v->synthPatches[4].engine==BraidsEngine);
+    assert([v->synthWindow performKeyEquivalent:key(@"4",NSEventModifierFlagCommand)]);assert(v->synthPage==BraidsEngine&&v->synthPatches[4].model==46);
+    assert([v->synthWindow performKeyEquivalent:key(@"5",NSEventModifierFlagCommand)]);assert(v->synthPage==PlaitsEngine&&v->synthPatches[4].engine==BraidsEngine&&v->synthPatches[4].model==46);
+    NSInteger plaitsRow=[v->synthModel indexOfItemWithRepresentedObject:@8];assert(plaitsRow>=0);[v->synthModel selectItemAtIndex:plaitsRow];[v synthChanged:v->synthModel];
+    assert(v->synthPatches[4].engine==PlaitsEngine&&v->synthPatches[4].model==8);assert([v->names[4] containsString:@"Virtual analog"]);assert([v->synthSliders[0].accessibilityLabel isEqual:@"Harmonics"]);
+    auto coded=[&](NSString* text,unsigned short code,NSEventModifierFlags flags){return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:flags timestamp:0 windowNumber:v->synthWindow.windowNumber context:nil characters:text charactersIgnoringModifiers:text isARepeat:NO keyCode:code];};
+    assert([v->synthWindow performKeyEquivalent:coded(@"$",21,NSEventModifierFlagCommand|NSEventModifierFlagShift)]);assert(v->synthPatches[4].engine==BraidsEngine&&v->synthPatches[4].model==1);
+    assert([v->synthWindow performKeyEquivalent:coded(@"%",23,NSEventModifierFlagCommand|NSEventModifierFlagShift)]);assert(v->synthPatches[4].engine==PlaitsEngine&&v->synthPatches[4].model==0);
+    assert([v->synthWindow performKeyEquivalent:key(@"p",NSEventModifierFlagCommand)]);assert(v->synthPage==PlaitsEngine&&v->synthPatches[4].model==0);
+    [v->synthPreferences setObject:@[@(-1),@24,@8] forKey:@"plaitsFavouriteModels"];[other loadSynthFavourites];assert(other->plaitsFavourites.count==1&&[other->plaitsFavourites containsIndex:8]&&other->synthFavourites.count==2);
+    [v->synthPreferences removePersistentDomainForName:domain];[v->synthWindow close];[v shutdown];[other shutdown];
+    puts("PASS: all 47 stable model IDs, non-destructive category browsing, parameter help, isolated favourite persistence, empty favourites, project round-trip, keyboard focus/star shortcuts, Plaits page and engine switching");
+}return 0;}

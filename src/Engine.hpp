@@ -1,0 +1,223 @@
+#pragma once
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <vector>
+#include "AudioEffects.hpp"
+#include "SampleEditing.hpp"
+#include "BraidsSynth.hpp"
+#include "PlaitsSynth.hpp"
+#include <memory>
+
+namespace tracker {
+constexpr int Tracks=16, Instruments=48, Rows=32, Voices=64, NoteColumns=4, MaxPatterns=32, MaxSong=128;
+constexpr double Rate=48000;
+constexpr int MaxTrackLevel=400;
+enum Effect { NoEffect, Pan, Offset, Chance, LowPass, HighPass, DelaySend, Timbre, Colour, Slice };
+struct TrackMix { int level=100,pan=50; bool mute=false,solo=false; };
+struct Cell { int note=-1, velocity=100, instrument=-1, effect=NoEffect, value=0; };
+using PatternData = std::array<std::array<std::array<Cell,NoteColumns>,Tracks>,Rows>;
+struct Command {
+    enum Type { On, Off, Play, Stop, Panic, Edit, Tempo, Volume, Sustain, InstrumentEffects, DelayEffects, SynthParameters, Audition, Swing, TrackMixer, SongEntry, SongLength, PlaySong, CopyPattern, PatternLength } type;
+    int a=0,b=0,c=0,d=0,e=-1,f=0,g=0;
+    SynthPatch patch{};
+    int pattern=0,column=0;
+};
+// One producer (main/UI thread), one consumer (audio callback). Never blocks audio.
+class Engine {
+    struct Voice { int track=0,note=0,instrument=0; double pos=0,step=1; float gain=0,env=0,releaseRate=float(1./(.035*Rate)); bool active=false,releasing=false,held=false,sequence=false; uint64_t age=0; float left=1,right=1,targetLeft=1,targetRight=1; int filterOverride=-1; float cutoffOverride=1,sendOverride=-1,send=0; VoiceFilter filter{}; int timbreOverride=-1,colourOverride=-1,envelopeStage=0,auditionFrames=0; bool synth=false,releaseStarted=false; int column=0; bool sliced=false,sliceReverse=false; int sliceStart=0,sliceEnd=0,sliceLength=0,sliceFadeIn=0,sliceFadeOut=0; float sliceGain=1; };
+    std::array<Voice,Voices> voices{};
+    std::unique_ptr<BraidsVoice[]> synthVoices{new BraidsVoice[Voices]};
+    std::unique_ptr<PlaitsVoice[]> plaitsVoices{new PlaitsVoice[Voices]};
+    std::array<SynthPatch,Instruments> patches{};
+    std::array<float,Instruments> attackRates{},decayRates{},releaseRates{};
+    // Four-column pattern edits can enqueue 2048 cells at once. Keep headroom for undo/redo bursts.
+    std::unique_ptr<std::array<Command,16384>> queue{new std::array<Command,16384>{}};
+    std::atomic<unsigned> read{0},write{0};
+    std::unique_ptr<PatternData[]> patterns{new PatternData[MaxPatterns]};
+    std::array<int,MaxPatterns> patternLengths{};bool swingOdd=false;
+    std::array<int,MaxSong> song{};int songLength=1,activePattern=0,orderPosition=0;bool songMode=false,advancePattern=false;
+    double untilRow=0; int cursor=0,swing=50; float volume=.45f; uint64_t age=0;
+    std::array<InstrumentFX,Instruments> effects{};
+    std::array<float,Instruments> coefficients{};
+    DelaySettings delaySettings;StereoDelay delay;
+    std::array<TrackMix,Tracks> mixer{};
+    std::array<float,Tracks> mixGain{},mixLeft{},mixRight{};
+    bool anySolo=false;
+    bool sustain=false; uint32_t random=0x12345678;
+    void on(int track,int note,int velocity,int instrument,bool sequence=false,int effect=NoEffect,int value=0,int column=0) {
+        if(track<0||track>=Tracks||note<0||note>127||instrument<0||instrument>=Instruments||samples[instrument].empty()) return;
+        auto it=std::find_if(voices.begin(),voices.end(),[](auto& v){return !v.active;});
+        if(it==voices.end()) it=std::min_element(voices.begin(),voices.end(),[](auto&a,auto&b){return a.age<b.age;});
+        *it={track,note,instrument,0,std::pow(2.,(note-samples[instrument].root)/12.),velocity/127.f,0,float(1./(.035*Rate)),true,false,false,sequence,++age};
+        it->column=column;it->synth=samples[instrument].synth;
+        if(it->synth){auto slot=it-voices.begin();if(patches[instrument].engine==PlaitsEngine)plaitsVoices[slot].start(patches[instrument].model);else synthVoices[slot].start(patches[instrument].model);}
+        if(effect==Timbre)it->timbreOverride=value;
+        if(effect==Colour)it->colourOverride=value;
+        if(effect==Offset&&!it->synth)it->pos=(samples[instrument].pcm.size()/2)*std::clamp(value,0,99)/100.;
+        if(effect==Slice&&!it->synth&&!samples[instrument].slices.empty()){
+            const auto& regions=samples[instrument].slices;const auto& region=regions[std::clamp(value,1,(int)regions.size())-1];
+            it->sliced=true;it->sliceReverse=region.reverse;it->sliceStart=region.start;it->sliceEnd=region.end;it->sliceLength=region.end-region.start;it->sliceFadeIn=region.fadeIn;it->sliceFadeOut=region.fadeOut;it->sliceGain=region.gain;it->pos=0;
+        }
+        if(effect==Pan){it->left=std::min(1.f,(100-value)/50.f);it->right=std::min(1.f,value/50.f);}
+        it->targetLeft=it->left;it->targetRight=it->right;
+        const auto& fx=effects[instrument];int mode=fx.filter;float coefficient=coefficients[instrument];
+        if(effect==LowPass||effect==HighPass){mode=effect==LowPass?1:2;coefficient=filterCoefficient(value);it->filterOverride=mode;it->cutoffOverride=coefficient;}
+        if(effect==DelaySend)it->sendOverride=value/100.f;
+        it->send=it->sendOverride>=0?it->sendOverride:fx.send/100.f;
+        it->filter.prepare(mode,coefficient);
+        lastNote.store(note);
+    }
+    void automate(int track,int effect,int value,int column) {
+        if(effect!=Pan&&effect!=LowPass&&effect!=HighPass&&effect!=DelaySend&&effect!=Timbre&&effect!=Colour)return;
+        float coefficient=(effect==LowPass||effect==HighPass)?filterCoefficient(value):1;
+        for(auto& v:voices)if(v.active&&v.sequence&&v.track==track&&v.column==column){
+            if(effect==Pan){v.targetLeft=std::min(1.f,(100-value)/50.f);v.targetRight=std::min(1.f,value/50.f);}
+            if(effect==LowPass||effect==HighPass){v.filterOverride=effect==LowPass?1:2;v.cutoffOverride=coefficient;}
+            if(effect==DelaySend)v.sendOverride=value/100.f;
+            if(v.synth&&effect==Timbre)v.timbreOverride=value;
+            if(v.synth&&effect==Colour)v.colourOverride=value;
+        }
+    }
+    void command(const Command& c) {
+        switch(c.type) {
+        case Command::On: if(c.c) on(c.a,c.b,std::clamp(c.c,1,127),c.d); else off(c.b); break;
+        case Command::Off: off(c.b); break;
+        case Command::Audition: {auto before=age;on(c.a,c.b,100,c.d);if(age!=before)for(auto& v:voices)if(v.active&&v.age==age&&!v.sequence)v.auditionFrames=int(Rate*.6);break;}
+        case Command::SynthParameters: if(c.a>=0&&c.a<Instruments){patches[c.a]=clampPatch(c.patch);updateEnvelopeRates(c.a);}break;
+        case Command::PlaySong: songMode=true;orderPosition=std::clamp(c.b,0,songLength-1);activePattern=song[orderPosition];startPlayback(c.a);break;
+        case Command::Play: songMode=false;activePattern=std::clamp(c.b,0,MaxPatterns-1);startPlayback(c.a);break;
+        case Command::SongEntry: if(c.a>=0&&c.a<MaxSong)song[c.a]=std::clamp(c.b,0,MaxPatterns-1);break;
+        case Command::SongLength: songLength=std::clamp(c.a,1,MaxSong);orderPosition=std::min(orderPosition,songLength-1);break;
+        case Command::CopyPattern: if(c.a>=0&&c.a<MaxPatterns&&c.b>=0&&c.b<MaxPatterns){patterns[c.b]=patterns[c.a];patternLengths[c.b]=patternLengths[c.a];}break;
+        case Command::PatternLength: if(c.a>=0&&c.a<MaxPatterns){patternLengths[c.a]=std::clamp(c.b,1,Rows);if(c.a==activePattern&&cursor>=patternLengths[c.a]){cursor=0;advancePattern=true;}}break;
+        case Command::Stop: playing=false; [[fallthrough]];
+        case Command::Panic: resetVoices(); sustain=false; break;
+        case Command::Edit: if(c.a>=0&&c.a<Rows&&c.b>=0&&c.b<Tracks&&c.pattern>=0&&c.pattern<MaxPatterns&&c.column>=0&&c.column<NoteColumns) patterns[c.pattern][c.a][c.b][c.column]={std::clamp(c.c,-2,127),std::clamp(c.d,1,127),std::clamp(c.e,-1,Instruments-1),std::clamp(c.f,0,int(Slice)),std::clamp(c.g,0,c.f==Offset?99:c.f==Slice?MaxSlices:100)}; break;
+        case Command::TrackMixer: if(c.a>=0&&c.a<Tracks){
+            mixer[c.a]={std::clamp(c.b,0,MaxTrackLevel),std::clamp(c.c,0,100),c.d>0,c.e>0};
+            anySolo=std::any_of(mixer.begin(),mixer.end(),[](const auto& m){return m.solo;});
+        }break;
+        case Command::Swing: swing=std::clamp(c.a,50,75);break;
+        case Command::Tempo: bpm=std::clamp(c.a,40,240);delay.configure(delaySettings,bpm.load()); break;
+        case Command::Volume: volume=std::clamp(c.a,0,100)/100.f; break;
+        case Command::InstrumentEffects: if(c.a>=0&&c.a<Instruments){effects[c.a]={std::clamp(c.b,0,2),std::clamp(c.c,0,100),std::clamp(c.d,0,100)};coefficients[c.a]=filterCoefficient(effects[c.a].cutoff);}break;
+        case Command::DelayEffects: delaySettings={std::clamp(c.a,0,4),std::clamp(c.b,0,85),std::clamp(c.c,0,100)};delay.configure(delaySettings,bpm.load());break;
+        case Command::Sustain: sustain=c.a; if(!sustain) for(auto& v:voices) if(v.held&&!v.releasing){v.held=false;v.releasing=true;v.releaseRate=v.synth?releaseRates[v.instrument]:float(1./(.035*Rate));} break;
+        }
+    }
+    void off(int note) { for(auto& v:voices) if(v.active&&!v.releasing&&!v.sequence&&v.note==note&&(v.synth||!samples[v.instrument].oneShot)) {if(sustain) v.held=true; else {v.releasing=true;v.releaseRate=v.synth?releaseRates[v.instrument]:float(1./(.035*Rate));}} }
+void updateEnvelopeRates(int i){const auto& p=patches[i];attackRates[i]=1.f/(envelopeSeconds(p.attack)*Rate);decayRates[i]=(1-p.sustain/100.f)/(envelopeSeconds(p.decay)*Rate);releaseRates[i]=1.f/(envelopeSeconds(p.release)*Rate);}
+void startPlayback(int start){for(auto& v:voices)if(v.sequence)v.active=false;playing=true;cursor=std::clamp(start,0,patternLengths[activePattern]-1);swingOdd=cursor%2;untilRow=0;advancePattern=false;playingPattern=activePattern;songPosition=songMode?orderPosition:-1;}
+public:
+    // Call only with audio stopped. Drain queued controls before replacing the bank.
+    void installPatterns(const std::vector<PatternData>& bank,const std::vector<int>& lengths={}){float scratch[2];render(scratch,0);playing=false;resetVoices();for(int i=0;i<MaxPatterns;i++){patterns[i]=i<int(bank.size())?bank[i]:PatternData{};patternLengths[i]=i<int(lengths.size())?std::clamp(lengths[i],1,Rows):Rows;}advancePattern=false;}
+    Engine(){patternLengths.fill(Rows);mixGain.fill(1);mixLeft.fill(1);mixRight.fill(1);for(auto& meter:trackPeaks)meter.store(0);for(int i=0;i<Instruments;i++)updateEnvelopeRates(i);coefficients.fill(filterCoefficient(70));delay.configure(delaySettings,120);delay.clear();}
+    // Sample replacement is only allowed while the AudioUnit is stopped.
+    std::array<Sample,Instruments> samples;
+    std::atomic<bool> playing{false};
+    std::atomic<int> row{0},lastNote{-1},bpm{120},playingPattern{0},songPosition{-1};
+    std::atomic<float> peak{0};
+    std::array<std::atomic<float>,Tracks> trackPeaks{};
+    std::atomic<bool> overflow{false};
+    bool push(Command c) {
+        unsigned w=write.load(std::memory_order_relaxed),next=(w+1)%queue->size();
+        if(next==read.load(std::memory_order_acquire)){overflow=true; return false;}
+        (*queue)[w]=c;write.store(next,std::memory_order_release);return true;
+    }
+    void resetVoices() {for(auto& v:voices)v.active=false;delay.clear();for(auto& meter:trackPeaks)meter.store(0);}
+    void render(float* out,unsigned frames) {
+        if(overflow.exchange(false)){resetVoices();playing=false;read.store(write.load(std::memory_order_acquire));}
+        auto r=read.load(std::memory_order_relaxed),w=write.load(std::memory_order_acquire);
+        while(r!=w){command((*queue)[r]);r=(r+1)%queue->size();}read.store(r,std::memory_order_release);
+        float p=0;std::array<float,Tracks> meterPeaks{};
+        for(unsigned i=0;i<frames;i++) {
+            if(playing&&untilRow<=0) {
+                if(advancePattern){if(songMode){orderPosition=(orderPosition+1)%songLength;activePattern=song[orderPosition];}advancePattern=false;}
+                row=cursor;playingPattern=activePattern;songPosition=songMode?orderPosition:-1;
+                for(int t=0;t<Tracks;t++)for(int col=0;col<NoteColumns;col++) {
+                    const Cell& cell=patterns[activePattern][cursor][t][col];
+                    if(cell.note==-1){automate(t,cell.effect,cell.value,col);continue;}
+                    if(cell.note>=0&&cell.effect==Chance){random=random*1664525+1013904223;if(int(random%100)>=cell.value)continue;}
+                    // New notes choke only this sequencer lane, with a 2ms anti-click tail.
+                    for(auto& v:voices) if(v.active&&v.sequence&&v.track==t&&v.column==col){v.releasing=true;v.releaseStarted=false;v.releaseRate=cell.note==-2?(v.synth?releaseRates[v.instrument]:float(1./(.035*Rate))):float(1./(.002*Rate));}
+                    if(cell.note>=0)on(t,cell.note,cell.velocity,cell.instrument,true,cell.effect,cell.value,col);
+                }
+                untilRow+=Rate*60./bpm.load()/4.*(swingOdd?(100-swing)/50.:swing/50.);swingOdd=!swingOdd;cursor=(cursor+1)%patternLengths[activePattern];if(cursor==0)advancePattern=true;
+            }
+            if(playing)untilRow--;
+            float l=0,rch=0,sendL=0,sendR=0;
+            std::array<float,Tracks> dryL{},dryR{},echoL{},echoR{};
+            for(auto& v:voices) if(v.active) {
+                const Sample& sound=samples[v.instrument];const auto& pcm=sound.pcm; size_t n=pcm.size()/2;
+                if(!v.synth&&v.sliced){if(v.sliceLength<=0||v.pos>=v.sliceLength){v.active=false;continue;}}
+                else if(!v.synth&&v.pos>=n){v.active=false;continue;}
+                if(v.auditionFrames>0&&--v.auditionFrames==0){v.releasing=true;v.releaseRate=v.synth?releaseRates[v.instrument]:float(1./(.035*Rate));}
+                if(v.releasing){
+                    if(v.synth&&!v.releaseStarted){v.releaseRate*=v.env;v.releaseStarted=true;}
+                    v.env=std::max(0.f,v.env-v.releaseRate);
+                }else if(v.synth){
+                    const auto& patch=patches[v.instrument];float sustainLevel=patch.sustain/100.f;
+                    if(v.envelopeStage==0){v.env=std::min(1.f,v.env+attackRates[v.instrument]);if(v.env>=1)v.envelopeStage=1;}
+                    else if(v.envelopeStage==1){v.env=std::max(sustainLevel,v.env-decayRates[v.instrument]);if(v.env<=sustainLevel)v.envelopeStage=2;}
+                    else v.env+=(sustainLevel-v.env)*.002f;
+                }else v.env=std::min(1.f,v.env+float(1./(.002*Rate)));
+                v.left+=(v.targetLeft-v.left)*.002f;v.right+=(v.targetRight-v.right)*.002f;
+                float vl,vr;
+                if(v.synth){
+                    const auto& patch=patches[v.instrument];
+                    int timbre=v.timbreOverride>=0?v.timbreOverride:patch.timbre,colour=v.colourOverride>=0?v.colourOverride:patch.colour;
+                    float sample=patch.engine==PlaitsEngine?plaitsVoices[&v-voices.data()].next(v.note,patch.model,patch.harmonics,timbre,colour):synthVoices[&v-voices.data()].next(v.note,patch.model,timbre,colour);
+                    vl=sample*v.gain*v.env*v.left;vr=sample*v.gain*v.env*v.right;
+                }else if(v.sliced){
+                    const auto& source=sampleSource(sound);
+                    double read=v.sliceReverse?v.sliceEnd-v.pos:v.sliceStart+v.pos;read=std::clamp(read,(double)v.sliceStart,v.sliceEnd-1e-9);
+                    size_t last=size_t(v.sliceEnd-1),a=std::min(size_t(read),last),b=std::min(a+1,last);
+                    if(b*2+1>=source.size()){v.active=false;continue;}
+                    float frac=float(read-a),fade=1;int frame=int(v.pos);
+                    if(v.sliceFadeIn)fade*=std::min(1.f,frame/float(v.sliceFadeIn));if(v.sliceFadeOut)fade*=std::min(1.f,float(v.sliceLength-1-frame)/v.sliceFadeOut);
+                    float g=v.gain*v.env*v.sliceGain*fade*std::min(1.,(v.sliceLength-v.pos)/64.);
+                    vl=(source[a*2]*(1-frac)+source[b*2]*frac)*g*v.left;vr=(source[a*2+1]*(1-frac)+source[b*2+1]*frac)*g*v.right;
+                }else{
+                    size_t a=static_cast<size_t>(v.pos),b=std::min(a+1,n-1);float f=v.pos-a;
+                    float g=v.gain*v.env*std::min(1.,(n-v.pos)/64.);
+                    vl=(pcm[a*2]*(1-f)+pcm[b*2]*f)*g*v.left;vr=(pcm[a*2+1]*(1-f)+pcm[b*2+1]*f)*g*v.right;
+                }
+                const auto& fx=effects[v.instrument];
+                v.filter.process(vl,vr,v.filterOverride>=0?v.filterOverride:fx.filter,v.filterOverride>=0?v.cutoffOverride:coefficients[v.instrument]);
+                v.send+=((v.sendOverride>=0?v.sendOverride:fx.send/100.f)-v.send)*.002f;
+                dryL[v.track]+=vl;dryR[v.track]+=vr;echoL[v.track]+=vl*v.send;echoR[v.track]+=vr*v.send;
+                v.pos+=v.step;if((v.releasing||(v.synth&&v.envelopeStage==2&&patches[v.instrument].sustain==0))&&v.env<=0)v.active=false;
+            }
+            // Mixer operates after per-note FX, before the shared delay and master.
+            // Smooth each lane once per frame so multiple voices share its gain.
+            for(int t=0;t<Tracks;t++){
+                const auto& m=mixer[t];float target=(!m.mute&&(!anySolo||m.solo))?m.level/100.f:0.f;
+                auto smooth=[](float& value,float target){value+=(target-value)*.004f;if(std::abs(value-target)<.00001f)value=target;};
+                smooth(mixGain[t],target);smooth(mixLeft[t],std::min(1.f,(100-m.pan)/50.f));smooth(mixRight[t],std::min(1.f,m.pan/50.f));
+                float gl=mixGain[t]*mixLeft[t],gr=mixGain[t]*mixRight[t];
+                float tl=dryL[t]*gl,tr=dryR[t]*gr;l+=tl;rch+=tr;sendL+=echoL[t]*gl;sendR+=echoR[t]*gr;
+                meterPeaks[t]=std::max({meterPeaks[t],std::abs(tl),std::abs(tr)});
+            }
+            float wetL,wetR;delay.process(sendL,sendR,wetL,wetR);l+=wetL;rch+=wetR;
+            out[2*i]=std::tanh(l*volume);out[2*i+1]=std::tanh(rch*volume);
+            p=std::max({p,std::abs(out[2*i]),std::abs(out[2*i+1])});
+        }
+        peak=p;for(int t=0;t<Tracks;t++)trackPeaks[t].store(meterPeaks[t],std::memory_order_relaxed);
+    }
+};
+inline Sample demo(int track) {
+    Sample s;s.oneShot=(track==1||track==2);s.pcm.resize(static_cast<size_t>(Rate*(track==2?.15:1.8))*2);
+    uint32_t noise=12345;
+    for(size_t i=0;i<s.pcm.size()/2;i++) {
+        double t=i/Rate;float v;
+        noise=noise*1664525+1013904223;
+        if(track==1)v=std::sin(2*3.141592653589793*(48*t+10*(1-std::exp(-t*30))))*std::exp(-t*8);
+        else if(track==2)v=(int32_t(noise)/2147483648.f)*std::exp(-t*45)*.5;
+        else {double f=track==3?130.8128:261.6256;v=(std::sin(2*3.141592653589793*f*t)+.3*std::sin(2*3.141592653589793*f*2*t))*std::exp(-t*3)*.55;}
+        s.pcm[i*2]=s.pcm[i*2+1]=v;
+    }return s;
+}
+}

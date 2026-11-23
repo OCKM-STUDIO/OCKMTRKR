@@ -1,0 +1,20 @@
+// Synth-only keyboard accelerators leave the pattern editor's commands unchanged.
+@interface SynthWindow : EffectsWindow
+@property(weak) id synthTarget;
+@property(weak) NSView* categoryControl;
+@property(weak) NSView* modelControl;
+@property(weak) NSView* presetControl;
+@end
+@implementation SynthWindow
+-(BOOL)performKeyEquivalent:(NSEvent*)event {
+    if(event.modifierFlags&NSEventModifierFlagCommand){NSString* key=event.charactersIgnoringModifiers.lowercaseString;BOOL shift=(event.modifierFlags&NSEventModifierFlagShift)!=0;
+        if([key isEqual:@"1"]||[key isEqual:@"2"]||[key isEqual:@"3"]){NSView* control=[key isEqual:@"1"]?self.categoryControl:[key isEqual:@"2"]?self.modelControl:self.presetControl;if(![control isKindOfClass:NSControl.class]||[(NSControl*)control isEnabled])[self makeFirstResponder:control];return YES;}
+        // Shift is not stripped, so Shift-Command-4 arrives as "$" (key code 21), not "4".
+        if(event.keyCode==21||[key isEqual:@"4"]){[NSApp sendAction:shift?@selector(useBraidsEngine:):@selector(showBraidsPage:) to:self.synthTarget from:self];return YES;}
+        if(event.keyCode==23||[key isEqual:@"5"]){[NSApp sendAction:shift?@selector(usePlaitsEngine:):@selector(showPlaitsPage:) to:self.synthTarget from:self];return YES;}
+        if([key isEqual:@"f"]&&shift){[NSApp sendAction:@selector(toggleSynthFavourite:) to:self.synthTarget from:self];return YES;}
+        if([key isEqual:@"p"]&&shift){[NSApp sendAction:@selector(saveSynthPreset:) to:self.synthTarget from:self];return YES;}
+        if([key isEqual:@"p"]){[NSApp sendAction:@selector(synthAudition:) to:self.synthTarget from:self];return YES;}
+    }return [super performKeyEquivalent:event];
+}
+@end
