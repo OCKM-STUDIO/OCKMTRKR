@@ -99,7 +99,7 @@ static bool testMode=false;
     NSPopUpButton* rootMenu; NSButton* oneShot; NSButton* recordButton; NSTextField* statusLabel;
     MidiParser parser; std::map<unsigned short,int> heldKeys;
     bool audioOK; BOOL loading; NSTimer* timer;
-    NSURL* recoveryURL; NSURL* projectURL;
+    NSURL* recoveryURL; NSURL* projectURL; NSDictionary* freshProject;
     BOOL changed, recoveryPending, recoveryBlocked;
     NSTimeInterval lastRecovery;
     MIDIUniqueID preferredMidiID; BOOL midiDisabled;
@@ -137,6 +137,7 @@ static bool testMode=false;
 -(BOOL)writeRecovery;
 -(void)restoreSession;
 -(BOOL)saveProject;
+-(BOOL)startNewProject;
 -(void)syncControls;
 -(void)restoreRows:(NSDictionary*)snapshot;
 -(void)drawGrid;
@@ -188,8 +189,8 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     [self button:@"Panic" x:350 y:70 width:70 action:@selector(panic:)];
     bpmLabel=[NSTextField labelWithString:@"120 BPM"];bpmLabel.frame=NSMakeRect(445,77,80,22);[self addSubview:bpmLabel];
     tempo=[[NSStepper alloc]initWithFrame:NSMakeRect(526,71,20,28)];tempo.minValue=40;tempo.maxValue=240;tempo.integerValue=120;tempo.target=self;tempo.action=@selector(tempo:);[self addSubview:tempo];
-    volume=[[NSSlider alloc]initWithFrame:NSMakeRect(650,74,130,24)];volume.minValue=0;volume.maxValue=100;volume.doubleValue=45;volume.target=self;volume.action=@selector(volume:);[self addSubview:volume];
-    [self button:@"Save…" x:810 y:70 width:80 action:@selector(save:)];[self button:@"Open…" x:895 y:70 width:80 action:@selector(open:)];
+    volume=[[NSSlider alloc]initWithFrame:NSMakeRect(650,74,85,24)];volume.minValue=0;volume.maxValue=100;volume.doubleValue=45;volume.target=self;volume.action=@selector(volume:);[self addSubview:volume];
+    [self button:@"New" x:745 y:70 width:60 action:@selector(newProject:)];[self button:@"Save…" x:810 y:70 width:80 action:@selector(save:)];[self button:@"Open…" x:895 y:70 width:80 action:@selector(open:)];
     midiMenu=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(112,111,410,28) pullsDown:NO];midiMenu.target=self;midiMenu.action=@selector(selectMidi:);[self addSubview:midiMenu];
     [self button:@"Refresh MIDI" x:540 y:110 width:120 action:@selector(refreshClicked:)];
     swingLabel=[NSTextField labelWithString:@"Swing 50% · ⌘G"];swingLabel.frame=NSMakeRect(700,116,125,22);[self addSubview:swingLabel];
@@ -245,7 +246,8 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     [self refreshMidi];if(me)[self message:@"MIDI could not start. You can still use the computer keys."];
     timer=[NSTimer scheduledTimerWithTimeInterval:1./30 repeats:YES block:^(NSTimer*){TrackerView* v=weak;if(v){[v setNeedsDisplay:YES];[v->grid setNeedsDisplay:YES];[v refreshSongStatus];[v refreshMixerMeters];if(v->recoveryPending&&NSDate.timeIntervalSinceReferenceDate-v->lastRecovery>2)[v writeRecovery];}}];
     }
-    [self syncControls];return self;
+    // Snapshot the launch state before any session is restored; New Project returns to it.
+    [self syncControls];freshProject=[self project];return self;
 }
 -(void)refreshMidi {
     MIDIEndpointRef previous=endpoint;[midiMenu removeAllItems];[midiMenu addItemWithTitle:@"No MIDI input"];
@@ -431,14 +433,33 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     tempo.integerValue=[p[@"bpm"]intValue];[self tempo:nil];volume.integerValue=[p[@"volume"]intValue];[self volume:nil];selectedTrack=0;selectedRow=0;selectedInstrument=0;trackPage=0;pages.selectedSegment=0;selectedField=0;anchorRow=-1;numberEntry=nil;
     [synthPresetOrigins removeAllObjects];[self resumeAudio];[self syncControls];[patternUndo removeAllActions];changed=NO;self.window.documentEdited=NO;return YES;
 }
+-(BOOL)keepChangesBefore:(NSString*)action {
+    if(!changed)return YES;
+    NSAlert* alert=[NSAlert new];alert.messageText=@"Keep your current pattern?";alert.informativeText=[action stringByAppendingString:@" replaces this session. Save a project file to keep it."];[alert addButtonWithTitle:@"Save…"];[alert addButtonWithTitle:@"Cancel"];[alert addButtonWithTitle:@"Discard changes"];NSModalResponse choice=[alert runModal];
+    if(choice==NSAlertSecondButtonReturn)return NO;if(choice==NSAlertFirstButtonReturn&&![self saveProject])return NO;return YES;
+}
+// A failed recovery is retained separately before a new session replaces it.
+-(BOOL)preserveBlockedRecovery {
+    if(!recoveryBlocked)return YES;
+    NSURL* backup=[recoveryURL.URLByDeletingLastPathComponent URLByAppendingPathComponent:[NSString stringWithFormat:@"Unrestored-%@.trackermac",NSUUID.UUID.UUIDString]];NSError* error=nil;
+    if(![NSFileManager.defaultManager copyItemAtURL:recoveryURL toURL:backup error:&error])return NO;recoveryBlocked=NO;return YES;
+}
 -(void)open:(id)sender {
-    if(changed){NSAlert* alert=[NSAlert new];alert.messageText=@"Keep your current pattern?";alert.informativeText=@"Opening another project replaces this session. Save a project file to keep it.";[alert addButtonWithTitle:@"Save…"];[alert addButtonWithTitle:@"Cancel"];[alert addButtonWithTitle:@"Discard changes"];NSModalResponse choice=[alert runModal];if(choice==NSAlertSecondButtonReturn)return;if(choice==NSAlertFirstButtonReturn&&![self saveProject])return;}
+    if(![self keepChangesBefore:@"Opening another project"])return;
     NSOpenPanel* panel=[NSOpenPanel openPanel];if([panel runModal]!=NSModalResponseOK)return;
     NSData* d=[NSData dataWithContentsOfURL:panel.URL];id p=d?[NSJSONSerialization JSONObjectWithData:d options:0 error:nil]:nil;
     if(![self restoreProject:p])return;projectURL=panel.URL;
-    // A failed recovery is retained separately before a new session replaces it.
-    if(recoveryBlocked){NSURL* backup=[recoveryURL.URLByDeletingLastPathComponent URLByAppendingPathComponent:[NSString stringWithFormat:@"Unrestored-%@.trackermac",NSUUID.UUID.UUIDString]];NSError* error=nil;if(![NSFileManager.defaultManager copyItemAtURL:recoveryURL toURL:backup error:&error]){[self message:@"Project opened, but the previous recovery could not be backed up. Save this project manually."];return;}recoveryBlocked=NO;}
+    if(![self preserveBlockedRecovery]){[self message:@"Project opened, but the previous recovery could not be backed up. Save this project manually."];return;}
     [self writeRecovery];[self message:@"Project opened."];
+}
+-(void)newProject:(id)sender {
+    if(![self keepChangesBefore:@"Starting a new project"])return;
+    [self startNewProject];
+}
+-(BOOL)startNewProject {
+    if(![self restoreProject:freshProject])return NO;projectURL=nil;
+    if(![self preserveBlockedRecovery]){[self message:@"New project started, but the previous recovery could not be backed up. Save this project manually."];return YES;}
+    [self writeRecovery];[self message:@"New project. Instruments 01–04 hold the demo sounds; the pattern is empty."];return YES;
 }
 -(void)syncControls {
     [instrumentMenu removeAllItems];for(int i=0;i<Instruments;i++)[instrumentMenu addItemWithTitle:[NSString stringWithFormat:@"%02d  %@",i+1,names[i]]];[instrumentMenu selectItemAtIndex:selectedInstrument];
@@ -508,7 +529,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     if(iconPath)NSApp.applicationIconImage=[[NSImage alloc]initWithContentsOfFile:iconPath];
     self.window=[[NSWindow alloc]initWithContentRect:NSMakeRect(0,0,1000,840) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];self.window.title=@"OCKM TRKR";self.window.delegate=self;self.window.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];self.view=[[TrackerView alloc]initWithFrame:NSMakeRect(0,0,1000,840)];self.window.contentView=self.view;self.window.contentMinSize=NSMakeSize(1000,840);[self.window setContentSize:NSMakeSize(1360,880)];[self.window setFrameAutosaveName:@"OCKM TRACKR workspace"];
     for(NSString* title in @[@"File",@"Edit",@"View"]){NSMenuItem* top=[NSMenuItem new];top.title=title;NSMenu* menu=[[NSMenu alloc]initWithTitle:title];top.submenu=menu;[NSApp.mainMenu addItem:top];
-        if([title isEqual:@"File"]){NSMenuItem* sample=[menu addItemWithTitle:@"Sample Editor…" action:@selector(showSampleEditor:) keyEquivalent:@"e"];sample.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;sample.target=self.view;NSMenuItem* song=[menu addItemWithTitle:@"Patterns & Song…" action:@selector(showSong:) keyEquivalent:@"p"];song.target=self.view;NSMenuItem* save=[menu addItemWithTitle:@"Save Project…" action:@selector(save:) keyEquivalent:@"s"];save.target=self.view;NSMenuItem* open=[menu addItemWithTitle:@"Open Project…" action:@selector(open:) keyEquivalent:@"o"];open.target=self.view;NSMenuItem* browser=[menu addItemWithTitle:@"Sample Library…" action:@selector(browse:) keyEquivalent:@"b"];browser.target=self.view;NSMenuItem* fx=[menu addItemWithTitle:@"Effects…" action:@selector(showEffects:) keyEquivalent:@"e"];fx.target=self.view;NSMenuItem* synth=[menu addItemWithTitle:@"Synth…" action:@selector(showSynth:) keyEquivalent:@"s"];synth.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;synth.target=self.view;NSMenuItem* length=[menu addItemWithTitle:@"Pattern Length" action:@selector(focusPatternLength:) keyEquivalent:@"l"];length.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;length.target=self.view;NSMenuItem* swing=[menu addItemWithTitle:@"Adjust Swing" action:@selector(focusSwing:) keyEquivalent:@"g"];swing.target=self.view;NSMenuItem* mixer=[menu addItemWithTitle:@"Track Mixer…" action:@selector(showMixer:) keyEquivalent:@"m"];mixer.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;mixer.target=self.view;}
+        if([title isEqual:@"File"]){NSMenuItem* fresh=[menu addItemWithTitle:@"New Project" action:@selector(newProject:) keyEquivalent:@"n"];fresh.target=self.view;NSMenuItem* sample=[menu addItemWithTitle:@"Sample Editor…" action:@selector(showSampleEditor:) keyEquivalent:@"e"];sample.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;sample.target=self.view;NSMenuItem* song=[menu addItemWithTitle:@"Patterns & Song…" action:@selector(showSong:) keyEquivalent:@"p"];song.target=self.view;NSMenuItem* save=[menu addItemWithTitle:@"Save Project…" action:@selector(save:) keyEquivalent:@"s"];save.target=self.view;NSMenuItem* open=[menu addItemWithTitle:@"Open Project…" action:@selector(open:) keyEquivalent:@"o"];open.target=self.view;NSMenuItem* browser=[menu addItemWithTitle:@"Sample Library…" action:@selector(browse:) keyEquivalent:@"b"];browser.target=self.view;NSMenuItem* fx=[menu addItemWithTitle:@"Effects…" action:@selector(showEffects:) keyEquivalent:@"e"];fx.target=self.view;NSMenuItem* synth=[menu addItemWithTitle:@"Synth…" action:@selector(showSynth:) keyEquivalent:@"s"];synth.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;synth.target=self.view;NSMenuItem* length=[menu addItemWithTitle:@"Pattern Length" action:@selector(focusPatternLength:) keyEquivalent:@"l"];length.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;length.target=self.view;NSMenuItem* swing=[menu addItemWithTitle:@"Adjust Swing" action:@selector(focusSwing:) keyEquivalent:@"g"];swing.target=self.view;NSMenuItem* mixer=[menu addItemWithTitle:@"Track Mixer…" action:@selector(showMixer:) keyEquivalent:@"m"];mixer.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;mixer.target=self.view;}
         else if([title isEqual:@"View"]){NSMenuItem* bank=[menu addItemWithTitle:@"Show / Hide Instrument Bank" action:@selector(toggleBank:) keyEquivalent:@"b"];bank.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;bank.target=self.view;}
         else{NSMenuItem* undo=[menu addItemWithTitle:@"Undo Pattern Edit" action:@selector(undoPattern:) keyEquivalent:@"z"];undo.target=self.view;NSMenuItem* redo=[menu addItemWithTitle:@"Redo Pattern Edit" action:@selector(redoPattern:) keyEquivalent:@"z"];redo.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;redo.target=self.view;
             NSMenuItem* fill=[menu addItemWithTitle:@"Fill From/To…" action:@selector(showFill:) keyEquivalent:@"f"];fill.target=self.view;

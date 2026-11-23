@@ -109,6 +109,13 @@ int main(){@autoreleasepool {
     NSArray* step=both[@"patterns"][0][0][0][0];assert(step.count==5&&[step[2]intValue]==2&&[step[3]intValue]==int(Timbre)&&[step[4]intValue]==70);
     assert([b restoreProject:both]);assert(b->synthPatches[2].engine==PlaitsEngine&&b->synthPatches[2].model==8&&b->synthPatches[2].harmonics==33&&b->synthPatches[2].colour==55);assert(b->synthPatches[3].engine==BraidsEngine&&b->synthPatches[3].model==25);
     puts("PASS: v9 sample-edit project/recovery round-trips, exact rendered audio, source file byte preservation, reset, stale editor rejection, malformed edits, source-length validation, v8 migration, v11 compatibility and v12 Plaits separation");
+    // New Project returns every setting to the launch state and clears the saved path.
+    {TrackerView* n=[[TrackerView alloc]initWithFrame:NSMakeRect(0,0,1000,800)];n->recoveryURL=[dir URLByAppendingPathComponent:@"NewProject.trackermac"];NSDictionary* fresh=[n project];
+     [n demoPattern:nil];[n newPattern:nil];n->tempo.integerValue=150;[n tempo:nil];n->swingControl.integerValue=62;[n swingChanged:nil];n->synthPatches[5].engine=PlaitsEngine;n->engine.samples[5].synth=true;n->trackMix[2].mute=true;n->columnCounts[1]=3;
+     n->projectURL=[dir URLByAppendingPathComponent:@"Old.trackermac"];[n markChanged];assert(![[n project]isEqual:fresh]);
+     assert([n startNewProject]);assert([[n project]isEqual:fresh]);assert(!n->changed);assert(!n->projectURL);assert(!n->patternUndo.canUndo);assert(n->patterns.size()==1);
+     NSDictionary* saved=[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfURL:n->recoveryURL] options:0 error:nil];assert([saved[@"savedProjectPath"]isEqual:@""]&&![saved[@"hasUnsavedChanges"]boolValue]);
+     [n shutdown];puts("PASS: New Project resets to launch state, clears path and undo, writes recovery");}
     // Unwritable destination leaves recovery pending.
     a->recoveryURL=[wav URLByAppendingPathComponent:@"bad.trackermac"];[a markChanged];assert(![a writeRecovery]);assert(a->recoveryPending);
     [a shutdown];[b shutdown];[c shutdown];
