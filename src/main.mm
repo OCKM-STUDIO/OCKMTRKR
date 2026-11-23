@@ -1,0 +1,538 @@
+#import <Cocoa/Cocoa.h>
+#import <AudioToolbox/AudioToolbox.h>
+#import <CoreMIDI/CoreMIDI.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#include "Engine.hpp"
+#include "BraidsModelInfo.hpp"
+#include "PlaitsModelInfo.hpp"
+#include "MidiParser.hpp"
+#include <map>
+#include <string>
+#include <cstdio>
+using namespace tracker;
+static NSString* noteName(int n){if(n==-2)return @"OFF";if(n<0)return @"···";return [NSString stringWithFormat:@"%s%d",std::array<const char*,12>{"C-","C#","D-","D#","E-","F-","F#","G-","G#","A-","A#","B-"}[n%12],n/12-1];}
+static NSColor* color(double r,double g,double b){return [NSColor colorWithCalibratedRed:r green:g blue:b alpha:1];}
+static NSColor* ink(){return color(.86,.9,.94);}static NSColor* accent(){return color(.55,.97,.64);}
+static void text(NSString* s,CGFloat x,CGFloat y,CGFloat size,NSColor* c,bool mono=false){
+    // AppKit can return a nil font during background/display transitions. Never put nil in a dictionary literal.
+    NSFont* font=mono?[NSFont monospacedSystemFontOfSize:size weight:NSFontWeightMedium]:[NSFont systemFontOfSize:size weight:NSFontWeightMedium];
+    if(!font)font=[NSFont systemFontOfSize:size];
+    NSMutableDictionary* attributes=[NSMutableDictionary dictionary];
+    if(font)attributes[NSFontAttributeName]=font;
+    NSColor* foreground=c?:NSColor.labelColor;if(foreground)attributes[NSForegroundColorAttributeName]=foreground;
+    [s drawAtPoint:NSMakePoint(x,y) withAttributes:attributes];
+}
+#include "AudioFile.hpp"
+#include "ProjectFormat.hpp"
+#include "SampleEditor.hpp"
+#include "Automation.hpp"
+#include "LibraryBrowser.hpp"
+// Always allow keyboard traversal here, independent of macOS Full Keyboard Access.
+@interface EffectsWindow : NSWindow
+@property(strong) NSArray<NSView*>* effectControls;
+@property(weak) NSWindow* trackerWindow;
+@property(weak) id cancelTarget;
+@property SEL cancelAction;
+@end
+@implementation EffectsWindow
+-(void)sendEvent:(NSEvent*)event {
+    if(event.type==NSEventTypeKeyDown&&event.keyCode==48&&!(event.modifierFlags&(NSEventModifierFlagCommand|NSEventModifierFlagOption|NSEventModifierFlagControl))){
+        id focus=self.firstResponder;if([focus isKindOfClass:NSTextView.class])focus=[focus delegate];
+        NSInteger current=[self.effectControls indexOfObjectIdenticalTo:focus];NSInteger count=self.effectControls.count;
+        if(count){if(current==NSNotFound)current=(event.modifierFlags&NSEventModifierFlagShift)?0:-1;NSInteger next=current;for(NSInteger tries=0;tries<count;tries++){next=(next+((event.modifierFlags&NSEventModifierFlagShift)?-1:1)+count)%count;NSView* candidate=self.effectControls[next];if(![candidate isKindOfClass:NSControl.class]||[(NSControl*)candidate isEnabled])break;}[self makeFirstResponder:self.effectControls[next]];if([self.effectControls[next]isKindOfClass:NSTextField.class])[(NSTextField*)self.effectControls[next]selectText:nil];return;}
+    }
+    if(event.type==NSEventTypeKeyDown&&event.keyCode==53){if(self.cancelTarget&&self.cancelAction){[NSApp sendAction:self.cancelAction to:self.cancelTarget from:self];return;}[self orderOut:nil];[self.trackerWindow makeKeyAndOrderFront:nil];return;}
+    [super sendEvent:event];
+}
+@end
+@interface KeyboardSlider : NSSlider
+@end
+@implementation KeyboardSlider
+-(BOOL)acceptsFirstResponder{return YES;}
+-(void)keyDown:(NSEvent*)event {
+    if(event.keyCode>=123&&event.keyCode<=126){
+        double step=(event.modifierFlags&NSEventModifierFlagShift)?10:1;
+        if(event.keyCode==123||event.keyCode==125)step=-step;
+        self.doubleValue=std::clamp(std::round(self.doubleValue)+step,self.minValue,self.maxValue);
+        [self sendAction:self.action to:self.target];return;
+    }
+    [super keyDown:event];
+}
+@end
+// Return/Escape from the swing slider puts note keys back on the pattern.
+@interface PatternSlider : KeyboardSlider
+@property(weak) NSView* patternView;
+@end
+@implementation PatternSlider
+-(void)keyDown:(NSEvent*)event {
+    if(event.keyCode==36||event.keyCode==53){[self.window makeFirstResponder:self.patternView];return;}
+    [super keyDown:event];
+}
+@end
+#include "MixerWindow.hpp"
+#include "SynthWindow.hpp"
+@interface SongTable : NSTableView
+@property(weak) id tracker;
+@end
+@interface PatternGrid : NSView
+@property(weak) id tracker;
+@end
+static bool testMode=false;
+@interface TrackerView : NSView <SampleLibraryTarget,NSTextFieldDelegate,TrackMixerTarget,SampleEditTarget,NSTableViewDataSource,NSTableViewDelegate> { @public
+    Engine engine; AudioUnit unit; MIDIClientRef midiClient; MIDIPortRef midiPort; MIDIEndpointRef endpoint;
+    PatternData cells;
+    std::vector<PatternData> patterns;std::vector<int> patternLengths;std::array<int,Tracks> columnCounts;
+    int selectedPattern,selectedNoteColumn;
+    NSMutableArray<NSNumber*>* songOrder;NSPopUpButton* patternMenu;NSPopUpButton* patternLengthMenu;
+    NSScrollView* gridScroll;PatternGrid* grid;
+    EffectsWindow* songWindow;NSTableView* songTable;NSPopUpButton* songPatternMenu;NSTextField* songStatus;
+    bool songPlayback,bankHidden;
+    int selectedTrack,selectedRow,selectedInstrument,trackPage,octave; bool armed;
+    int selectedField,entrySpacing,anchorRow,anchorColumn;
+    NSString* numberEntry; NSTimeInterval numberTime;
+    NSPopUpButton* spacingMenu; NSTextField* cursorLabel;
+    NSArray* blockClipboard; int clipboardColumn;
+    NSMutableArray<NSString*>* names; NSMutableArray<NSString*>* paths; NSMutableArray<NSNumber*>* demoIDs;
+    PatternSlider* swingControl;NSTextField* swingLabel;
+    NSPopUpButton* midiMenu; NSSlider* volume; NSStepper* tempo; NSTextField* bpmLabel;
+    NSPopUpButton* instrumentMenu; NSSegmentedControl* pages;
+    NSPopUpButton* rootMenu; NSButton* oneShot; NSButton* recordButton; NSTextField* statusLabel;
+    MidiParser parser; std::map<unsigned short,int> heldKeys;
+    bool audioOK; BOOL loading; NSTimer* timer;
+    NSURL* recoveryURL; NSURL* projectURL;
+    BOOL changed, recoveryPending, recoveryBlocked;
+    NSTimeInterval lastRecovery;
+    MIDIUniqueID preferredMidiID; BOOL midiDisabled;
+    NSUndoManager* patternUndo;
+    LibraryBrowser* libraryBrowser;
+    SampleEditor* sampleEditor;NSButton* sampleEditButton;std::array<uint64_t,Instruments> sampleGenerations;
+    std::array<InstrumentFX,Instruments> instrumentEffects;
+    std::array<SynthPatch,Instruments> synthPatches;
+    SynthWindow* synthWindow;NSPopUpButton* synthInstrument;NSPopUpButton* synthModel;NSPopUpButton* synthCategory;
+    NSMutableArray<NSDictionary*>* synthPresets;NSMutableArray<NSDictionary*>* plaitsPresets;NSMutableDictionary<NSNumber*,NSString*>* synthPresetOrigins;NSPopUpButton* synthPresetMenu;NSButton* synthSavePreset;NSPopUpButton* synthEnginePage;
+    NSMutableIndexSet* synthFavourites;NSMutableIndexSet* plaitsFavourites;NSUserDefaults* synthPreferences;int synthCategoryIndex,synthBrowserInstrument,synthBrowserModel,synthPage;
+    NSButton* synthFavourite;NSButton* synthAuditionButton;NSTextField* synthTimbreHelp;NSTextField* synthColourHelp;NSTextField* synthModelHelp;
+    NSArray<NSSlider*>* synthSliders;NSArray<NSTextField*>* synthLabels;NSButton* synthCreate;NSTextField* synthDescription;
+    std::array<TrackMix,Tracks> trackMix;
+    MixerWindow* mixerWindow;
+    NSArray<KeyboardSlider*>* mixerLevels;NSArray<KeyboardSlider*>* mixerPans;
+    NSArray<NSButton*>* mixerMutes;NSArray<NSButton*>* mixerSolos;
+    NSArray<NSTextField*>* mixerHeaders;NSArray<NSTextField*>* mixerLevelLabels;NSArray<NSTextField*>* mixerPanLabels;
+    NSArray<TrackMeter*>* mixerMeters;KeyboardSlider* mixerMaster;NSTextField* mixerMasterLabel;NSTextField* mixerStatus;
+    DelaySettings delaySettings;
+    EffectsWindow* effectsWindow; NSPopUpButton* effectsInstrument; NSPopUpButton* filterMenu; NSPopUpButton* delayTime;
+    NSSlider* cutoffControl; NSSlider* sendControl; NSSlider* feedbackControl; NSSlider* returnControl;
+    EffectsWindow* fillWindow;NSPopUpButton* fillParameter;NSTextField* fillFrom;NSTextField* fillTo;NSTextField* fillSummary;NSTextField* fillRange;NSButton* fillApply;
+    int fillRowStart,fillRowEnd,fillTrackStart,fillTrackEnd;
+    NSTextField* cutoffLabel; NSTextField* sendLabel; NSTextField* feedbackLabel; NSTextField* returnLabel;
+
+}
+-(void)receiveStatus:(int)s data:(int)a value:(int)b;
+-(void)refreshMidi;
+-(void)note:(int)n velocity:(int)v;
+-(void)shutdown;
+-(NSDictionary*)project;
+-(BOOL)restoreProject:(id)p;
+-(void)markChanged;
+-(BOOL)writeRecovery;
+-(void)restoreSession;
+-(BOOL)saveProject;
+-(void)syncControls;
+-(void)restoreRows:(NSDictionary*)snapshot;
+-(void)drawGrid;
+-(void)gridClick:(NSPoint)p extending:(BOOL)extend;
+-(void)sendCell:(int)row track:(int)track;
+-(void)syncSong;
+-(int)patternLength;
+-(void)setPatternLength:(int)length;
+-(void)rememberRows;
+-(int)totalColumns;
+-(int)laneForTrack:(int)track noteColumn:(int)column;
+-(int)trackForLane:(int)lane;
+-(int)noteColumnForLane:(int)lane;
+-(Cell&)cellAtRow:(int)row lane:(int)lane;
+-(void)setCursorColumn:(int)column;
+-(int)column;
+-(int)usesOfInstrument:(int)instrument;
+
+@end
+static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStamp*,UInt32,UInt32 n,AudioBufferList* b){
+    TrackerView* v=(__bridge TrackerView*)ref;
+    if(b->mNumberBuffers==1&&b->mBuffers[0].mData)v->engine.render((float*)b->mBuffers[0].mData,n);
+    else for(UInt32 i=0;i<b->mNumberBuffers;i++)memset(b->mBuffers[i].mData,0,b->mBuffers[i].mDataByteSize);
+    return noErr;
+}
+@implementation TrackerView
+-(BOOL)isFlipped{return YES;}-(BOOL)acceptsFirstResponder{return YES;}
+-(NSButton*)button:(NSString*)name x:(double)x y:(double)y width:(double)w action:(SEL)action {
+    NSButton* b=[NSButton buttonWithTitle:name target:self action:action];b.frame=NSMakeRect(x,y,w,30);b.bezelStyle=NSBezelStyleRounded;[self addSubview:b];return b;
+}
+-(void)message:(NSString*)message{statusLabel.stringValue=message;}
+-(id)initWithFrame:(NSRect)frame {
+    if(!(self=[super initWithFrame:frame]))return nil;
+    entrySpacing=1;anchorRow=-1;anchorColumn=-1;columnCounts.fill(1);patterns.resize(1);patternLengths.push_back(Rows);songOrder=[NSMutableArray arrayWithObject:@0];
+    synthPreferences=testMode?nil:NSUserDefaults.standardUserDefaults;[self loadSynthFavourites];[self loadSynthPresets];
+    patternUndo=[NSUndoManager new];patternUndo.levelsOfUndo=128;
+    NSURL* support=[NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
+    recoveryURL=[[support URLByAppendingPathComponent:@"Tracker Mac" isDirectory:YES] URLByAppendingPathComponent:@"Recovery.trackermac"];
+    preferredMidiID=(MIDIUniqueID)[NSUserDefaults.standardUserDefaults integerForKey:@"preferredMidiID"];
+    midiDisabled=[NSUserDefaults.standardUserDefaults boolForKey:@"midiDisabled"];
+    [self registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
+    self.wantsLayer=YES;self.layer.backgroundColor=color(.045,.06,.075).CGColor;octave=4;
+    names=[@[@"Glass • demo",@"Kick • demo",@"Hat • demo",@"Bass • demo"] mutableCopy];paths=[@[@"",@"",@"",@""] mutableCopy];
+    demoIDs=[@[@0,@1,@2,@3] mutableCopy];for(int i=0;i<4;i++)engine.samples[i]=demo(i);
+    while(names.count<Instruments){[names addObject:@"Empty"];[paths addObject:@""];[demoIDs addObject:@(-1)];}
+    [self button:@"▶ Pattern" x:24 y:70 width:90 action:@selector(play:)];
+    [self button:@"■ Stop" x:120 y:70 width:85 action:@selector(stop:)];
+    recordButton=[self button:@"○ Write notes" x:214 y:70 width:130 action:@selector(record:)];
+    [self button:@"Panic" x:350 y:70 width:70 action:@selector(panic:)];
+    bpmLabel=[NSTextField labelWithString:@"120 BPM"];bpmLabel.frame=NSMakeRect(445,77,80,22);[self addSubview:bpmLabel];
+    tempo=[[NSStepper alloc]initWithFrame:NSMakeRect(526,71,20,28)];tempo.minValue=40;tempo.maxValue=240;tempo.integerValue=120;tempo.target=self;tempo.action=@selector(tempo:);[self addSubview:tempo];
+    volume=[[NSSlider alloc]initWithFrame:NSMakeRect(650,74,130,24)];volume.minValue=0;volume.maxValue=100;volume.doubleValue=45;volume.target=self;volume.action=@selector(volume:);[self addSubview:volume];
+    [self button:@"Save…" x:810 y:70 width:80 action:@selector(save:)];[self button:@"Open…" x:895 y:70 width:80 action:@selector(open:)];
+    midiMenu=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(112,111,410,28) pullsDown:NO];midiMenu.target=self;midiMenu.action=@selector(selectMidi:);[self addSubview:midiMenu];
+    [self button:@"Refresh MIDI" x:540 y:110 width:120 action:@selector(refreshClicked:)];
+    swingLabel=[NSTextField labelWithString:@"Swing 50% · ⌘G"];swingLabel.frame=NSMakeRect(700,116,125,22);[self addSubview:swingLabel];
+    swingControl=[[PatternSlider alloc]initWithFrame:NSMakeRect(830,111,145,28)];swingControl.minValue=50;swingControl.maxValue=75;swingControl.integerValue=50;swingControl.continuous=YES;swingControl.target=self;swingControl.action=@selector(swingChanged:);swingControl.patternView=self;[swingControl setAccessibilityLabel:@"Swing percent (50 is straight)"];[self addSubview:swingControl];
+    patternMenu=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(24,144,145,28) pullsDown:NO];patternMenu.target=self;patternMenu.action=@selector(choosePattern:);[self addSubview:patternMenu];
+    [self button:@"+ Pattern" x:174 y:143 width:95 action:@selector(newPattern:)];
+    [self button:@"Duplicate" x:274 y:143 width:95 action:@selector(duplicatePattern:)];
+    patternLengthMenu=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(704,144,270,28) pullsDown:NO];for(int i=1;i<=Rows;i++)[patternLengthMenu addItemWithTitle:[NSString stringWithFormat:@"Length: %d %@ · ⇧⌘L",i,i==1?@"row":@"rows"]];patternLengthMenu.target=self;patternLengthMenu.action=@selector(patternLengthChanged:);[patternLengthMenu setAccessibilityLabel:@"Pattern length in rows"];patternLengthMenu.toolTip=@"1–32 rows. Shortening keeps later notes for when you extend the pattern again.";[self addSubview:patternLengthMenu];
+    [self button:@"Song… ⌘P" x:374 y:143 width:105 action:@selector(showSong:)];
+    [self button:@"+ Column" x:484 y:143 width:100 action:@selector(addColumn:)];
+    [self button:@"− Column" x:589 y:143 width:100 action:@selector(removeColumn:)];
+    gridScroll=[[NSScrollView alloc]initWithFrame:NSMakeRect(24,180,672,560)];gridScroll.hasHorizontalScroller=YES;gridScroll.hasVerticalScroller=YES;gridScroll.autohidesScrollers=NO;gridScroll.borderType=NSNoBorder;
+    grid=[[PatternGrid alloc]initWithFrame:NSMakeRect(0,0,2544,584)];grid.tracker=self;gridScroll.documentView=grid;[self addSubview:gridScroll];
+    instrumentMenu=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(720,180,255,28) pullsDown:NO];instrumentMenu.target=self;instrumentMenu.action=@selector(instrument:);[self addSubview:instrumentMenu];
+    [self button:@"Sample Library…" x:720 y:215 width:135 action:@selector(browse:)];
+    [self button:@"Synth… ⇧⌘S" x:860 y:215 width:115 action:@selector(showSynth:)];
+    [self button:@"Use on step" x:720 y:383 width:160 action:@selector(useInstrument:)];
+    [self button:@"Mixer… ⇧⌘M" x:720 y:419 width:125 action:@selector(showMixer:)];
+    [self button:@"Effects… ⌘E" x:850 y:419 width:125 action:@selector(showEffects:)];
+    [self button:@"Note off" x:887 y:383 width:88 action:@selector(noteOffStep:)];
+    [self button:@"▶ Audition C4" x:720 y:253 width:135 action:@selector(audition:)];
+    sampleEditButton=[self button:@"Edit sample…" x:860 y:253 width:115 action:@selector(showSampleEditor:)];
+    rootMenu=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(845,302,130,28) pullsDown:NO];for(int n=0;n<128;n++)[rootMenu addItemWithTitle:[NSString stringWithFormat:@"%@ (%d)",noteName(n),n]];[rootMenu selectItemAtIndex:60];rootMenu.target=self;rootMenu.action=@selector(root:);[self addSubview:rootMenu];
+    oneShot=[NSButton checkboxWithTitle:@"One-shot (ignore key release)" target:self action:@selector(oneShot:)];oneShot.frame=NSMakeRect(720,344,270,26);[self addSubview:oneShot];
+    [self button:@"Clear track" x:720 y:549 width:125 action:@selector(clear:)];
+    [self button:@"Demo pattern" x:850 y:549 width:125 action:@selector(demoPattern:)];
+    spacingMenu=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(850,586,125,26) pullsDown:NO];
+    for(int n=0;n<=16;n++)[spacingMenu addItemWithTitle:[NSString stringWithFormat:@"%d steps",n]];
+    [spacingMenu selectItemAtIndex:entrySpacing];spacingMenu.target=self;spacingMenu.action=@selector(spacing:);[self addSubview:spacingMenu];
+    [self button:@"Fill From/To…" x:720 y:620 width:155 action:@selector(showFill:)];
+    [self button:@"Keys ?" x:880 y:620 width:95 action:@selector(keyboardHelp:)];
+    cursorLabel=[NSTextField labelWithString:@""];cursorLabel.frame=NSMakeRect(24,784,950,45);cursorLabel.maximumNumberOfLines=2;cursorLabel.font=[NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightRegular];cursorLabel.textColor=ink();[self addSubview:cursorLabel];
+    statusLabel=[NSTextField labelWithString:@"Ready. Play your keyboard, or click Audition C4."];statusLabel.frame=NSMakeRect(24,750,950,35);statusLabel.textColor=accent();statusLabel.font=[NSFont systemFontOfSize:12];[self addSubview:statusLabel];
+    if(!testMode){
+    AudioComponentDescription desc{kAudioUnitType_Output,kAudioUnitSubType_DefaultOutput,kAudioUnitManufacturer_Apple,0,0};
+    AudioComponent component=AudioComponentFindNext(nullptr,&desc);OSStatus err=component?AudioComponentInstanceNew(component,&unit):-1;
+    AudioStreamBasicDescription fmt{Rate,kAudioFormatLinearPCM,kAudioFormatFlagIsFloat|kAudioFormatFlagIsPacked,8,1,8,2,32,0};
+    AURenderCallbackStruct cb{render,(__bridge void*)self};
+    if(!err)err=AudioUnitSetProperty(unit,kAudioUnitProperty_StreamFormat,kAudioUnitScope_Input,0,&fmt,sizeof(fmt));
+    if(!err)err=AudioUnitSetProperty(unit,kAudioUnitProperty_SetRenderCallback,kAudioUnitScope_Input,0,&cb,sizeof(cb));
+    if(!err)err=AudioUnitInitialize(unit);if(!err)err=AudioOutputUnitStart(unit);audioOK=!err;
+    if(err)[self message:[NSString stringWithFormat:@"Audio could not start (%d). Check your Mac’s sound output and reopen the app.",(int)err]];
+    __weak TrackerView* weak=self;
+    OSStatus me=MIDIClientCreateWithBlock(CFSTR("OCKM TRKR"),&midiClient,^(const MIDINotification*){dispatch_async(dispatch_get_main_queue(),^{[weak refreshMidi];});});
+    if(!me)me=MIDIInputPortCreateWithBlock(midiClient,CFSTR("Keyboard input"),&midiPort,^(const MIDIPacketList* list,void* source){
+        MIDIEndpointRef from=(MIDIEndpointRef)(uintptr_t)source;
+        const MIDIPacket* packet=&list->packet[0];for(UInt32 i=0;i<list->numPackets;i++){
+            NSData* bytes=[NSData dataWithBytes:packet->data length:packet->length];
+            dispatch_async(dispatch_get_main_queue(),^{TrackerView* strong=weak;if(!strong||strong->endpoint!=from)return;const uint8_t* data=(const uint8_t*)bytes.bytes;for(NSUInteger j=0;j<bytes.length;j++)strong->parser.feed(data[j],[strong](int s,int a,int b){[strong receiveStatus:s data:a value:b];});});
+            packet=MIDIPacketNext(packet);
+        }
+    });
+    [self refreshMidi];if(me)[self message:@"MIDI could not start. You can still use the computer keys."];
+    timer=[NSTimer scheduledTimerWithTimeInterval:1./30 repeats:YES block:^(NSTimer*){TrackerView* v=weak;if(v){[v setNeedsDisplay:YES];[v->grid setNeedsDisplay:YES];[v refreshSongStatus];[v refreshMixerMeters];if(v->recoveryPending&&NSDate.timeIntervalSinceReferenceDate-v->lastRecovery>2)[v writeRecovery];}}];
+    }
+    [self syncControls];return self;
+}
+-(void)refreshMidi {
+    MIDIEndpointRef previous=endpoint;[midiMenu removeAllItems];[midiMenu addItemWithTitle:@"No MIDI input"];
+    NSInteger pick=0,mpk=0;
+    for(ItemCount i=0;i<MIDIGetNumberOfSources();i++){
+        MIDIEndpointRef src=MIDIGetSource(i);CFStringRef label=nullptr;MIDIObjectGetStringProperty(src,kMIDIPropertyDisplayName,&label);
+        NSString* name=label?CFBridgingRelease(label):@"MIDI keyboard";[midiMenu addItemWithTitle:name];midiMenu.lastItem.representedObject=@(src);
+        MIDIUniqueID uid=0;MIDIObjectGetIntegerProperty(src,kMIDIPropertyUniqueID,&uid);
+        if((preferredMidiID&&uid==preferredMidiID)||(!preferredMidiID&&src==previous))pick=midiMenu.numberOfItems-1;
+        if(!mpk&&[name.lowercaseString containsString:@"mpk"])mpk=midiMenu.numberOfItems-1;
+    }
+    if(!pick&&!preferredMidiID&&!midiDisabled)pick=mpk;
+    if(midiDisabled)pick=0;
+    [midiMenu selectItemAtIndex:pick];[self selectMidi:nil];
+}
+-(void)refreshClicked:(id)sender{[self refreshMidi];}
+-(void)selectMidi:(id)sender {
+    MIDIEndpointRef desired=[midiMenu.selectedItem.representedObject unsignedIntValue];
+    if(sender){midiDisabled=!desired;preferredMidiID=0;if(desired)MIDIObjectGetIntegerProperty(desired,kMIDIPropertyUniqueID,&preferredMidiID);[NSUserDefaults.standardUserDefaults setInteger:preferredMidiID forKey:@"preferredMidiID"];[NSUserDefaults.standardUserDefaults setBool:midiDisabled forKey:@"midiDisabled"];}
+    if(desired==endpoint)return;
+    if(endpoint&&midiPort)MIDIPortDisconnectSource(midiPort,endpoint);
+    endpoint=0;parser={};engine.push({Command::Panic});
+    if(desired&&midiPort){OSStatus e=MIDIPortConnectSource(midiPort,desired,(void*)(uintptr_t)desired);if(!e){endpoint=desired;[self message:[@"MIDI connected: " stringByAppendingString:midiMenu.title]];}else [self message:@"Could not connect to that MIDI input. Try Refresh MIDI."];}
+    else if(!midiDisabled)[self message:@"MIDI disconnected. Reconnect your keyboard; it will be picked up automatically."];
+}
+-(void)receiveStatus:(int)s data:(int)a value:(int)b {
+    if(loading||(sampleEditor&&sampleEditor.window.sheetParent))return;
+    switch(s&0xf0){case 0x90:if(b)[self note:a velocity:b];else engine.push({Command::Off,0,a});break;case 0x80:engine.push({Command::Off,0,a});break;
+    case 0xb0:if(a==64)engine.push({Command::Sustain,b>=64});if(a==120||a==123)engine.push({Command::Panic});break;}
+    if(s==0xfa||s==0xfb)[self play:nil];if(s==0xfc)[self stop:nil];
+}
+-(void)note:(int)n velocity:(int)v {
+    if(engine.samples[selectedInstrument].empty()){[self message:@"This slot is empty. Choose a sample (⌘B) or create a Braids or Plaits synth (⇧⌘S)."];return;}
+    engine.push({Command::On,selectedTrack,n,v,selectedInstrument});
+    if(armed){if(engine.playing&&engine.playingPattern!=selectedPattern)[self selectPattern:engine.playingPattern.load()];[self rememberRows];int r=std::min(engine.playing?engine.row.load():selectedRow,[self patternLength]-1);auto& cell=cells[r][selectedTrack][selectedNoteColumn];cell.note=n;cell.velocity=v;cell.instrument=selectedInstrument;[self sendCell:r track:selectedTrack];if(!engine.playing)selectedRow=(selectedRow+entrySpacing)%[self patternLength];anchorRow=-1;numberEntry=nil;[self markChanged];}
+    [self syncControls];[self message:[NSString stringWithFormat:@"%@ · instrument %02d · track %d%@",noteName(n),selectedInstrument+1,selectedTrack+1,armed?@" · written":@""]];
+}
+-(void)play:(id)sender{songPlayback=false;engine.push({Command::Play,0,selectedPattern});[self.window makeFirstResponder:self];}
+-(void)stop:(id)sender{engine.push({Command::Stop});[self message:@"Playback stopped."];[self.window makeFirstResponder:self];}
+-(void)panic:(id)sender{engine.push({Command::Panic});heldKeys.clear();[self message:@"All voices stopped."];}
+-(void)record:(id)sender{armed=!armed;recordButton.title=armed?@"● Writing notes":@"○ Write notes";[self.window makeFirstResponder:self];[self syncControls];}
+-(void)tempo:(id)sender{engine.push({Command::Tempo,(int)tempo.integerValue});bpmLabel.stringValue=[NSString stringWithFormat:@"%ld BPM",tempo.integerValue];[self markChanged];}
+-(void)focusSwing:(id)sender {[self.window makeKeyAndOrderFront:nil];[self.window makeFirstResponder:swingControl];[self message:@"Swing: arrows adjust 50–75%. 50% is straight; 67% is near a triplet feel. Return or Escape goes back to notes."];}
+-(void)swingChanged:(id)sender {int value=(int)std::lround(swingControl.doubleValue);swingControl.integerValue=value;swingLabel.stringValue=[NSString stringWithFormat:@"Swing %d%% · ⌘G",value];engine.push({Command::Swing,value});[self markChanged];}
+-(void)volume:(id)sender{engine.push({Command::Volume,(int)volume.integerValue});[self markChanged];[self syncMixerControls];}
+-(void)pauseAudio {loading=YES;if(unit)AudioOutputUnitStop(unit);engine.resetVoices();}
+-(void)resumeAudio {loading=NO;if(unit&&audioOK){OSStatus e=AudioOutputUnitStart(unit);if(e){audioOK=false;[self message:@"Could not restart audio. Reopen the app."];}}}
+-(void)root:(id)sender{[self pauseAudio];engine.samples[selectedInstrument].root=(int)rootMenu.indexOfSelectedItem;[self resumeAudio];[self markChanged];[self.window makeFirstResponder:self];}
+-(void)oneShot:(id)sender{[self pauseAudio];engine.samples[selectedInstrument].oneShot=oneShot.state==NSControlStateValueOn;[self resumeAudio];[self markChanged];[self.window makeFirstResponder:self];}
+-(void)audition:(id)sender{engine.push({engine.samples[selectedInstrument].synth?Command::Audition:Command::On,selectedTrack,60,100,selectedInstrument});[self.window makeFirstResponder:self];}
+-(NSInteger)freeInstrument {for(int i=0;i<Instruments;i++)if(engine.samples[i].empty())return i;return -1;}
+-(void)browse:(id)sender {if(!libraryBrowser)libraryBrowser=[[LibraryBrowser alloc]initWithTarget:self];NSInteger slot=engine.samples[selectedInstrument].empty()?selectedInstrument:[self freeInstrument];[libraryBrowser showForInstrument:slot>=0?slot:selectedInstrument];}
+-(void)showSampleEditor:(id)sender {
+    if(self.window.attachedSheet)return;
+    if(engine.samples[selectedInstrument].synth||engine.samples[selectedInstrument].empty()){[self message:@"Choose a loaded sample instrument to edit. Braids and Plaits sounds have their own synth editor."];return;}
+    [self stop:nil];[libraryBrowser stopPreview:nil];[libraryBrowser.window orderOut:nil];[synthWindow orderOut:nil];[effectsWindow orderOut:nil];[mixerWindow orderOut:nil];[songWindow orderOut:nil];
+    if(!sampleEditor)sampleEditor=[[SampleEditor alloc]initWithTarget:self];
+    [sampleEditor showSlot:selectedInstrument sample:engine.samples[selectedInstrument] name:names[selectedInstrument] uses:[self usesOfInstrument:selectedInstrument] generation:sampleGenerations[selectedInstrument] parent:self.window tempo:(int)tempo.integerValue];
+}
+-(BOOL)applySampleEdit:(SampleEdit)edit slot:(NSInteger)slot generation:(uint64_t)generation {
+    if(slot<0||slot>=Instruments||generation!=sampleGenerations[slot]||engine.samples[slot].synth||engine.samples[slot].empty())return NO;
+    if(edit==engine.samples[slot].edit)return YES;
+    Sample prepared;if(!prepareSampleEdit(engine.samples[slot],edit,prepared))return NO;
+    [self pauseAudio];engine.samples[slot]=std::move(prepared);sampleGenerations[slot]++;[self resumeAudio];[self markChanged];[self syncControls];
+    int slices=(int)engine.samples[slot].slices.size();
+    [self message:slices?[NSString stringWithFormat:@"Instrument %02ld keeps %d slices. On a step, ⌘K then type the slice number. The original file is untouched.",slot+1,slices]:[NSString stringWithFormat:@"Sample edits applied to instrument %02ld. Original file untouched; reopen the editor to adjust or reset.",slot+1]];return YES;
+}
+-(BOOL)loadInstrumentURL:(NSURL*)url slot:(NSInteger)i {
+    if(i<0||i>=Instruments)return NO;
+    int uses=[self usesOfInstrument:(int)i];
+    if(uses&&!testMode){NSAlert* alert=[NSAlert new];alert.messageText=[NSString stringWithFormat:@"Replace instrument %02ld?",(long)i+1];alert.informativeText=[NSString stringWithFormat:@"%d steps use this instrument. They will all play the new sample. Choose an empty slot to keep the existing sound.",uses];[alert addButtonWithTitle:@"Replace"];[alert addButtonWithTitle:@"Cancel"];if([alert runModal]!=NSAlertFirstButtonReturn)return NO;}
+    Sample sample;NSString* error=nil;if(!loadSample(url,sample,&error)){[self message:error];if(!testMode){NSAlert* alert=[NSAlert new];alert.messageText=@"Sample could not be loaded";alert.informativeText=error;[alert runModal];}return NO;}
+    sample.root=engine.samples[i].root;sample.oneShot=engine.samples[i].oneShot;
+    [self pauseAudio];engine.samples[i]=std::move(sample);sampleGenerations[i]++;[self resumeAudio];names[i]=url.lastPathComponent;paths[i]=url.path;demoIDs[i]=@(-1);selectedInstrument=(int)i;[self syncControls];[self markChanged];
+    [self message:[NSString stringWithFormat:@"Loaded instrument %02ld: %@. Choose a step, then play with Write notes on or click Use on step.",(long)i+1,url.lastPathComponent]];
+    return YES;
+}
+-(BOOL)loadLibraryURL:(NSURL*)url instrument:(NSInteger)i {
+    if(![self loadInstrumentURL:url slot:i])return NO;
+    [self.window makeKeyAndOrderFront:nil];[self.window makeFirstResponder:self];return YES;
+}
+-(NSArray<NSString*>*)instrumentSlotTitles {
+    NSMutableArray* titles=[NSMutableArray array];for(int i=0;i<Instruments;i++)[titles addObject:[NSString stringWithFormat:@"%02d — %@",i+1,names[i]]];return titles;
+}
+-(NSURL*)dropURL:(id<NSDraggingInfo>)info {
+    NSArray* urls=[info.draggingPasteboard readObjectsForClasses:@[NSURL.class] options:@{NSPasteboardURLReadingFileURLsOnlyKey:@YES}];
+    NSURL* url=urls.firstObject;return url.isFileURL&&[libraryExtensions()containsObject:url.pathExtension.lowercaseString]?url:nil;
+}
+-(NSDragOperation)draggingEntered:(id<NSDraggingInfo>)info{return [self dropURL:info]?NSDragOperationCopy:NSDragOperationNone;}
+-(BOOL)performDragOperation:(id<NSDraggingInfo>)info {
+    NSURL* url=[self dropURL:info];if(!url)return NO;NSInteger slot=-1;
+    for(int i=0;i<Instruments;i++)if([paths[i]isEqual:url.path]){slot=i;break;}
+    if(slot<0){slot=[self freeInstrument];if(slot<0){[self message:@"All 48 instrument slots are full. Open Sample Library and choose an instrument slot to replace."];return NO;}if(![self loadInstrumentURL:url slot:slot])return NO;}
+    selectedInstrument=(int)slot;NSPoint p=[self convertPoint:info.draggingLocation fromView:nil];
+    NSPoint gp=[grid convertPoint:p fromView:self];if(NSPointInRect(p,gridScroll.frame)&&gp.x>=48&&gp.x<48+[self totalColumns]*156&&gp.y>=40&&gp.y<40+[self patternLength]*17){[self gridClick:gp extending:NO];selectedInstrument=(int)slot;[self useInstrument:nil];}
+    [self syncControls];return YES;
+}
+-(void)page:(id)sender {[self resetSelection];trackPage=(int)pages.selectedSegment;selectedTrack=trackPage*4+selectedTrack%4;[self.window makeFirstResponder:self];[self setNeedsDisplay:YES];}
+-(void)instrument:(id)sender {selectedInstrument=(int)instrumentMenu.indexOfSelectedItem;[self syncControls];[self.window makeFirstResponder:self];}
+-(void)useInstrument:(id)sender {
+    if(engine.samples[selectedInstrument].empty()){[self message:@"Choose a sample (⌘B) or create a Braids or Plaits synth (⇧⌘S) in this slot first."];return;}
+    [self rememberRows];auto& c=cells[selectedRow][selectedTrack][selectedNoteColumn];if(c.note<0)c.note=60;c.instrument=selectedInstrument;
+    [self sendCell:selectedRow track:selectedTrack];[self markChanged];[self.window makeFirstResponder:self];
+    [self message:[NSString stringWithFormat:@"Step %02d · track %02d now uses instrument %02d.",selectedRow+1,selectedTrack+1,selectedInstrument+1]];
+}
+-(void)noteOffStep:(id)sender { [self rememberRows];cells[selectedRow][selectedTrack][selectedNoteColumn]={-2,100,-1};[self sendCell:selectedRow track:selectedTrack];[self markChanged];[self.window makeFirstResponder:self];}
+-(void)clear:(id)sender{[self rememberRows];for(int r=0;r<[self patternLength];r++){cells[r][selectedTrack]={};[self sendCell:r track:selectedTrack];}[self markChanged];[self syncControls];[self message:@"All note columns in this track cleared. Command-Z undoes this."];}
+-(void)demoPattern:(id)sender {
+    [self rememberRows];for(int r=0;r<[self patternLength];r++)cells[r]={};
+    for(int r=0;r<[self patternLength];r++)for(int t=0;t<Tracks;t++){int note=-1;if(t==0&&r%4==0)note=std::array<int,8>{60,64,67,72,67,64,62,59}[r/4];if(t==1&&r%4==0)note=60;if(t==2&&r%2==0)note=60;if(t==3&&r%8==0)note=48+(r>=16?5:0);cells[r][t][0]={note,85,note>=0?t:-1};[self sendCell:r track:t];}
+    [self markChanged];[self syncControls];[self message:@"Demo pattern ready. Press Play. Instruments 01–04, tracks 01–04."];
+}
+-(NSDictionary*)project {
+    NSMutableArray* instruments=[NSMutableArray array];for(int i=0;i<Instruments;i++){NSString* kind=!engine.samples[i].synth?@"sample":synthPatches[i].engine==PlaitsEngine?@"plaits":@"braids";[instruments addObject:@{@"path":paths[i],@"root":@(engine.samples[i].root),@"oneShot":@(engine.samples[i].oneShot),@"demo":demoIDs[i],@"filter":@(instrumentEffects[i].filter),@"cutoff":@(instrumentEffects[i].cutoff),@"send":@(instrumentEffects[i].send),@"sampleEdit":sampleEditDictionary(engine.samples[i].edit),@"type":kind,@"synth":synthDictionary(synthPatches[i])}];}
+    patterns[selectedPattern]=cells;NSMutableArray* bank=[NSMutableArray array];for(const auto& pattern:patterns)[bank addObject:patternDictionary(pattern)];
+    NSMutableArray* counts=[NSMutableArray array];for(int count:columnCounts)[counts addObject:@(count)];
+    NSMutableArray* mix=[NSMutableArray array];for(auto m:trackMix)[mix addObject:@{@"level":@(m.level),@"pan":@(m.pan),@"mute":@(m.mute),@"solo":@(m.solo)}];
+    NSMutableArray* lengths=[NSMutableArray array];for(int length:patternLengths)[lengths addObject:@(length)];
+    return @{@"version":@12,@"patternLengths":lengths,@"mixer":mix,@"swing":@(swingControl.integerValue),@"delay":@{@"division":@(delaySettings.division),@"feedback":@(delaySettings.feedback),@"mix":@(delaySettings.mix)},@"bpm":@(tempo.integerValue),@"volume":@(volume.integerValue),@"instruments":instruments,@"patterns":bank,@"columns":counts,@"song":songOrder};
+}
+-(void)markChanged {changed=YES;recoveryPending=YES;self.window.documentEdited=YES;}
+-(BOOL)write:(NSDictionary*)p to:(NSURL*)url {
+    NSError* error=nil;NSData* data=[NSJSONSerialization dataWithJSONObject:p options:NSJSONWritingPrettyPrinted error:&error];
+    if(!data||![data writeToURL:url options:NSDataWritingAtomic error:&error]){[self message:[@"Could not save: " stringByAppendingString:error.localizedDescription?:@"Unknown error"]];return NO;}return YES;
+}
+-(BOOL)writeRecovery {
+    lastRecovery=NSDate.timeIntervalSinceReferenceDate;
+    if(recoveryBlocked)return NO;
+    NSError* error=nil;
+    if(![NSFileManager.defaultManager createDirectoryAtURL:recoveryURL.URLByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:&error]){[self message:[@"Recovery could not be saved: " stringByAppendingString:error.localizedDescription]];return NO;}
+    NSMutableDictionary* p=[[self project] mutableCopy];p[@"savedProjectPath"]=projectURL.path?:@"";p[@"hasUnsavedChanges"]=@(changed);
+    if(![self write:p to:recoveryURL])return NO;recoveryPending=NO;return YES;
+}
+-(void)restoreSession {
+    if(![NSFileManager.defaultManager fileExistsAtPath:recoveryURL.path])return;
+    NSData* data=[NSData dataWithContentsOfURL:recoveryURL];id p=data?[NSJSONSerialization JSONObjectWithData:data options:0 error:nil]:nil;
+    if(![self restoreProject:p]){recoveryBlocked=YES;recoveryPending=NO;[self message:@"Last session could not be restored (a sample may be missing). Recovery is preserved; use Open to load a project."];return;}
+    if([p[@"version"]intValue]<12){NSURL* backup=[recoveryURL.URLByDeletingLastPathComponent URLByAppendingPathComponent:[NSString stringWithFormat:@"Recovery-v%d-%@.trackermac",[p[@"version"]intValue],NSUUID.UUID.UUIDString]];NSError* error=nil;if(![NSFileManager.defaultManager copyItemAtURL:recoveryURL toURL:backup error:&error]){recoveryBlocked=YES;recoveryPending=NO;[self message:@"Session restored, but the old-format backup could not be saved. Save a new project manually."];return;}}
+    NSString* path=p[@"savedProjectPath"];if([path isKindOfClass:NSString.class]&&path.length)projectURL=[NSURL fileURLWithPath:path];
+    changed=[p[@"hasUnsavedChanges"] isKindOfClass:NSNumber.class]?[p[@"hasUnsavedChanges"] boolValue]:YES;
+    self.window.documentEdited=changed;recoveryPending=NO;
+    [self message:@"Your last session is restored. Playback is stopped."];
+}
+-(void)rememberRows {NSDictionary* snapshot=@{@"index":@(selectedPattern),@"length":@([self patternLength]),@"rows":patternDictionary(cells)};[[patternUndo prepareWithInvocationTarget:self]restoreRows:snapshot];[patternUndo setActionName:@"Pattern edit"];}
+-(void)restoreRows:(NSDictionary*)snapshot {
+    int target=[snapshot[@"index"]intValue];[self selectPattern:target];[self rememberRows];cells=patternFromDictionary(snapshot[@"rows"]);patternLengths[target]=[snapshot[@"length"]intValue];engine.push({Command::PatternLength,target,patternLengths[target]});
+    for(const auto& row:cells)for(int t=0;t<Tracks;t++)for(int col=0;col<NoteColumns;col++)if(row[t][col].note!=-1||row[t][col].instrument!=-1||row[t][col].effect)columnCounts[t]=std::max(columnCounts[t],col+1);
+    for(int r=0;r<Rows;r++)for(int t=0;t<Tracks;t++)[self sendCell:r track:t];[self markChanged];[self syncControls];
+}
+-(void)save:(id)sender{[self saveProject];}
+-(void)undoPattern:(id)sender{[patternUndo undo];}
+-(void)redoPattern:(id)sender{[patternUndo redo];}
+-(BOOL)validateMenuItem:(NSMenuItem*)item{if(self.window.attachedSheet)return NO;if(item.action==@selector(undoPattern:))return patternUndo.canUndo;if(item.action==@selector(redoPattern:))return patternUndo.canRedo;return YES;}
+
+-(BOOL)saveProject {
+    NSSavePanel* panel=[NSSavePanel savePanel];panel.nameFieldStringValue=projectURL.lastPathComponent?:@"My pattern.trackermac";if(projectURL)panel.directoryURL=projectURL.URLByDeletingLastPathComponent;
+    if([panel runModal]!=NSModalResponseOK)return NO;
+    if(![self write:[self project] to:panel.URL])return NO;
+    projectURL=panel.URL;changed=NO;self.window.documentEdited=NO;
+    if(!recoveryBlocked)[self writeRecovery];
+    [self message:@"Project saved. Keep its sample files in place."];return YES;
+}
+-(BOOL)restoreProject:(id)input {
+    NSDictionary* p=normalizeProject(input);if(!p){[self message:@"That is not a valid OCKM TRKR project (supported versions: 1–12)."];return NO;}
+    std::array<Sample,Instruments> samples;NSMutableArray* newNames=[NSMutableArray array];NSMutableArray* newPaths=[NSMutableArray array];NSMutableArray* newDemos=[NSMutableArray array];
+    for(int i=0;i<Instruments;i++){
+        id inst=p[@"instruments"][i];NSString* path=inst[@"path"];int demoID=[inst[@"demo"]intValue];NSString* error=nil;
+        if([inst[@"type"]isEqual:@"braids"]||[inst[@"type"]isEqual:@"plaits"]){samples[i].synth=true;BOOL plaits=[inst[@"type"]isEqual:@"plaits"];int model=[inst[@"synth"][@"model"]intValue];[newNames addObject:[NSString stringWithFormat:@"%@ · %s",plaits?@"Plaits":@"Braids",plaits?plaitsModelNames[model]:synthModelNames[model]]];}
+        else if(path.length){if(!loadSample([NSURL fileURLWithPath:path],samples[i],&error)){[self message:[NSString stringWithFormat:@"Could not load %@. %@",path.lastPathComponent,error]];return NO;}[newNames addObject:path.lastPathComponent];}
+        else if(demoID>=0){samples[i]=demo(demoID);[newNames addObject:@[@"Glass • demo",@"Kick • demo",@"Hat • demo",@"Bass • demo"][demoID]];}
+        else [newNames addObject:@"Empty"];
+        samples[i].root=[inst[@"root"]intValue];samples[i].oneShot=[inst[@"oneShot"]boolValue];
+        SampleEdit edit=sampleEditFromDictionary(inst[@"sampleEdit"]);if(edit!=SampleEdit{}){Sample processed;if(!prepareSampleEdit(samples[i],edit,processed)){[self message:[NSString stringWithFormat:@"Sample edits no longer fit instrument %02d. Its source file may have changed.",i+1]];return NO;}samples[i]=std::move(processed);}
+        [newPaths addObject:path];[newDemos addObject:@(demoID)];
+    }
+    engine.push({Command::Stop});[self pauseAudio];engine.samples=std::move(samples);for(auto& generation:sampleGenerations)generation++;names=newNames;paths=newPaths;demoIDs=newDemos;
+    for(int i=0;i<Instruments;i++){id fx=p[@"instruments"][i];SynthPatch patch=synthFromDictionary(fx[@"synth"]);if([fx[@"type"]isEqual:@"plaits"])patch.engine=PlaitsEngine;else if([fx[@"type"]isEqual:@"braids"])patch.engine=BraidsEngine;synthPatches[i]=patch;[self sendSynthPatch:i];instrumentEffects[i]={[fx[@"filter"]intValue],[fx[@"cutoff"]intValue],[fx[@"send"]intValue]};[self sendInstrumentEffects:i];}
+    for(int t=0;t<Tracks;t++){id m=p[@"mixer"][t];trackMix[t]={[m[@"level"]intValue],[m[@"pan"]intValue],[m[@"mute"]boolValue],[m[@"solo"]boolValue]};[self sendTrackMix:t];}
+    id d=p[@"delay"];delaySettings={[d[@"division"]intValue],[d[@"feedback"]intValue],[d[@"mix"]intValue]};[self sendDelayEffects];
+    patterns.clear();for(id pattern in p[@"patterns"])patterns.push_back(patternFromDictionary(pattern));patternLengths.clear();for(NSNumber* length in p[@"patternLengths"])patternLengths.push_back(length.intValue);selectedPattern=0;selectedNoteColumn=0;cells=patterns[0];
+    for(int t=0;t<Tracks;t++)columnCounts[t]=[p[@"columns"][t]intValue];songOrder=[p[@"song"]mutableCopy];engine.installPatterns(patterns,patternLengths);[self sendSong];
+    swingControl.integerValue=[p[@"swing"]intValue];[self swingChanged:nil];
+    tempo.integerValue=[p[@"bpm"]intValue];[self tempo:nil];volume.integerValue=[p[@"volume"]intValue];[self volume:nil];selectedTrack=0;selectedRow=0;selectedInstrument=0;trackPage=0;pages.selectedSegment=0;selectedField=0;anchorRow=-1;numberEntry=nil;
+    [synthPresetOrigins removeAllObjects];[self resumeAudio];[self syncControls];[patternUndo removeAllActions];changed=NO;self.window.documentEdited=NO;return YES;
+}
+-(void)open:(id)sender {
+    if(changed){NSAlert* alert=[NSAlert new];alert.messageText=@"Keep your current pattern?";alert.informativeText=@"Opening another project replaces this session. Save a project file to keep it.";[alert addButtonWithTitle:@"Save…"];[alert addButtonWithTitle:@"Cancel"];[alert addButtonWithTitle:@"Discard changes"];NSModalResponse choice=[alert runModal];if(choice==NSAlertSecondButtonReturn)return;if(choice==NSAlertFirstButtonReturn&&![self saveProject])return;}
+    NSOpenPanel* panel=[NSOpenPanel openPanel];if([panel runModal]!=NSModalResponseOK)return;
+    NSData* d=[NSData dataWithContentsOfURL:panel.URL];id p=d?[NSJSONSerialization JSONObjectWithData:d options:0 error:nil]:nil;
+    if(![self restoreProject:p])return;projectURL=panel.URL;
+    // A failed recovery is retained separately before a new session replaces it.
+    if(recoveryBlocked){NSURL* backup=[recoveryURL.URLByDeletingLastPathComponent URLByAppendingPathComponent:[NSString stringWithFormat:@"Unrestored-%@.trackermac",NSUUID.UUID.UUIDString]];NSError* error=nil;if(![NSFileManager.defaultManager copyItemAtURL:recoveryURL toURL:backup error:&error]){[self message:@"Project opened, but the previous recovery could not be backed up. Save this project manually."];return;}recoveryBlocked=NO;}
+    [self writeRecovery];[self message:@"Project opened."];
+}
+-(void)syncControls {
+    [instrumentMenu removeAllItems];for(int i=0;i<Instruments;i++)[instrumentMenu addItemWithTitle:[NSString stringWithFormat:@"%02d  %@",i+1,names[i]]];[instrumentMenu selectItemAtIndex:selectedInstrument];
+    [rootMenu selectItemAtIndex:engine.samples[selectedInstrument].root];oneShot.state=engine.samples[selectedInstrument].oneShot?NSControlStateValueOn:NSControlStateValueOff;
+    sampleEditButton.enabled=!engine.samples[selectedInstrument].synth&&!engine.samples[selectedInstrument].empty();
+    rootMenu.enabled=!engine.samples[selectedInstrument].synth;oneShot.enabled=rootMenu.enabled;
+    selectedRow=std::min(selectedRow,[self patternLength]-1);trackPage=selectedTrack/4;selectedNoteColumn=std::min(selectedNoteColumn,columnCounts[selectedTrack]-1);[self syncSong];[self layoutGrid];
+    NSString* field=@[@"NOTE",@"INSTRUMENT",@"VELOCITY",@"EFFECT",@"FX VALUE"][selectedField];
+    NSString* hint=@[@"A W S E D F… notes · . note off · Return toggles writing · ⌘K sets a slice on this step",@"Type 01–48 · Option-arrows change slot",@"Type 001–127 · Option-arrows adjust loudness",@"P PAN · O OFFSET · C CHANCE · L LOW-PASS · H HIGH-PASS · D DELAY · T TIMBRE · B COLOUR · S SLICE",@"000–100: pan / chance / filter / delay / synth · OFF 000–099% · SLC 001–064"][selectedField];
+    cursorLabel.stringValue=[NSString stringWithFormat:@"P%02d / ROW %02d / TRACK %02d.%d / %@%@ · %@\n%@",selectedPattern+1,selectedRow+1,selectedTrack+1,selectedNoteColumn+1,field,anchorRow>=0?@" · BLOCK SELECTED":@"",armed?@"WRITING NOTES":@"AUDITION ONLY",hint];
+    [self syncEffectsControls];[self syncSynthControls];[self syncMixerControls];[grid setNeedsDisplay:YES];[self setNeedsDisplay:YES];
+}
+-(void)followStepInstrument {int i=cells[selectedRow][selectedTrack][selectedNoteColumn].instrument;if(i>=0)selectedInstrument=i;[self syncControls];}
+-(void)mouseDown:(NSEvent*)event {[self.window makeFirstResponder:self];}
+#include "SongPanel.hpp"
+#include "PatternGrid.hpp"
+#include "PatternEditing.hpp"
+#include "EffectsPanel.hpp"
+#include "FillPanel.hpp"
+#include "SynthPanel.hpp"
+#include "MixerPanel.hpp"
+-(void)drawRect:(NSRect)dirty {
+    [color(.045,.06,.075) setFill];NSRectFill(self.bounds);
+    text(@"OCKM TRKR",24,20,24,ink());text(@"PERSONAL PLAYGROUND   /   16",720,28,11,accent(),true);
+    NSString* transport=engine.playing?[NSString stringWithFormat:@"%@ · P%02d · ROW %02d",engine.songPosition>=0?[NSString stringWithFormat:@"SONG %02d",engine.songPosition.load()+1]:@"PATTERN",engine.playingPattern.load()+1,engine.row.load()+1]:@"STOPPED";text(transport,285,29,11,accent(),true);
+    text(@"LEVEL",590,79,11,ink(),true);text(@"MIDI INPUT",24,119,11,ink(),true);
+    if(bankHidden)return;
+    [NSGraphicsContext saveGraphicsState];NSAffineTransform* shift=[NSAffineTransform transform];[shift translateXBy:self.bounds.size.width-1000 yBy:0];[shift concat];
+    text(@"INSTRUMENT BANK / 48 SLOTS",720,157,11,accent(),true);
+    text(engine.samples[selectedInstrument].synth?@"Played pitch":@"Root note",720,309,12,ink());
+    int uses=[self usesOfInstrument:selectedInstrument];text([NSString stringWithFormat:@"USED IN %d STEPS",uses],720,534,10,color(.45,.53,.61),true);
+    const auto& pcm=engine.samples[selectedInstrument].pcm;
+    if(!pcm.empty()){NSBezierPath* wave=[NSBezierPath bezierPath];for(int x=0;x<255;x++){size_t begin=(pcm.size()/2)*x/255,end=(pcm.size()/2)*(x+1)/255;float maximum=0;for(size_t i=begin;i<end;i+=std::max(size_t(1),(end-begin)/64))maximum=std::max(maximum,std::abs(pcm[i*2]));[wave moveToPoint:NSMakePoint(720+x,475-maximum*25)];[wave lineToPoint:NSMakePoint(720+x,475+maximum*25)];}[accent()setStroke];[wave stroke];}
+    if(engine.samples[selectedInstrument].synth){
+        BOOL plaits=synthPatches[selectedInstrument].engine==PlaitsEngine;auto patch=synthPatches[selectedInstrument];
+        text(plaits?@"PLAITS · LIVE SYNTH":@"BRAIDS · LIVE SYNTH",720,457,13,accent(),true);
+        text(plaits?[NSString stringWithFormat:@"HAR %03d  /  TIM %03d  /  MOR %03d",patch.harmonics,patch.timbre,patch.colour]:[NSString stringWithFormat:@"TIM %03d  /  COL %03d",patch.timbre,patch.colour],720,483,12,ink(),true);
+        text(@"Note = pitch · OFF releases envelope",720,512,11,ink());
+    }else text([NSString stringWithFormat:@"%.2f sec  ·  stereo",pcm.size()/2/Rate],720,512,11,color(.55,.63,.69),true);
+    text(@"ENTRY SPACING",720,593,11,ink(),true);
+    text([NSString stringWithFormat:@"OCTAVE %d · %@",octave,armed?@"WRITE ON":@"AUDITION"],720,660,11,accent(),true);
+    text(@"Return: write · Space: play / stop",720,683,11,ink());
+    text(@"Shift-arrows: select · ⌥ arrows: edit",720,705,11,ink());
+    [color(.14,.2,.22)setFill];NSRectFill(NSMakeRect(720,730,255,6));[accent()setFill];NSRectFill(NSMakeRect(720,730,255*engine.peak.load(),6));[NSGraphicsContext restoreGraphicsState];
+}
+-(void)shutdown{if(fillWindow.sheetParent)[fillWindow.sheetParent endSheet:fillWindow];[fillWindow close];[effectsWindow close];[synthWindow close];[mixerWindow close];[songWindow close];[sampleEditor close];[libraryBrowser stopPreview:nil];[libraryBrowser close];[timer invalidate];if(midiPort)MIDIPortDispose(midiPort);if(midiClient)MIDIClientDispose(midiClient);if(unit){AudioOutputUnitStop(unit);AudioUnitUninitialize(unit);AudioComponentInstanceDispose(unit);unit=nullptr;}}
+@end
+@implementation SongTable
+-(void)keyDown:(NSEvent*)event {
+    if(event.keyCode==36){[self.tracker editSongPattern:nil];return;}
+    if([event.charactersIgnoringModifiers isEqual:@" "]){TrackerView* v=self.tracker;if(v->engine.playing)[v stop:nil];else [v playSong:nil];return;}
+    if(event.keyCode==51){[self.tracker removeSong:nil];return;}
+    [super keyDown:event];
+}
+@end
+@implementation PatternGrid
+-(BOOL)isFlipped{return YES;}
+-(void)drawRect:(NSRect)rect{[self.tracker drawGrid];}
+-(void)mouseDown:(NSEvent*)event{[self.tracker gridClick:[self convertPoint:event.locationInWindow fromView:nil] extending:(event.modifierFlags&NSEventModifierFlagShift)!=0];}
+@end
+@interface Delegate:NSObject<NSApplicationDelegate,NSWindowDelegate>
+@property(strong)NSWindow* window;@property(strong)TrackerView* view;
+@end
+@implementation Delegate
+-(void)applicationDidFinishLaunching:(NSNotification*)n{
+    NSString* iconPath=[NSBundle.mainBundle pathForResource:@"TrackerMac" ofType:@"icns"];
+    if(iconPath)NSApp.applicationIconImage=[[NSImage alloc]initWithContentsOfFile:iconPath];
+    self.window=[[NSWindow alloc]initWithContentRect:NSMakeRect(0,0,1000,840) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];self.window.title=@"OCKM TRKR";self.window.delegate=self;self.window.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];self.view=[[TrackerView alloc]initWithFrame:NSMakeRect(0,0,1000,840)];self.window.contentView=self.view;self.window.contentMinSize=NSMakeSize(1000,840);[self.window setContentSize:NSMakeSize(1360,880)];[self.window setFrameAutosaveName:@"OCKM TRACKR workspace"];
+    for(NSString* title in @[@"File",@"Edit",@"View"]){NSMenuItem* top=[NSMenuItem new];top.title=title;NSMenu* menu=[[NSMenu alloc]initWithTitle:title];top.submenu=menu;[NSApp.mainMenu addItem:top];
+        if([title isEqual:@"File"]){NSMenuItem* sample=[menu addItemWithTitle:@"Sample Editor…" action:@selector(showSampleEditor:) keyEquivalent:@"e"];sample.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;sample.target=self.view;NSMenuItem* song=[menu addItemWithTitle:@"Patterns & Song…" action:@selector(showSong:) keyEquivalent:@"p"];song.target=self.view;NSMenuItem* save=[menu addItemWithTitle:@"Save Project…" action:@selector(save:) keyEquivalent:@"s"];save.target=self.view;NSMenuItem* open=[menu addItemWithTitle:@"Open Project…" action:@selector(open:) keyEquivalent:@"o"];open.target=self.view;NSMenuItem* browser=[menu addItemWithTitle:@"Sample Library…" action:@selector(browse:) keyEquivalent:@"b"];browser.target=self.view;NSMenuItem* fx=[menu addItemWithTitle:@"Effects…" action:@selector(showEffects:) keyEquivalent:@"e"];fx.target=self.view;NSMenuItem* synth=[menu addItemWithTitle:@"Synth…" action:@selector(showSynth:) keyEquivalent:@"s"];synth.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;synth.target=self.view;NSMenuItem* length=[menu addItemWithTitle:@"Pattern Length" action:@selector(focusPatternLength:) keyEquivalent:@"l"];length.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;length.target=self.view;NSMenuItem* swing=[menu addItemWithTitle:@"Adjust Swing" action:@selector(focusSwing:) keyEquivalent:@"g"];swing.target=self.view;NSMenuItem* mixer=[menu addItemWithTitle:@"Track Mixer…" action:@selector(showMixer:) keyEquivalent:@"m"];mixer.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;mixer.target=self.view;}
+        else if([title isEqual:@"View"]){NSMenuItem* bank=[menu addItemWithTitle:@"Show / Hide Instrument Bank" action:@selector(toggleBank:) keyEquivalent:@"b"];bank.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;bank.target=self.view;}
+        else{NSMenuItem* undo=[menu addItemWithTitle:@"Undo Pattern Edit" action:@selector(undoPattern:) keyEquivalent:@"z"];undo.target=self.view;NSMenuItem* redo=[menu addItemWithTitle:@"Redo Pattern Edit" action:@selector(redoPattern:) keyEquivalent:@"z"];redo.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;redo.target=self.view;
+            NSMenuItem* fill=[menu addItemWithTitle:@"Fill From/To…" action:@selector(showFill:) keyEquivalent:@"f"];fill.target=self.view;
+            [menu addItem:NSMenuItem.separatorItem];
+            for(NSArray* spec in @[@[@"Cut",@"cut:",@"x"],@[@"Copy",@"copy:",@"c"],@[@"Paste",@"paste:",@"v"],@[@"Select Track",@"selectAll:",@"a"],@[@"Duplicate Below",@"duplicate:",@"d"]]){[menu addItemWithTitle:spec[0] action:NSSelectorFromString(spec[1]) keyEquivalent:spec[2]];}
+        }}
+    [self.view restoreSession];[self.window center];[self.window makeKeyAndOrderFront:nil];[self.window makeFirstResponder:self.view];[NSApp activateIgnoringOtherApps:YES];
+}
+-(void)windowDidResignKey:(NSNotification*)n{for(auto key:self.view->heldKeys)self.view->engine.push({Command::Off,0,key.second});self.view->heldKeys.clear();}
+-(BOOL)windowShouldClose:(NSWindow*)window{return [self canClose];}
+-(BOOL)canClose {
+    if([self.view writeRecovery])return YES;
+    if(!self.view->changed)return YES;
+    NSAlert* alert=[NSAlert new];alert.messageText=@"Your session could not be saved automatically.";alert.informativeText=@"Save a project before closing to keep your changes.";[alert addButtonWithTitle:@"Save…"];[alert addButtonWithTitle:@"Cancel"];[alert addButtonWithTitle:@"Close without saving"];NSModalResponse r=[alert runModal];return r==NSAlertThirdButtonReturn||(r==NSAlertFirstButtonReturn&&[self.view saveProject]);
+}
+-(NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication*)app{return (!self.window.visible||[self canClose])?NSTerminateNow:NSTerminateCancel;}
+-(BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication*)app{return YES;}
+-(void)applicationWillTerminate:(NSNotification*)n{[self.view shutdown];}
+@end
+
+#ifndef TRACKER_TEST_MAIN
+int main(int argc,const char** argv){@autoreleasepool {
+    if(argc>1&&std::string(argv[1])=="--list-midi"){MIDIClientRef c;MIDIClientCreate(CFSTR("Tracker probe"),nullptr,nullptr,&c);for(ItemCount i=0;i<MIDIGetNumberOfSources();i++){CFStringRef s=nullptr;MIDIObjectGetStringProperty(MIDIGetSource(i),kMIDIPropertyDisplayName,&s);NSString* name=CFBridgingRelease(s);printf("%s\n",name.UTF8String);}MIDIClientDispose(c);return 0;}
+    [NSApplication sharedApplication];NSApp.activationPolicy=NSApplicationActivationPolicyRegular;NSMenu* menu=[NSMenu new];NSMenuItem* item=[NSMenuItem new];[menu addItem:item];NSMenu* app=[NSMenu new];[app addItemWithTitle:@"Quit OCKM TRKR" action:@selector(terminate:) keyEquivalent:@"q"];item.submenu=app;NSApp.mainMenu=menu;Delegate* delegate=[Delegate new];NSApp.delegate=delegate;[NSApp run];
+}return 0;}
+
+#endif

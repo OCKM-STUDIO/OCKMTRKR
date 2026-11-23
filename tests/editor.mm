@@ -1,0 +1,76 @@
+#define TRACKER_TEST_MAIN
+#include "../src/main.mm"
+#include <cassert>
+int main(){@autoreleasepool {
+    [NSApplication sharedApplication];testMode=true;
+    TrackerView* v=[[TrackerView alloc]initWithFrame:NSMakeRect(0,0,1000,840)];
+    assert(v->entrySpacing==1&&v->anchorRow==-1);
+    // Traverse fields and tracks, including page transitions; selection stays anchored.
+    [v moveRow:0 column:19 extending:NO];assert(v->selectedTrack==3&&v->selectedField==4);
+    [v moveRow:2 column:1 extending:YES];assert(v->selectedTrack==4&&v->trackPage==1&&v->anchorRow==0&&v->anchorColumn==19);
+    [v moveRow:100 column:100 extending:NO];assert(v->selectedTrack==15&&v->selectedRow==31&&v->selectedField==4&&v->anchorRow==-1);
+    // Entry spacing wraps and 0 holds position; note entry preserves the row's effect.
+    v->selectedTrack=0;v->selectedRow=30;v->selectedField=0;v->entrySpacing=4;v->armed=true;
+    v->cells[30][0][0].effect=Pan;v->cells[30][0][0].value=12;
+    [v note:60 velocity:90];assert(v->selectedRow==2&&v->cells[30][0][0].note==60&&v->cells[30][0][0].value==12);
+    v->entrySpacing=0;[v note:64 velocity:100];assert(v->selectedRow==2);
+    // Decimal instrument numbers are one based, and values stay in range.
+    v->selectedField=1;[v enterNumber:@"4"];[v enterNumber:@"8"];assert(v->cells[2][0][0].instrument==47);
+    v->numberEntry=nil;v->selectedField=2;[v enterNumber:@"1"];[v enterNumber:@"2"];[v enterNumber:@"7"];assert(v->cells[2][0][0].velocity==127);
+    // Copy complete rows across tracks; paste at final track/row clips safely.
+    v->cells[0][0][0]={60,88,0,Pan,0};v->cells[0][1][0]={67,70,2,Chance,100};v->cells[1][0][0]={-2,100,-1};
+    v->anchorRow=0;v->anchorColumn=0;v->selectedRow=1;v->selectedTrack=1;v->selectedField=4;[v copy:nil];
+    v->selectedRow=31;v->selectedTrack=15;v->selectedField=0;
+    [v->patternUndo removeAllActions];[v->patternUndo beginUndoGrouping];[v paste:nil];[v->patternUndo endUndoGrouping];
+    assert(v->cells[31][15][0].note==60&&v->cells[31][15][0].effect==Pan&&v->cells[31][15][0].value==0);
+    [v->patternUndo undo];assert(v->cells[31][15][0].note==-1);[v->patternUndo redo];assert(v->cells[31][15][0].note==60);
+    // Pasting only notes uses the current instrument for an empty destination.
+    v->selectedTrack=0;v->selectedRow=0;v->selectedField=0;[v resetSelection];[v copy:nil];v->selectedRow=10;v->selectedInstrument=3;[v paste:nil];assert(v->cells[10][0][0].note==60&&v->cells[10][0][0].instrument==3);
+    // Block transposition only changes notes, preserves OFF and all other fields.
+    v->anchorRow=0;v->anchorColumn=0;v->selectedRow=1;v->selectedTrack=1;v->selectedField=0;[v adjust:12];
+    assert(v->cells[0][0][0].note==72&&v->cells[0][1][0].note==79&&v->cells[1][0][0].note==-2&&v->cells[0][0][0].velocity==88);
+    // Field deletion clears only those fields; removing an instrument cannot leave an invalid note.
+    [v resetSelection];v->selectedTrack=0;v->selectedRow=0;v->selectedField=3;[v deleteSelection:nil];assert(v->cells[0][0][0].effect==0&&v->cells[0][0][0].note==72);
+    v->selectedField=1;[v deleteSelection:nil];assert(v->cells[0][0][0].note==-1&&v->cells[0][0][0].instrument==-1);
+    // Duplicate two rows, including effects and note-off, without overwriting source.
+    v->cells[0][0][0]={60,90,0,Offset,75};v->cells[1][0][0]={-2,100,-1};v->anchorRow=0;v->anchorColumn=0;v->selectedRow=1;v->selectedField=4;
+    [v duplicate:nil];assert(v->cells[2][0][0].note==60&&v->cells[2][0][0].value==75&&v->cells[3][0][0].note==-2&&v->cells[0][0][0].value==75);
+    // New effect selectors and clipboard retain their full range.
+    Cell fx;[v setField:3 value:DelaySend cell:fx];assert(fx.effect==DelaySend&&fx.value==50);[v setField:3 value:LowPass cell:fx];assert(fx.value==70);[v setField:3 value:HighPass cell:fx];assert(fx.value==30);
+    v->cells[0][0][0]={60,100,0,DelaySend,80};v->selectedTrack=0;v->selectedRow=0;v->selectedField=3;[v resetSelection];[v moveRow:0 column:1 extending:YES];[v copy:nil];v->selectedRow=15;v->selectedField=3;[v paste:nil];assert(v->cells[15][0][0].effect==DelaySend&&v->cells[15][0][0].value==80);
+    // Fill is one reversible edit, includes blank/OFF rows and preserves all note fields.
+    auto beforeCells=v->cells;NSDictionary* beforeFill=[v project];[v->patternUndo removeAllActions];
+    assert([v fillAutomation:LowPass from:20 to:80 rowStart:0 rowEnd:3 trackStart:0 trackEnd:1]);
+    for(int r=0;r<Rows;r++)for(int t=0;t<Tracks;t++){
+        Cell c=v->cells[r][t][0],old=beforeCells[r][t][0];assert(c.note==old.note&&c.instrument==old.instrument&&c.velocity==old.velocity);
+        if(r<4&&t<2)assert(c.effect==LowPass&&c.value==20+r*20);else assert(c.effect==old.effect&&c.value==old.value);
+    }
+    [v->patternUndo undo];assert([[v project]isEqual:beforeFill]);[v->patternUndo redo];assert(v->cells[2][1][0].effect==LowPass&&v->cells[2][1][0].value==60);
+    assert([v fillAutomation:Pan from:100 to:0 rowStart:28 rowEnd:31 trackStart:15 trackEnd:15]);
+    assert(v->cells[28][15][0].value==100&&v->cells[29][15][0].value==67&&v->cells[30][15][0].value==33&&v->cells[31][15][0].value==0);
+    assert([v fillAutomation:DelaySend from:35 to:90 rowStart:31 rowEnd:31 trackStart:15 trackEnd:15]);assert(v->cells[31][15][0].value==35);
+    NSDictionary* validFill=[v project];assert(![v fillAutomation:Offset from:0 to:80 rowStart:0 rowEnd:31 trackStart:0 trackEnd:15]);
+    assert(![v fillAutomation:Pan from:0 to:101 rowStart:0 rowEnd:31 trackStart:0 trackEnd:15]);assert(![v fillAutomation:Pan from:0 to:100 rowStart:0 rowEnd:32 trackStart:0 trackEnd:15]);assert([[v project]isEqual:validFill]);
+    NSTextField* input=[NSTextField new];int number=0;for(NSString* bad in @[@"",@"abc",@"1.5",@"-1",@"101",@"1e2"]){input.stringValue=bad;assert(![v readFillNumber:input value:&number]);}input.stringValue=@"080";assert([v readFillNumber:input value:&number]&&number==80);
+    TrackerView* restored=[[TrackerView alloc]initWithFrame:NSMakeRect(0,0,1000,840)];assert([restored restoreProject:validFill]);assert([[restored project]isEqual:validFill]);[restored shutdown];
+    // Synth entry uses the same armed keyboard path; filling blank rows is undoable.
+    assert([v createSynthAtSlot:4]);assert([v freeInstrument]==5);v->selectedTrack=14;v->selectedRow=10;v->entrySpacing=1;v->armed=true;[v note:65 velocity:90];assert(v->cells[10][14][0].instrument==4&&v->selectedRow==11);
+    auto key=[&](NSString* text){return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil characters:text charactersIgnoringModifiers:text isARepeat:NO keyCode:17];};
+    v->selectedField=3;[v keyDown:key(@"t")];assert(v->cells[11][14][0].effect==Timbre);[v keyDown:key(@"b")];assert(v->cells[11][14][0].effect==Colour);
+    [v->patternUndo removeAllActions];
+    assert([v fillAutomation:Timbre from:0 to:100 rowStart:10 rowEnd:14 trackStart:14 trackEnd:14]);assert(v->cells[12][14][0].note==-1&&v->cells[12][14][0].value==50);[v->patternUndo undo];assert(v->cells[11][14][0].effect==Colour);
+    assert([v fillAutomation:Colour from:80 to:20 rowStart:12 rowEnd:14 trackStart:14 trackEnd:14]);assert(v->cells[14][14][0].value==20);
+    v->selectedRow=11;v->selectedTrack=14;v->selectedField=3;[v keyDown:key(@"s")];assert(v->cells[11][14][0].effect==Slice&&v->cells[11][14][0].value==1);
+    v->selectedRow=5;v->selectedTrack=3;v->selectedField=0;v->cells[5][3][0]={64,90,1,Pan,20};
+    NSEvent* commandK=[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagCommand timestamp:0 windowNumber:0 context:nil characters:@"k" charactersIgnoringModifiers:@"k" isARepeat:NO keyCode:40];
+    [v keyDown:commandK];assert(v->cells[5][3][0].note==64&&v->cells[5][3][0].effect==Slice&&v->cells[5][3][0].value==1&&v->selectedField==4);
+    v->cells[5][3][0].value=4;[v keyDown:commandK];assert(v->cells[5][3][0].value==4); // choosing the slice again keeps the number already on the step
+    // Arrow keys must be consumed by the swing control, not move the pattern cursor.
+    int oldField=v->selectedField;[v->swingControl keyDown:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil characters:@"" charactersIgnoringModifiers:@"" isARepeat:NO keyCode:124]];
+    assert(v->swingControl.integerValue==51&&v->selectedField==oldField);
+    // Mixer keyboard commands affect only the chosen track and do not edit notes.
+    auto patternBeforeMix=v->cells;[v mixerKey:@"m" track:15];assert(v->trackMix[15].mute&&!v->trackMix[0].mute);[v mixerKey:@"s" track:15];assert(v->trackMix[15].solo);[v mixerKey:@"s" track:0];assert(v->trackMix[0].solo&&v->trackMix[15].solo);
+    [v mixerHearAll:nil];for(auto m:v->trackMix)assert(!m.mute&&!m.solo);for(int r=0;r<Rows;r++)for(int t=0;t<Tracks;t++)assert(v->cells[r][t][0].note==patternBeforeMix[r][t][0].note);
+    assert(normalizeProject([v project]));[v shutdown];
+    puts("PASS: field navigation, track pages, selection anchors, note spacing, decimal entry, clipped block paste, undo/redo, note-only paste, transpose, field deletion, duplication, fill ramps, one-step undo/redo, preserved notes, edge bounds, input validation, automation persistence");
+}return 0;}

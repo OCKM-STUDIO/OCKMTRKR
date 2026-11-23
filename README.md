@@ -1,0 +1,197 @@
+# OCKM TRKR
+
+A personal macOS sampler with Braids and Plaits synthesizers and a simplified tracker interface. This first prototype is a new native Mac implementation; it does **not** run the Polyend firmware, original UI, sequencer, or audio engine. The upstream source was inspected and is retained under `vendor/tracker-ce` as a reference for future porting work (commit `998b06d40bd0d99de9ce92874bf2732298ca3fa7`). No Polyend code or proprietary synth libraries are linked. The MIT-licensed Braids and Plaits DSP by Emilie Gillet are vendored separately and built into the app; see THIRD_PARTY_NOTICES.md for pinned revisions and the documented local Braids fix.
+
+The app was previously called OCKM TRACKR, and before that Tracker Mac. Its executable name, bundle id, support folder and `.trackermac` project extension are unchanged, so saved sessions, favourites and MIDI preferences still open.
+
+## Open
+
+Double-click `build/OCKM TRKR.app`. To rebuild with the Xcode Command Line Tools, run `./run.sh`. macOS 13 or newer is required. The build targets the architecture of the Mac on which it runs. `./run.sh --build` builds without opening; `./run.sh --list-midi` lists the MIDI inputs macOS exposes.
+
+## Play
+
+1. Connect the MPK mini Plus over USB. It should be selected automatically when an input containing “MPK” appears. Otherwise choose it in **MIDI INPUT**; **Refresh MIDI** rescans devices. Explicit selections are remembered across launches, including “No MIDI input.” A selected device is reconnected when it returns; unrelated MIDI notifications no longer interrupt held notes.
+2. Select a track by clicking its column, then choose an instrument in the **Instrument Bank** menu. Play the keyboard or click **Audition C4**. The bank has 48 slots; instruments 01–04 start with generated demo sounds.
+3. Open **Sample Library…**, choose a sound, choose an instrument slot, and click **Assign to slot**. **Choose file…** inside the library lets you browse audio elsewhere on your Mac (WAV, AIFF and other formats supported by macOS). Samples up to 60 seconds are decoded into stereo memory at 48 kHz. Set **Root note** to the note at which the sample should play at its original speed. The default is MIDI 60 (C4).
+4. **One-shot** lets percussion finish after releasing a key. Otherwise key release fades the note out. Sustain pedal CC64 is supported. MIDI keys and pads both play the selected instrument chromatically, on any MIDI channel. There is no separate drum-pad mapping yet.
+
+With the grid’s Note field selected, the computer keyboard plays notes: `A W S E D F T G Y H U J K O L P ;`. `Z` / `X` change octave. Click the grid first if a control has keyboard focus.
+
+Audio uses the Mac’s default output. **Level** controls the mix. **Panic** silences active voices; **Stop** also stops the sequencer. Moving focus to another window releases held computer-key notes. MIDI playback remains available in the background.
+
+## Sample library and Sample Play
+
+Open **Sample Library…** (or **Command-B**) to browse `~/Music/SAMPLES_TO_GO`. Search filenames, packs and folders; filter by pack, sound category, loop/one-shot, key, BPM range, duration and dark/bright/tonal character. Sort by name, pack, BPM or duration.
+
+Select a row to automatically hear up to ten seconds without changing the tracker’s instruments. Selecting another sound stops the previous preview; arrow keys work too. Use **Preview** to replay the selected sound or **Stop preview** to silence it. Choose an **Instrument slot**, then **Assign to slot**. The slot menu shows each instrument number and its current sound, or **Empty**. Successful assignment returns you to the tracker with that instrument selected. The browser defaults to the selected instrument if it is empty; otherwise it suggests the first empty slot. **Choose file…** adds a file from elsewhere on your Mac to the current browsing session so it follows the same preview-and-assign flow. You can also drag a row, or an audio file from **Sample Play** or Finder, onto a tracker step: this reuses an existing matching sample or fills an empty bank slot, and inserts it at that step. A drop outside the grid adds the sound to the bank without changing notes. Loading preserves that instrument’s root note and one-shot setting; adjust those for the new sound. Replacing an instrument changes every step referencing it; the app asks before replacing one that is used in the pattern. Key metadata is a pitch class, not a reliable root-note octave, so it is not applied automatically.
+
+**Favourite** adds or removes a file from OCKM TRKR’s own collection, and **Favourites only** filters it. These references live in `~/Library/Application Support/Tracker Mac/Favourites.json`; they do not move or copy samples or modify Sample Play packs.
+
+The browser reads Sample Play’s existing Smartscan catalogue, checking file size and modification time before using each record. Estimated tempo and key show **≈**, with their source below the selected sample. Instrument categories use filename and folder keywords. Unknown data remains blank and does not match a specific musical filter. New or changed files remain searchable without analysis: open Sample Play to let Smartscan analyse them, then use **Refresh library** in OCKM TRKR. The browser does not write to Sample Play’s catalogue or rerun its audio analysis.
+
+Samples over 60 seconds remain available for preview but cannot be loaded into this prototype until trimmed externally. Library loading and filtering run in the background. Original sample files remain in place.
+
+## Braids synth instruments
+
+Press **Shift-Command-S** or click **Synth…**. The editor suggests the first empty instrument slot when the current slot contains a sample. Press **Space** on **Create synth in this slot**; focus moves to **Category**. Choose a family, then a model: Classic synths, FM & metallic, Wavetables & digital, Voices & formants, Plucked strings & wind, Drums & percussion, or Noise & textures. **All models** retains the full 47-model list. Browsing categories leaves the active sound unchanged until you select a model. This is the Braids oscillator in an independent desktop adapter, not a copy of the M8 firmware.
+
+**Tab / Shift-Tab** moves between enabled controls; **arrows** adjust by 1, **Shift-arrows** by 10. **Timbre** and **Colour** each have a model-specific explanation beneath their slider, also available as a tooltip and accessibility help. Attack, Decay and Release range from 2 ms to 5 seconds; Sustain sets the held level. Changes affect sounding synths, except parameters overridden by their tracker row. Changing a model restarts its oscillator, so choose it between notes for a seamless performance. Patch settings are saved but are not part of pattern undo.
+
+**Command-1** focuses Category; **Command-2** focuses Model. Use Space to open either menu, arrows to browse and Return to choose. **Command-4** shows the Braids page and **Command-5** shows the Plaits page. Browsing a page does not change the slot. **Shift-Command-4** puts Braids in the current slot and **Shift-Command-5** puts Plaits there. Each switch starts from that engine's own default model; a Braids model number is never reused as a Plaits model. **Shift-Command-F** toggles the active model as a favourite; the **Favourites** category shows your starred choices. Model stars are remembered across app launches and projects, separately for each engine. Saved presets also appear here, prefixed **Preset ·**, and recall the full sound into the engine that saved it. **Command-P** auditions C4 while the synth window is active.
+
+## Plaits synth instruments
+
+Plaits sits beside Braids. A slot is a sample, a Braids patch, or a Plaits patch. Open the synth window with **Shift-Command-S**, then **Command-5** for the Plaits page (or choose **Plaits page** at the top). Pick a model to fill the current slot. Plaits has 24 models in firmware order, from Analog VCF through the hi-hat. Its tone controls are **Harmonics**, **Timbre** and **Morph**. Pattern steps still store only the instrument number. **TIM** automates Timbre and **COL** automates Morph. Harmonics stays with the patch.
+
+Plaits presets are a separate list from Braids presets. Saving on a Plaits slot writes to the Plaits list. Recalling that preset always opens Plaits, even if the slot was Braids. A Braids preset always opens Braids. The two lists can use the same name. Favourites are separate as well.
+
+**Shift-Command-P** in the synth window opens **Save preset…**. Give the sound a name and press Return to save its model, Timbre, Colour, Attack, Decay, Sustain and Release. **Command-3** focuses the Presets menu; choose a name to recall it into the current synth slot (or an empty slot). Presets are available across projects and launches, and are also listed in Favourites. Filters, delay and track mix remain separate.
+
+Tweaking a recalled preset marks it **(edited)**; the saved version stays unchanged until you save again. Saving an existing name asks before replacing that preset; a different name makes a new copy. Updating a preset never changes other instruments or previously saved songs. Songs embed their patch settings, so they still play without your personal preset library. Presets are stored locally in the app's preferences.
+
+**Return / Escape** returns to the pattern. In the Note field, use the usual note keys and Write notes toggle, or your MIDI keyboard. A note generates that pitch; the sample Root and One-shot controls are disabled for synths. An **OFF note** releases the envelope. A new note on the same note column cuts the previous one with a short fade. **Audition C4** holds a synth for 0.6 seconds then releases it; **Silence / Panic** stops immediately. For a longer audition, hold a computer or MIDI key. Percussion models have their own internal decay; an envelope cannot extend a sound the model has already finished generating. For drum patches, try Sustain 0 with a short Attack and suitable Decay.
+
+Synths use the same filters, pan, chance and delay as samples. Sample offset has no effect on a synth. In the FX field, **T** selects **TIM** (Timbre) and **B** selects **COL** (Colour); values are 0–100. Both work on blank-note rows and in **Command-F → Fill From/To**. They affect only the sounding sequenced voice in that note column, not live keyboard notes or other tracks. New notes start from the patch defaults unless their row supplies an override. Sample instruments ignore TIM and COL. There is still one effect command per row in each note column.
+
+### Swing
+
+**Command-G** focuses the Swing slider above the instrument bank. Use arrows to adjust; **Return / Escape** returns to note entry. **50%** is straight; **67%** is approximately a triplet feel; **75%** is the maximum. Swing delays alternate sixteenth-note rows: at 60%, each pair divides into 60% + 40%. Pair/bar length and BPM stay unchanged. It affects every sequenced track (including automation), not live notes or the delay's tempo clock. Swing saves with the project. Changes take effect on subsequent row intervals.
+
+## Track mixer
+
+Open **Mixer…** or press **Shift-Command-M**. All sixteen tracks have a volume fader (0–400%, default 100%), stereo balance (centre by default), **Mute**, **Solo** and an output meter. Several tracks may be soloed together; a muted track stays silent even if it is soloed. **Clear mute / solo** restores normal monitoring while keeping levels and pan positions. The mixer also exposes the existing master level. **100% is the original level**, not the ceiling: 200% gives about +6 dB and 400% about +12 dB. This lets you raise a quiet bass directly. Boost also raises that track’s delay send. The master still controls the overall mix; strong boosts can drive its existing soft saturation.
+
+The controls follow **tracks**, not instrument slots: the same synth or sample can have different levels on different tracks. Live keyboard notes and audition follow the selected track's mix. Muted voices keep running, so unmuting resumes sustained sounds rather than retriggering them. Library previews remain independent.
+
+Keyboard controls inside the mixer:
+
+- **[ / ]**: previous / next track, focusing its volume fader.
+- **Tab / Shift-Tab**: volume, pan, mute, solo, then the next track.
+- **Arrows**: adjust the focused slider by 1; **Shift-arrows** by 10.
+- **M / S**: toggle mute / solo for the track containing the focused control.
+- **Space**: play / stop. **Return / Escape**: return to the pattern.
+
+Faders and balance act after note velocity, row PAN and instrument filtering. Their changes are smoothed. Delay sends follow the faders, mute and solo; echoes already in the shared delay fade naturally. **Stop / Panic** clears them immediately. Track meters show the signal after the track controls, before master volume and the shared delay return; orange indicates a level at or above 0 dBFS at that point.
+
+Mixer settings save in the current project format and in session recovery. Version 6 preserves every existing mixer value. Versions 1–5 open with all tracks at 100%, centred and neither muted nor soloed, preserving their previous sound. Named older projects are changed only when you save; old recovery is backed up before writing the new format. Mixer changes are not part of pattern undo. The main window is resizable; the mixer is a separate wide window.
+
+## Patterns
+
+Sixteen sample/synth tracks, 1–32 active rows per pattern, four rows per beat. New patterns start at 32 rows. The window opens wider and can be resized; scroll horizontally to reach every track. **Shift-Command-B** shows/hides the instrument bank to make more room. Keyboard navigation scrolls the cursor into view. Each track starts with one note column and can expand to four with **+ Column** / **Command-]**. **− Column** / **Command-[** removes the last column only when it has no notes, instruments or effects in any pattern. Counts are shared across patterns.
+
+Each note column has **Note / Instrument / Velocity / Effect / Value**, with a `TRACK 01 · NOTE 1` header. Columns can use different instruments. They share their track's mixer controls, but each has independent note-off and step effects. Numbers are decimal. To enter a chord: set **Entry spacing to 0**, turn writing on with **Return**, enter a note, press **Tab**, enter the next note, and repeat. Move down with the arrows for the next chord. Simultaneously played MIDI/computer notes still record into the selected column; automatic chord distribution is not implemented.
+
+**Length: … rows / Shift-Command-L** sets the current pattern’s length from 1 to 32. Shortened rows are hidden and skipped in playback, but their notes and effects are preserved; extend the length to restore them. Note entry, selection, paste and automation stay within the active rows. **Command-Z** undoes length changes. Duplicate copies the chosen length. Swing pairs continue across pattern boundaries, including odd lengths.
+
+Use the **Pattern** menu to choose a pattern, **+ Pattern** to create an empty one or **Duplicate** to make an independent variation (up to 32 patterns). **Command-Option-Left / Right** changes the edited pattern. **▶ Pattern** loops that pattern; **Shift-Space** starts it from the cursor. Switching the editor does not switch a playing pattern.
+
+Open **Song… / Command-P** to arrange up to 128 pattern entries. The **Rows** column shows each pattern’s length; playback moves straight to the next entry after that many rows. Choose a pattern and **Add after selection**; repeat an entry to reuse that pattern. Changes to a repeated pattern affect every occurrence. **Move up / down** reorders entries; **Remove entry** removes the occurrence, not its pattern. At least one entry remains. Select an entry and **Play from entry**; the song loops at the end. In the list, arrows select, **Space** plays/stops, and **Return** edits the selected pattern. **Tab** visits buttons and the pattern chooser; **Escape** returns to the tracker. **Command-Shift-Space** starts song playback from the selected entry (or entry 1). Main-grid Space resumes the last chosen playback mode; the **▶ Pattern** button explicitly returns to pattern playback. The top display identifies the playing pattern/order position, independently of the edited pattern. Notes may sustain across pattern boundaries until retriggered or released.
+
+**Return** toggles **Write notes**. While stopped, entering a note advances by **Entry spacing** (0–16 rows; 0 stays on the same row). **[ / ]** changes spacing without leaving the grid. During playback, notes are written into the currently sounding pattern and row; the editor follows that pattern when recording. Writing a note preserves its existing effect. A track can alternate instruments from step to step; the same instrument can play on several tracks. Each note column is monophonic: new notes replace the previous sound in that column with a short anti-click fade. Blank steps let it continue; **.** in the Note field inserts an OFF step with a release fade and advances by the entry spacing. Live audition remains polyphonic, with a shared pool of 64 voices including release tails.
+
+| Shortcut | Action |
+| --- | --- |
+| Arrows | Move between fields and rows, continuing across note columns and tracks |
+| Tab / Shift-Tab | Next / previous note column, same field |
+| Control-Tab / Control-Shift-Tab | Next / previous track |
+| Command-] / Command-[ | Add / remove a note column |
+| Command-P | Patterns and song order |
+| Command-Shift-B | Show / hide instrument bank |
+| Shift-arrows or Shift-click | Extend a rectangular field selection |
+| Command-A | Select all fields in the current track |
+| Command-C / X / V | Copy / cut / paste selected fields |
+| Command-D | Duplicate the selection immediately below |
+| Command-F | Fill From/To automation across selected rows and tracks |
+| Option-Left / Right | Adjust selected values by one; notes transpose by a semitone |
+| Option-Up / Down | Adjust by ten; notes transpose by an octave |
+| Delete | Clear selected fields (clearing an instrument also clears its note) |
+| Command-Z / Shift-Command-Z | Undo / redo pattern edits |
+| Space / Shift-Space | Play-stop from row 1 / restart from the cursor |
+| Escape | Silence voices and clear the selection; Space stops the sequencer |
+| ? | Open keyboard and effects help |
+| Command-B | Open the sample library |
+
+In the **Instrument** field, type 01–48 to choose a bank slot. In **Velocity**, type 001–127. Type digits consecutively; a 1.5-second pause starts a new number. The selected step’s instrument follows the cursor into the bank menu. You can also choose an instrument there and click **Use on step**; this retains an existing note and velocity, or inserts C4 into a blank/OFF step. Root note and one-shot are shared instrument settings.
+
+Copy/paste is field-based: start the paste in the same field type that starts your selection. A note-only paste uses the current instrument if its destination has none. Paste and duplicate stop at the pattern edge without wrapping. Block value adjustments affect only the cursor’s field type; to transpose a block, leave the cursor in a Note field. Blank notes and OFF steps are not transposed. **Clear track** clears the active rows of the selected track; **Demo pattern** replaces only the current pattern. Both can be undone. Undo includes notes, instrument assignments, velocity, effects and block edits; Undo returns to the pattern being undone. It does not include pattern creation, song-order changes, column counts, sample replacements or instrument settings.
+
+### Per-step effects
+
+Select **FX** and press **P**, **O**, **C**, **L**, **H**, **D**, **T**, **B** or **S**, then move right to type the value. **Command-K** sets **SLC** on the current step from any field. Delete in FX removes the effect. On a note row, effects apply to that note. On a row with no note, **PAN, LPF, HPF and DLY** change the sequenced sound already playing in that note column, without retriggering it. Changes remain on that voice until another command changes them or the sound ends. New notes begin with instrument defaults unless their own row overrides them. These commands do not affect live audition voices or other tracks. An automation row with no active sound stays silent; starting playback halfway through does not reconstruct earlier notes. OFF notes still release that note column; their effect fields are ignored. Sample offset and probability require a note.
+
+- **PAN**: stereo balance, 000 left / 050 centre / 100 right. Defaults to centre.
+- **OFF**: sample start offset, 000–099 percent of the sample. Defaults to the beginning. This FX code is separate from an OFF note, which releases that note column.
+- **SLC**: which chop of this instrument plays, 001–064. Press **S** in the effect field, or **Command-K** from any field: that sets SLC on the current step and moves to the value. Type the slice number, or use **Option-Left / Right** to nudge it. Pressing Command-K again keeps the number already there. Slices live on the sample, not in extra instrument slots. A sample with no chops, or a step without SLC, plays the whole edited sound. Trim, reverse and pitch apply to the chosen slice.
+- **CHN**: probability, 000–100 percent. Defaults to 100. A skipped note leaves the previous voice playing.
+- **LPF** / **HPF**: low-pass / high-pass cutoff, 000–100 mapped exponentially from 30 Hz to 18 kHz. Defaults to 070 / 030. Overrides the instrument filter for that note.
+- **DLY**: delay send, 000–100 percent. Defaults to 050. Overrides the instrument send for that note, including zero to keep one note dry.
+
+### Fill From/To automation
+
+1. Select a range with **Shift-arrows** (or **Command-A** for the whole current track).
+2. Press **Command-F** or click **Fill From/To…**.
+3. Choose **Low-pass cutoff**, **High-pass cutoff**, **Delay send**, **Pan**, **Timbre** or **Colour / Morph**. Use the popup’s arrow keys to choose; **Tab / Shift-Tab** moves between controls.
+4. Enter **From** and **To** values, 0–100. **Return** fills; **Escape** cancels.
+
+The sheet shows the captured row and track range. Fill replaces **FX + Value** in **all note columns** of the selected tracks on every row in that range, including rows without notes, regardless of which field you used to make the selection. It preserves all notes, instrument numbers and velocities. Selections spanning several tracks receive the same ramp on each track. Values are evenly spaced and rounded to whole numbers, top to bottom; descending and constant ramps work too. A single-row fill uses From. **Command-Z** undoes the whole fill, and Shift-Command-Z redoes it.
+
+For a filter sweep, trigger a sufficiently long sample on row 1, select rows 1–16, then fill **LPF 020 → 080**. Later rows change the already-playing sample; no repeated notes are needed. A short drum hit cannot keep sweeping after it has ended. These are per-row values with short smoothing for pan/filter/send changes, not continuously drawn automation curves. A later DLY command can change delay send while leaving a previous filter command active on the same sustained voice. The single FX column still permits one command per row.
+
+### Instrument filters and delay
+
+Open **Effects…** or press **Command-E**. Choose an instrument, then **Off**, **Low-pass** (softens highs) or **High-pass** (removes lows), and adjust **Cutoff**. The panel shows the actual frequency as well as the 0–100 tracker value. Filters are two-pole, without resonance. **Delay send** feeds that instrument into the shared stereo delay. These defaults apply to live audition and sequenced notes, and remain with the instrument slot when its sample is replaced. Changes affect currently sounding voices smoothly, except where a row has explicitly overridden the setting.
+
+The shared delay offers **1/16, 1/8, dotted 1/8, 1/4 and 1/2 note** spacing, synced to the project tempo. **Feedback** controls repeats (0–85%); **Delay return** controls their level (0–100%). Feedback crosses the stereo channels. Filtered audio feeds the delay; changing the filter does not re-filter echoes already in the delay. Stop, Panic, changing a sample, or opening a project clears the tail. Playback restarts can retain an existing tail unless you stop first. Library previews remain dry.
+
+Start with **Delay send 35%**, **1/8 note**, **Feedback 35%**, **Delay return 40%**. Use **Audition C4** in the panel, or start the pattern before opening it. Tab moves through the controls and arrow keys adjust them; Return returns to the pattern. The filter and delay settings save with the project, but are not included in pattern undo. Step LPF/HPF/DLY edits are undoable. A row has one effect column, so use instrument defaults when you want filtering and delay together.
+
+These are this app’s first effect commands, not Polyend/M8 project-compatible commands. The keyboard design borrows the M8’s consistent fine/coarse editing and contextual help, using familiar Mac selection and clipboard shortcuts. [M8 operation manual](https://cdn.shopify.com/s/files/1/0455/0485/6229/files/m8_operation_manual_v20260421.pdf?v=1776791699).
+
+**Save…** writes a `.trackermac` JSON project containing all patterns and song order, tempo, level, root notes, one-shot settings, and absolute paths to samples. Keep the original sample files in place; audio is not embedded. **Open…** validates the project and loads all required samples before replacing the current project. Your current session is saved automatically about every two seconds after edits, and again on normal close. It reopens with playback stopped. Recovery lives in `~/Library/Application Support/Tracker Mac/Recovery.trackermac`; it is separate from named project files. Use **Command-S** to save a named project and **Command-O** to open one. Opening another project prompts you to save unsaved changes. If automatic recovery cannot be written, closing offers a manual save or cancellation. A failed recovery is preserved rather than replaced silently. Recovery still references original sample files, so keep those files in place. A crash can lose the most recent two seconds of edits; named project saves remain useful backups.
+
+Project format **v12** records whether a synth slot is Braids or Plaits, plus Plaits Harmonics. Versions 1–11 open as before: a synth slot with no engine is Braids, and a Plaits slot is only accepted in v12. Apps before this build cannot open v12 saves. Project format **v11** adds chop markers on a sample and the SLC step command. Versions 1–10 open with no chops, so existing songs play as before. Apps before this build cannot open v11 saves. Project format **v10** adds per-pattern lengths while preserving all 32 stored rows. Versions 1–9 open at 32 rows per pattern. Apps before 0.15 cannot open v10 saves. Project format **v9** adds sample-edit settings (decoded-frame trim/fade positions, reverse and normalise). Versions 1–8 open with edits disabled. Apps before 0.12 cannot open v9 saves. Project format **v8** added four note columns per track, a 32-pattern bank and song order. Versions 1–7 migrate to a single pattern with one note column on each track and one song entry. Apps before 0.11 cannot open v8 saves. Project format v7 allows track gain up to 400%; v6 introduced track mixer settings. Version 5 added instrument types, full Braids patches and swing; v1–v4 projects open as samples with straight timing (50% swing). Versions before 0.10 cannot read v7 saves. The format stores all sixteen tracks, all 48 instrument slots, per-step effects, instrument filters/sends and shared delay settings. Existing v3 projects preserve their row effects and start with filters off and delay sends at zero. Existing v2 projects open with their notes and instruments unchanged and effects unset. Existing v1 four-track projects open automatically: their samples become instruments 01–04, their notes retain the corresponding instrument numbers, and tracks 05–16 start empty. Original named files are only changed on an explicit save. A legacy recovery file is backed up beside the recovery file before migration is saved.
+
+## Scope
+
+This is a sample playground, not a complete Polyend Tracker port. No Polyend project import, original firmware screens, reverb, resonance, sample loop points, time-stretch, transient detection, MIDI clock sync, pitch wheel, knob mappings, or audio export yet. The synth engines are Braids and Plaits. Chops are markers on one sample: a step picks the slice. MIDI Start/Continue restart the pattern; Stop stops it. Pitch changes also change sample duration. The simple interpolated resampler is intended for experimentation and can alias at large upward transpositions.
+
+## Sample editor
+
+Select a loaded sample instrument and click **Edit sample…**, or press **Shift-Command-E**. Braids and Plaits instruments keep their separate synth editor. Opening the sample editor stops tracker playback. MIDI input pauses while it is open, so a draft audition does not record notes accidentally.
+
+The waveform shows the **original decoded audio**, with the retained area highlighted and fade guides. Drag the labelled **START / END** handles directly on the waveform. Start has a tab at the top; End has a tab at the bottom, so both remain reachable for very short trims. The focused handle is amber. Clicking elsewhere on the waveform selects the nearest handle without moving it. The handles cannot cross; at least one decoded frame is retained. **Trim start / Trim end** time fields remain available for exact values. All times are milliseconds measured from the original file; the end position is exclusive. **Zoom in / out**, **Fit trim** and **Show all** make short edits easier. **Command-Up / Down** zooms in/out around the selected handle. Selecting an offscreen handle with Tab pans it into view; nudging beyond the view pans with it. **S / E**, while a handle has focus, selects Start/End. **Fade in / Fade out** are linear fades in playback direction, so reversing moves their waveform guides to the appropriate ends. Each fade must be shorter than the kept sound; shortening the trim using a handle shortens fades as needed. Overlapping fades are allowed.
+
+**Reverse playback** reverses stereo frames without swapping channels. **Normalise peak to −1 dB** uses one gain for both channels, preserving stereo balance. Processing is trim → reverse → fades → normalise. Normalising is peak adjustment, not compression or perceived-loudness matching; silence stays silent. Root note, one-shot, filters and mixer settings remain unchanged.
+
+- **Tab / Shift-Tab:** visit Start, End, zoom buttons, time fields, fade sliders, checkboxes and actions. The editor opens with Start selected.
+- **Command-Left / Right:** nudge the focused slice start or end, otherwise the selected chop marker, otherwise the selected trim handle, by 1 ms from anywhere in the editor. Add **Shift** for 10 ms, or **Option** for one decoded audio frame (about 0.021 ms). Plain Left/Right also works on a focused handle. Fade sliders retain arrows / Shift / Option precision. Each drag is one undo action.
+- **Time fields:** type milliseconds with a decimal point; **Return** commits the field and focuses its handle or fade slider.
+- **Space:** activate a focused checkbox/button, or preview when a handle has focus.
+- **Command-P:** preview/stop the whole edited sample from anywhere in the editor. This plays the edited draft at original speed, dry, independently of track/master levels and instrument effects. A white PLAY cursor moves across the waveform. While that preview is playing, **K** (without Command) drops a chop marker at the playhead and leaves the zoom where it is. Command-K still drops, and also does not zoom. **Shift-Command-P** previews only the selected chop, from its start to its end. **1–0** play chops 1–10 (0 is chop 10). **Shift-1–0** play chops 11–20. Number keys use the key code, so Shift-1 plays chop 11 even though the character is !. They select that chop and preview only its slice, and they do nothing while a text field is being edited.
+- **Slices:** markers cut the trimmed sample into segments. **Option-Tab** selects the next chop and zooms onto it. **Option-Shift-Tab** selects the previous chop and zooms onto it. Command-Tab is left to macOS for switching apps. Clicking a segment also selects that chop. Blue **START** and **END** handles sit on its edges. **S** focuses the start, **E** focuses the end, and **Command-Left / Right** nudges the focused edge (Shift: 10 ms, Option: one frame). Drag either handle. **Click a marker, or Command-[ / Command-],** still zooms onto that marker. **Delete** removes the selected marker.
+- **Bar marks:** the waveform is ruled at the project tempo. A pale line is one bar (16 sixteenths, four beats). An amber line starts a pattern: two bars, 32 sixteenths. The line at four bars reads **4 BARS · 2 PATTERNS** when the sample ends there, so a four-bar loop is visibly two patterns long. Time sits under those lines (`2.0s` at 120 BPM is one bar). Zooming in adds quarter-note and sixteenth ticks. Swing does not move the marks; each pair of rows still spans two straight sixteenths.
+- **Command-8:** split the trimmed sample into 8 equal slices. **Shift-Command-8:** split it into 16. **Clear chops** removes every marker. Apply stores them with the instrument; a tracker step chooses one with SLC. Trim, reverse, fades, normalisation and note pitch apply to the slice that step plays. Steps that do not set SLC, and samples with no markers, keep the previous whole-sample behaviour.
+- **Command-Z / Shift-Command-Z:** undo/redo draft edits. **Reset to original** clears all sample edits and can itself be undone before applying.
+- **Command-Return / Apply:** update the instrument and return to the pattern. **Escape / Cancel:** discard this draft and stop preview.
+
+Edits apply to **every step in every pattern using that instrument slot**. Apply updates an in-memory playback buffer; it never overwrites, moves or creates an audio file. Reopen the editor to revise the settings, or **Reset to original → Apply** to recover the full unprocessed sound. Loading another sample into the slot clears its old sample edits and chop markers. Draft undo is local to the editor; applied sample edits are not part of pattern undo. Edits and chops save with the project and session recovery, and are reconstructed from the original file when reopened. Keep original sample files in place. Step **OFF offset** percentages now refer to the edited sound's length. Samples longer than 60 seconds still need trimming externally before import. Loop points and export are not implemented yet.
+
+## Sharing the code later
+
+The app and adapter use the MIT licence in `LICENSE`; Braids/stmlib retain their original MIT notices in `vendor/braids` and `THIRD_PARTY_NOTICES.md`. The notices are also copied into the built app. Everything needed for the Mac build is local: Xcode Command Line Tools are the only build prerequisite; no network downloads or sample packs are required.
+
+For a standalone source repo, use this `TrackerMac` directory and keep `src`, `tests`, `assets`, `docs`, `vendor/braids`, `run.sh`, `braids-build.sh`, `Info.plist`, `README.md`, `LICENSE`, `THIRD_PARTY_NOTICES.md` and `.gitignore`. Exclude `build`, the reference-only `vendor/tracker-ce`, local projects, personal samples, recovery data and Sample Play's catalogue. `.gitignore` covers the generated build and local project files. The default sample folder is relative to the current user's home; **Choose file…** works on Macs without that library. Distributing a signed/notarized app is a separate later step. Nothing has been published.
+
+## Verification
+
+Built on Apple Silicon with Apple clang. The app window was visually inspected, and the user confirmed the first version works. The physical MPK performance path has not been independently measured by automated tests.
+
+Run the complete portable suite from this folder:
+
+```sh
+zsh tests/run.sh
+```
+
+It covers sample and synth audio, all 47 Braids models at parameter and pitch limits, A4/octave tuning, envelopes, note-off, sustain, audition release, stealing, per-step instrument changes, blank-row modulation and lane isolation, swing timing, filters/delay, keyboard entry, fill and undo, project validation, v1–v4 migration v5 synth/swing migration, v6 mixer migration, v7 boosted-level migration, v8 multi-pattern/chord persistence, independent column playback/automation, song boundaries/repeats, cross-pattern undo, resizing, exact stereo sample edits, draft keyboard/undo controls, source-file byte preservation, v9 sample-edit round-trips, stable model IDs through category filtering, non-destructive browsing, model-specific parameter help, favourite persistence, full-patch preset save/recall/update, duplicate-name protection preset-independent project playback, mixed-length song timing, continuous swing across odd pattern boundaries, preserved hidden rows, length undo/redo, editor bounds and v10 migration. Address and undefined-behaviour checks run on the app; the original fixed-point DSP disables signed-overflow/shift checks while retaining address and bounds checks. Its maximum Wave Line scan regression is covered.
+
+The library test uses temporary fixtures by default. Optionally set `TRACKR_TEST_LIBRARY` to a sample folder to include a read-only local scan. Tests do not modify the normal app session.

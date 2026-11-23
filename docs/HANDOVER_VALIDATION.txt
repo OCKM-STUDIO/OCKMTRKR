@@ -1,0 +1,76 @@
+OCKM TRACKR 0.16 handover verification
+Date: 2026-11-09
+Release: zsh run.sh --build succeeded
+Full suite: zsh tests/run.sh, exit 0
+
+PASS: sampler audio, release, sustain, one-shot, pitch, sequencer timing, 16 tracks, per-step instruments, lane isolation, OFF steps, pan, offset, probability, play from cursor, stop, overflow, tiny sample, MIDI running status and realtime interleaving
+PASS: low/high-pass frequency response, row filter overrides, timed echoes, stereo feedback decay, tempo sync, row delay sends, zero-send override, Stop/Panic/reset clearing tails, bounded parameter sweeps, blank-row filter/pan/delay automation, lane isolation, no retrigger, new-note defaults
+A4: 439.999 Hz
+Model 00: 0.0683015
+Model 01: 0.24309
+Model 02: 0.0917429
+Model 03: 0.132475
+Model 04: 0.086156
+Model 05: 0.22748
+Model 06: 0.0890002
+Model 07: 0.148653
+Model 08: 0.0475836
+Model 09: 0.0876966
+Model 10: 0.232611
+Model 11: 0.0814031
+Model 12: 0.119747
+Model 13: 0.0131643
+Model 14: 0.00925246
+Model 15: 0.129866
+Model 16: 0.0797909
+Model 17: 0.130559
+Model 18: 0.135546
+Model 19: 0.0580479
+Model 20: 0.0611074
+Model 21: 0.138076
+Model 22: 0.0337796
+Model 23: 0.00659671
+Model 24: 0.0817612
+Model 25: 0.174135
+Model 26: 0.165869
+Model 27: 0.170717
+Model 28: 0.0103152
+Model 29: 0.00668339
+Model 30: 0.0103051
+Model 31: 0.0515256
+Model 32: 0.00768778
+Model 33: 0.0288812
+Model 34: 0.0126947
+Model 35: 0.00519544
+Model 36: 0.0106718
+Model 37: 0.0679091
+Model 38: 0.11462
+Model 39: 0.0869458
+Model 40: 0.0195447
+Model 41: 0.0198522
+Model 42: 0.0295839
+Model 43: 0.125256
+Model 44: 0.0145538
+Model 45: 0.00229987
+Model 46: 0.173139
+PASS: Braids models, pitch/octave, release/sustain/audition, blank-row automation, lane isolation, default reset, OFF, percussion envelope, live model changes and stealing
+PASS: unity/+6/+12 dB boost, track level/pan, smoothing, mute, additive solo, mute priority, shared instrument isolation, live notes/synths, sequence PAN composition, post-fader delay sends/tails, meters and command bounds
+PASS: overlapping note columns, independent OFF and blank-row automation, song ordering/repeats/loop boundaries, pattern looping, independent copies, full-bank installation
+PASS: mixed-length song timing/looping, hidden notes, live shortening, cursor bounds, independent copies, continuous swing and bank installation
+PASS: exact stereo trim/reverse/fades, linked -1 dB normalization, silence/tiny samples, idempotent edits/reset, source immutability, bounds and edited audio playback/offset
+PASS: v9 sample-edit project/recovery round-trips, exact rendered audio, source file byte preservation, reset, stale editor rejection, malformed edits, source-length validation and v8 migration
+PASS: recovery round-trip, dirty state, undo/redo, malformed projects, missing files, recovery preservation, audio decoding/resampling, project audio round-trip, per-step instrument edits, 16-track persistence, v1 migration and backup, v2 migration, v3 migration, v4 filter/delay round-trip and validation, invalid instrument rejection, save failure
+PASS: field navigation, track pages, selection anchors, note spacing, decimal entry, clipped block paste, undo/redo, note-only paste, transpose, field deletion, duplication, fill ramps, one-step undo/redo, preserved notes, edge bounds, input validation, automation persistence
+PASS: keyboard chord entry, protected column removal, independent patterns, cross-pattern undo/redo, column clipboard, v8 round-trip/transactional rejection and resizable workspace
+PASS: sample editor keyboard precision, numeric entry, trim/fade constraints, undo/redo/reset, reverse/normalise controls, zoom and cancelled drafts
+PASS: all 47 stable model IDs, non-destructive category browsing, parameter help, isolated favourite persistence, empty favourites, project round-trip and keyboard focus/star shortcuts
+PASS: named full-patch snapshots, validation, duplicate protection, persistence, favourite recall, edits, isolated updates, empty/sample slot safety and library-independent songs
+PASS: per-pattern length, preserved rows, undo/redo, editor bounds, note wrap, paste/fill/clear boundaries, copy/new defaults, v10 round-trip and v9 migration
+PASS: metadata freshness, classification, combined filters, unknown metadata, favourites, sorting, uncached files
+
+Final additional handle regressions (exit 0):
+PASS: sample editor handle focus, command nudging/zoom, non-crossing, mouse drag/undo, adjacent hit targets, numeric entry, trim/fade constraints, undo/redo/reset, reverse/normalise controls, zoom and cancelled drafts
+
+Visual check: Start/End layout, Tab/Shift-Tab, Command nudging and zoom passed. Draft cancelled; recovery JSON unchanged.
+Physical drag: native UI automation returned AXError.notImplemented; direct drag/undo/hit-test regression passed.
+Standalone archive build: extracted to a separate temporary folder; zsh run.sh --build succeeded with no external source dependency.

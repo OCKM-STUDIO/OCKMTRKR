@@ -1,0 +1,118 @@
+#define TRACKER_TEST_MAIN
+#include "../src/main.mm"
+#include <cassert>
+
+static NSArray* legacyRows(NSDictionary* p){NSMutableArray* rows=[NSMutableArray array];for(NSArray* row in p[@"patterns"][0]){NSMutableArray* tracks=[NSMutableArray array];for(NSArray* columns in row)[tracks addObject:columns[0]];[rows addObject:tracks];}return rows;}
+static NSMutableDictionary* legacyProject(NSDictionary* p,int version){NSMutableDictionary* old=[p mutableCopy];old[@"version"]=@(version);old[@"rows"]=legacyRows(p);[old removeObjectsForKeys:@[@"patterns",@"columns",@"song"]];return old;}
+int main(){@autoreleasepool {
+    [NSApplication sharedApplication];testMode=true;
+    NSURL* dir=[[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:[@"TrackerMac-tests-" stringByAppendingString:NSUUID.UUID.UUIDString] isDirectory:YES];
+    assert([NSFileManager.defaultManager createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:nil]);
+    TrackerView* a=[[TrackerView alloc]initWithFrame:NSMakeRect(0,0,1000,800)];a->recoveryURL=[dir URLByAppendingPathComponent:@"Recovery.trackermac"];
+    [a demoPattern:nil];a->tempo.integerValue=137;[a tempo:nil];a->volume.integerValue=31;[a volume:nil];a->engine.samples[0].root=57;a->engine.samples[0].oneShot=true;[a markChanged];
+    NSDictionary* expected=[a project];assert(a->changed);assert([a writeRecovery]);assert(!a->recoveryPending);
+    TrackerView* b=[[TrackerView alloc]initWithFrame:NSMakeRect(0,0,1000,800)];b->recoveryURL=a->recoveryURL;[b restoreSession];assert([[b project] isEqual:expected]);assert(b->changed);assert(!b->engine.playing);
+    // Failed project imports must be transactional: neither notes nor samples change.
+    for(id bad in @[[NSNull null],@[],@{},@{@"version":@1},@{@"version":@"bad"}]){assert(![b restoreProject:bad]);assert([[b project] isEqual:expected]);}
+    NSMutableDictionary* missing=[expected mutableCopy];NSMutableArray* tracks=[expected[@"instruments"] mutableCopy];NSMutableDictionary* tr=[tracks[0] mutableCopy];tr[@"demo"]=@(-1);tr[@"path"]=[dir.path stringByAppendingPathComponent:@"missing.wav"];tracks[0]=tr;missing[@"instruments"]=tracks;assert(![b restoreProject:missing]);assert([[b project]isEqual:expected]);
+    NSMutableDictionary* badRows=legacyProject(expected,7);NSMutableArray* rows=[legacyRows(expected) mutableCopy];rows[0]=@[@[@128,@100],@[@60,@100],@[@60,@100],@[@60,@100]];badRows[@"rows"]=rows;assert(![b restoreProject:badRows]);
+    // Undo/redo restores the complete pattern.
+    [b->patternUndo removeAllActions];[b->patternUndo beginUndoGrouping];[b clear:nil];[b->patternUndo endUndoGrouping];assert(b->cells[0][0][0].note==-1);[b->patternUndo undo];assert([[b project]isEqual:expected]);[b->patternUndo redo];assert(b->cells[0][0][0].note==-1);
+    // Failed recovery is kept untouched even on subsequent attempted autosaves.
+    NSData* invalid=[@"invalid JSON" dataUsingEncoding:NSUTF8StringEncoding];assert([invalid writeToURL:a->recoveryURL atomically:YES]);
+    TrackerView* c=[[TrackerView alloc]initWithFrame:NSMakeRect(0,0,1000,800)];c->recoveryURL=a->recoveryURL;[c restoreSession];assert(c->recoveryBlocked);[c demoPattern:nil];assert(![c writeRecovery]);assert([[NSData dataWithContentsOfURL:c->recoveryURL]isEqual:invalid]);
+    // Exercise the actual Apple audio loader with 44.1kHz mono PCM -> 48kHz stereo.
+    NSURL* wav=[dir URLByAppendingPathComponent:@"tone.wav"];
+    AudioStreamBasicDescription f{44100,kAudioFormatLinearPCM,kAudioFormatFlagIsSignedInteger|kAudioFormatFlagIsPacked,2,1,2,1,16,0};AudioFileID file=nullptr;
+    assert(AudioFileCreateWithURL((__bridge CFURLRef)wav,kAudioFileWAVEType,&f,kAudioFileFlags_EraseFile,&file)==noErr);
+    std::vector<int16_t> tone(4410);for(size_t i=0;i<tone.size();i++)tone[i]=int16_t(12000*std::sin(2*3.141592653589793*440*i/44100));UInt32 bytes=UInt32(tone.size()*2);assert(AudioFileWriteBytes(file,false,0,&bytes,tone.data())==noErr);AudioFileClose(file);
+    Sample sample;NSString* error=nil;assert(loadSample(wav,sample,&error));assert(std::abs(int(sample.pcm.size()/2)-4800)<4);float peak=0;for(size_t i=0;i<sample.pcm.size();i+=2){assert(std::isfinite(sample.pcm[i]));assert(std::abs(sample.pcm[i]-sample.pcm[i+1])<.00001);peak=std::max(peak,std::abs(sample.pcm[i]));}assert(peak>.2);
+    assert(!loadSample(a->recoveryURL,sample,&error));
+    // Save/load includes external sample references and converted audio.
+    a->paths[0]=wav.path;a->demoIDs[0]=@(-1);[a pauseAudio];a->engine.samples[0]=sample;expected=[a project];assert([a write:expected to:[dir URLByAppendingPathComponent:@"Saved.trackermac"]]);assert([b restoreProject:expected]);assert(b->engine.samples[0].pcm==sample.pcm);assert([[b project]isEqual:expected]);
+    // The browser and drag/drop share the same load-to-track path.
+    b->engine.samples[2].root=48;[b loadLibraryURL:wav instrument:2];assert(b->selectedInstrument==2);assert([b->paths[2]isEqual:wav.path]);assert(b->engine.samples[2].root==48);assert(b->engine.samples[2].pcm==sample.pcm);assert(b->changed);
+    // A note stores its own instrument; applying/changing one does not alter other rows.
+    b->selectedRow=31;b->selectedTrack=15;b->selectedInstrument=2;
+    [b->patternUndo removeAllActions];[b->patternUndo beginUndoGrouping];[b useInstrument:nil];[b->patternUndo endUndoGrouping];assert(b->cells[31][15][0].instrument==2&&b->cells[31][15][0].note==60);[b->patternUndo undo];assert(b->cells[31][15][0].note==-1);[b->patternUndo redo];assert(b->cells[31][15][0].instrument==2);
+    b->selectedInstrument=0;[b useInstrument:nil];assert(b->cells[31][15][0].instrument==0);[b noteOffStep:nil];assert(b->cells[31][15][0].note==-2);
+    NSDictionary* withOff=[b project];assert([a restoreProject:withOff]);assert(a->cells[31][15][0].note==-2);assert(a->engine.samples[47].pcm.empty());
+    // Migrate a genuine v1-shaped project and keep its four instruments/notes unchanged.
+    NSMutableArray* oldTracks=[NSMutableArray array];for(int i=0;i<4;i++){NSMutableDictionary* old=[expected[@"instruments"][i]mutableCopy];[old removeObjectForKey:@"demo"];[oldTracks addObject:old];}
+    NSMutableArray* oldRows=[NSMutableArray array];for(int r=0;r<Rows;r++){NSMutableArray* row=[NSMutableArray array];for(int t=0;t<4;t++){id cell=legacyRows(expected)[r][t];[row addObject:@[cell[0],cell[1]]];}[oldRows addObject:row];}
+    NSDictionary* v1=@{@"version":@1,@"tracks":oldTracks,@"rows":oldRows,@"bpm":@137,@"volume":@31};
+    assert([b restoreProject:v1]);for(int r=0;r<Rows;r++)for(int t=0;t<Tracks;t++){if(t<4){assert(b->cells[r][t][0].note==[oldRows[r][t][0]intValue]);assert(b->cells[r][t][0].instrument==(b->cells[r][t][0].note>=0?t:-1));}else assert(b->cells[r][t][0].note==-1);}
+    assert(b->engine.samples[0].pcm==sample.pcm);assert(b->engine.samples[4].pcm.empty());
+    b->recoveryURL=[dir URLByAppendingPathComponent:@"Legacy.trackermac"];assert([b write:v1 to:b->recoveryURL]);[b restoreSession];assert(!b->recoveryBlocked);BOOL backup=NO;for(NSString* file in [NSFileManager.defaultManager contentsOfDirectoryAtPath:dir.path error:nil])if([file hasPrefix:@"Recovery-v1-"])backup=YES;assert(backup);
+    // Reject out-of-range instrument references without changing the loaded project.
+    NSMutableDictionary* bad=legacyProject(withOff,7);NSMutableArray* rs=[legacyRows(withOff)mutableCopy];NSMutableArray* r0=[rs[0]mutableCopy];r0[0]=@[@60,@100,@48,@0,@0];rs[0]=r0;bad[@"rows"]=rs;NSDictionary* before=[b project];assert(![b restoreProject:bad]);assert([[b project]isEqual:before]);
+    // V2 migration keeps all 16 tracks; v3 effects survive persistence and validation.
+    NSMutableDictionary* v2=legacyProject(withOff,2);v2[@"version"]=@2;NSMutableArray* v2Rows=[NSMutableArray array];
+    for(NSArray* row in legacyRows(withOff)){NSMutableArray* old=[NSMutableArray array];for(NSArray* c in row)[old addObject:@[c[0],c[1],c[2]]];[v2Rows addObject:old];}v2[@"rows"]=v2Rows;
+    assert([b restoreProject:v2]);assert(b->cells[31][15][0].note==-2&&b->cells[31][15][0].effect==NoEffect);
+    b->cells[7][15][0]={72,55,2,Offset,99};NSDictionary* fxProject=[b project];assert([a restoreProject:fxProject]);assert(a->cells[7][15][0].effect==Offset&&a->cells[7][15][0].value==99);
+    NSMutableDictionary* invalidFX=legacyProject(fxProject,7);NSMutableArray* fxRows=[legacyRows(fxProject)mutableCopy];NSMutableArray* fxRow=[fxRows[7]mutableCopy];fxRow[15]=@[@72,@55,@2,@2,@100];fxRows[7]=fxRow;invalidFX[@"rows"]=fxRows;
+    assert(![a restoreProject:invalidFX]);assert([[a project]isEqual:fxProject]);
+    // V3 imports with dry instrument defaults; v4 saves filters, delay and new row commands.
+    NSMutableDictionary* v3=legacyProject(fxProject,3);v3[@"version"]=@3;[v3 removeObjectForKey:@"delay"];
+    NSMutableArray* dryBank=[NSMutableArray array];for(NSDictionary* i in v3[@"instruments"]){NSMutableDictionary* d=[i mutableCopy];[d removeObjectsForKeys:@[@"filter",@"cutoff",@"send"]];[dryBank addObject:d];}v3[@"instruments"]=dryBank;
+    assert([b restoreProject:v3]);assert(b->instrumentEffects[0].filter==0&&b->instrumentEffects[0].send==0&&b->delaySettings.feedback==35);
+    b->instrumentEffects[2]={2,43,65};b->delaySettings={2,67,72};b->cells[8][15][0]={60,100,2,DelaySend,80};b->cells[9][15][0]={60,100,2,LowPass,25};
+    NSDictionary* wetProject=[b project];assert([a restoreProject:wetProject]);assert([[a project]isEqual:wetProject]);assert(a->instrumentEffects[2].filter==2&&a->instrumentEffects[2].send==65&&a->delaySettings.division==2);
+    NSMutableDictionary* badDelay=[wetProject mutableCopy];badDelay[@"delay"]=@{@"division":@1,@"feedback":@100,@"mix":@40};assert(![a restoreProject:badDelay]);assert([[a project]isEqual:wetProject]);
+    NSMutableDictionary* badFilter=[wetProject mutableCopy];NSMutableArray* invalidBank=[wetProject[@"instruments"]mutableCopy];NSMutableDictionary* invalidInstrument=[invalidBank[2]mutableCopy];invalidInstrument[@"cutoff"]=@101;invalidBank[2]=invalidInstrument;badFilter[@"instruments"]=invalidBank;assert(![a restoreProject:badFilter]);assert([[a project]isEqual:wetProject]);
+    // V5 stores a real synth (no sample path), complete patch and blank-row modulation.
+    assert([b createSynthAtSlot:47]);b->swingControl.integerValue=63;[b swingChanged:nil];b->synthPatches[47]={25,12,89,34,56,78,90};[b sendSynthPatch:47];
+    b->cells[0][15][0]={60,99,47,Timbre,80};b->cells[1][15][0]={-1,100,-1,Colour,22};
+    NSDictionary* synthProject=[b project];assert([a restoreProject:synthProject]);assert([[a project]isEqual:synthProject]);assert(a->swingControl.integerValue==63);assert(a->engine.samples[47].synth&&a->synthPatches[47].model==25&&a->synthPatches[47].engine==BraidsEngine&&a->synthPatches[47].release==90);assert([a freeInstrument]!=47);
+    for(NSString* key in @[@"model",@"timbre",@"colour",@"attack",@"decay",@"sustain",@"release"]){
+        NSMutableDictionary* bad=[synthProject mutableCopy];NSMutableArray* bank=[synthProject[@"instruments"]mutableCopy];NSMutableDictionary* inst=[bank[47]mutableCopy];NSMutableDictionary* patch=[inst[@"synth"]mutableCopy];patch[key]=@999;inst[@"synth"]=patch;bank[47]=inst;bad[@"instruments"]=bank;
+        assert(![a restoreProject:bad]);assert([[a project]isEqual:synthProject]);
+    }
+    NSMutableDictionary* v4=legacyProject(wetProject,4);v4[@"version"]=@4;
+    assert([c restoreProject:v4]);assert(c->swingControl.integerValue==50);assert(!c->engine.samples[0].synth);assert(c->synthPatches[0].model==1);assert(c->cells[8][15][0].effect==DelaySend);
+    NSMutableDictionary* badSwing=[synthProject mutableCopy];badSwing[@"swing"]=@76;assert(![a restoreProject:badSwing]);assert([[a project]isEqual:synthProject]);
+    // Loading a sample into a synth slot fully converts it back to a sampler.
+    assert([a loadLibraryURL:wav instrument:47]);assert(!a->engine.samples[47].synth&&a->engine.samples[47].pcm==sample.pcm);assert(normalizeProject([a project]));
+    // Mixer settings persist independently of instruments; v5 restores a neutral mix.
+    b->trackMix[0]={37,12,true,false};b->trackMix[15]={82,93,false,true};NSDictionary* mixed=[b project];assert([a restoreProject:mixed]);assert([[a project]isEqual:mixed]);assert(a->trackMix[15].solo&&a->trackMix[0].mute);
+    NSMutableDictionary* oldSynth=legacyProject(mixed,5);oldSynth[@"version"]=@5;[oldSynth removeObjectForKey:@"mixer"];assert([c restoreProject:oldSynth]);assert(c->synthPatches[47].model==25&&c->synthPatches[47].engine==BraidsEngine&&c->swingControl.integerValue==63);for(auto m:c->trackMix)assert(m.level==100&&m.pan==50&&!m.mute&&!m.solo);
+    for(NSString* key in @[@"level",@"pan",@"mute",@"solo"]){NSMutableDictionary* bad=[mixed mutableCopy];NSMutableArray* mix=[mixed[@"mixer"]mutableCopy];NSMutableDictionary* lane=[mix[0]mutableCopy];lane[key]=[key isEqual:@"level"]?@401:@101;mix[0]=lane;bad[@"mixer"]=mix;assert(![a restoreProject:bad]);assert([[a project]isEqual:mixed]);}
+    NSMutableDictionary* shortMix=[mixed mutableCopy];shortMix[@"mixer"]=@[];assert(![a restoreProject:shortMix]);assert([[a project]isEqual:mixed]);
+    // V6 mix levels keep their exact values; v7 can save gain above unity.
+    NSMutableDictionary* v6=legacyProject(mixed,6);v6[@"version"]=@6;assert([c restoreProject:v6]);assert(c->trackMix[0].level==37&&c->trackMix[15].level==82&&c->trackMix[0].mute&&c->trackMix[15].solo);
+    b->trackMix[3].level=400;b->trackMix[15].level=201;NSDictionary* boosted=[b project];assert([a restoreProject:boosted]);assert([[a project]isEqual:boosted]);assert(a->trackMix[3].level==400&&a->trackMix[15].level==201);
+    NSMutableDictionary* invalidV6=legacyProject(boosted,6);invalidV6[@"version"]=@6;assert(![a restoreProject:invalidV6]);assert([[a project]isEqual:boosted]);
+    // Nondestructive sample edits survive project/recovery round trips and never write the WAV.
+    NSData* fileBefore=[NSData dataWithContentsOfURL:wav];assert([b loadLibraryURL:wav instrument:0]);auto raw=b->engine.samples[0].pcm;
+    uint64_t revision=b->sampleGenerations[0];SampleEdit edit{128,1024,64,96,true,true};edit.chops={256,512,768};assert([b applySampleEdit:edit slot:0 generation:revision]);assert(b->engine.samples[0].edit==edit&&b->engine.samples[0].slices.size()==4&&b->engine.samples[0].pcm.size()==(1024-128)*2&&*b->engine.samples[0].original==raw);
+    NSDictionary* edited=[b project];assert([edited[@"version"]intValue]==12);assert([a restoreProject:edited]);assert([[a project]isEqual:edited]);assert(a->engine.samples[0].pcm==b->engine.samples[0].pcm&&a->engine.samples[0].slices.size()==4);assert([[NSData dataWithContentsOfURL:wav]isEqual:fileBefore]);
+    assert(![b applySampleEdit:SampleEdit{} slot:0 generation:revision]); // stale editor cannot overwrite a replaced instrument
+    assert([a applySampleEdit:SampleEdit{} slot:0 generation:a->sampleGenerations[0]]);assert(a->engine.samples[0].pcm==raw);
+    assert([a restoreProject:edited]);NSDictionary* safe=[a project];
+    for(id badEdit in @[@{},@{@"start":@0,@"end":@999999,@"fadeIn":@0,@"fadeOut":@0,@"reverse":@NO,@"normalize":@NO},@{@"start":@0,@"end":@1024,@"fadeIn":@1024,@"fadeOut":@0,@"reverse":@NO,@"normalize":@NO},@{@"start":@0,@"end":@1024,@"fadeIn":@0,@"fadeOut":@0,@"reverse":@2,@"normalize":@NO}]){
+        NSMutableDictionary* broken=[edited mutableCopy];NSMutableArray* bank=[edited[@"instruments"]mutableCopy];NSMutableDictionary* inst=[bank[0]mutableCopy];inst[@"sampleEdit"]=badEdit;bank[0]=inst;broken[@"instruments"]=bank;assert(![a restoreProject:broken]);assert([[a project]isEqual:safe]);
+    }
+    NSMutableDictionary* v8=[edited mutableCopy];v8[@"version"]=@8;assert([a restoreProject:v8]);assert(a->engine.samples[0].edit==SampleEdit{}&&a->engine.samples[0].pcm==raw); // v8 ignores unrecognized edit metadata
+    NSMutableDictionary* v10=[edited mutableCopy];v10[@"version"]=@10;assert([a restoreProject:v10]);assert(a->engine.samples[0].edit.start==128&&a->engine.samples[0].edit.chops.empty()&&a->engine.samples[0].slices.empty()); // v10 keeps the trim and drops chop markers
+    NSMutableDictionary* badSlice=[edited mutableCopy];NSMutableArray* slicePatterns=[edited[@"patterns"]mutableCopy];NSMutableArray* sliceRows=[slicePatterns[0]mutableCopy];NSMutableArray* sliceRow=[sliceRows[0]mutableCopy];NSMutableArray* sliceTracks=[sliceRow[0]mutableCopy];sliceTracks[0]=@[@60,@100,@0,@9,@1];sliceRow[0]=sliceTracks;sliceRows[0]=sliceRow;slicePatterns[0]=sliceRows;badSlice[@"patterns"]=slicePatterns;badSlice[@"version"]=@10;assert(![a restoreProject:badSlice]);
+    assert([a restoreProject:edited]);assert([a loadLibraryURL:wav instrument:0]);assert(a->engine.samples[0].edit==SampleEdit{}&&!a->engine.samples[0].original);assert([[NSData dataWithContentsOfURL:wav]isEqual:fileBefore]);
+    b->recoveryURL=[dir URLByAppendingPathComponent:@"Edited.trackermac"];assert([b writeRecovery]);c->recoveryURL=b->recoveryURL;c->recoveryBlocked=NO;[c restoreSession];assert(c->engine.samples[0].edit==edit&&c->engine.samples[0].pcm==b->engine.samples[0].pcm);
+    NSMutableDictionary* v11=[edited mutableCopy];v11[@"version"]=@11;assert([a restoreProject:v11]);assert([[a project][@"version"] intValue]==12);assert(a->engine.samples[0].pcm==b->engine.samples[0].pcm&&a->engine.samples[0].edit.chops.size()==3);
+    NSMutableDictionary* earlyPlaits=[edited mutableCopy];earlyPlaits[@"version"]=@11;NSMutableArray* plaitsBank=[edited[@"instruments"]mutableCopy];NSMutableDictionary* plaitsSlot=[plaitsBank[2]mutableCopy];plaitsSlot[@"type"]=@"plaits";plaitsSlot[@"path"]=@"";plaitsSlot[@"demo"]=@(-1);plaitsSlot[@"oneShot"]=@NO;plaitsSlot[@"root"]=@60;plaitsSlot[@"sampleEdit"]=sampleEditDictionary(SampleEdit{});NSMutableDictionary* plaitsPatch=[plaitsSlot[@"synth"]mutableCopy];plaitsPatch[@"model"]=@8;plaitsPatch[@"harmonics"]=@40;plaitsPatch[@"engine"]=@"plaits";plaitsSlot[@"synth"]=plaitsPatch;plaitsBank[2]=plaitsSlot;earlyPlaits[@"instruments"]=plaitsBank;
+    NSDictionary* beforePlaits=[a project];assert(![a restoreProject:earlyPlaits]);assert([[a project]isEqual:beforePlaits]);
+    assert([a createSynthAtSlot:2 engine:PlaitsEngine]);a->synthPatches[2].model=8;a->synthPatches[2].harmonics=33;a->synthPatches[2].timbre=44;a->synthPatches[2].colour=55;[a sendSynthPatch:2];
+    assert([a createSynthAtSlot:3 engine:BraidsEngine]);a->synthPatches[3].model=25;[a sendSynthPatch:3];
+    a->cells[0][0][0].note=60;a->cells[0][0][0].velocity=100;a->cells[0][0][0].instrument=2;a->cells[0][0][0].effect=Timbre;a->cells[0][0][0].value=70;[a sendCell:0 track:0];
+    NSDictionary* both=[a project];assert([both[@"instruments"][2][@"type"]isEqual:@"plaits"]&&[both[@"instruments"][2][@"synth"][@"engine"]isEqual:@"plaits"]&&[both[@"instruments"][2][@"synth"][@"model"]intValue]==8&&[both[@"instruments"][2][@"synth"][@"harmonics"]intValue]==33);
+    assert([both[@"instruments"][3][@"type"]isEqual:@"braids"]&&[both[@"instruments"][3][@"synth"][@"engine"]isEqual:@"braids"]&&[both[@"instruments"][3][@"synth"][@"model"]intValue]==25);
+    NSArray* step=both[@"patterns"][0][0][0][0];assert(step.count==5&&[step[2]intValue]==2&&[step[3]intValue]==int(Timbre)&&[step[4]intValue]==70);
+    assert([b restoreProject:both]);assert(b->synthPatches[2].engine==PlaitsEngine&&b->synthPatches[2].model==8&&b->synthPatches[2].harmonics==33&&b->synthPatches[2].colour==55);assert(b->synthPatches[3].engine==BraidsEngine&&b->synthPatches[3].model==25);
+    puts("PASS: v9 sample-edit project/recovery round-trips, exact rendered audio, source file byte preservation, reset, stale editor rejection, malformed edits, source-length validation, v8 migration, v11 compatibility and v12 Plaits separation");
+    // Unwritable destination leaves recovery pending.
+    a->recoveryURL=[wav URLByAppendingPathComponent:@"bad.trackermac"];[a markChanged];assert(![a writeRecovery]);assert(a->recoveryPending);
+    [a shutdown];[b shutdown];[c shutdown];
+    printf("PASS: recovery round-trip, dirty state, undo/redo, malformed projects, missing files, recovery preservation, audio decoding/resampling, project audio round-trip, per-step instrument edits, 16-track persistence, v1 migration and backup, v2 migration, v3 migration, v4 filter/delay round-trip and validation, invalid instrument rejection, save failure\n");
+    // Delete only the uniquely named fixtures created by this test invocation.
+    [NSFileManager.defaultManager removeItemAtURL:dir error:nil];
+}return 0;}

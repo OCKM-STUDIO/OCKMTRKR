@@ -1,0 +1,7 @@
+build/
+vendor/tracker-ce/
+.DS_Store
+*.trackermac
+*.dSYM/
+__pycache__/
+
