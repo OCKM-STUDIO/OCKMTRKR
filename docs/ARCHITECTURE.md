@@ -2,7 +2,7 @@
 
 Status: **approved** on 24 November 2026: single repo, CMake, `platform/handheld/`, and CI now. Milestone 2 is in progress. Done so far: the engine and synth adapters are in `core/engine` and `core/synth`; the Mac app is in `platform/mac`; the CMake build, CI, and the Plaits `<cstdio>` fix. Still to do: `core/project` (the `Project` model and plain C++ project format) and `core/edit`.
 
-This document describes how one codebase will serve two front ends: the existing macOS app and a new handheld build for the Anbernic RG40XXV running Knulli. It also covers how people get each version and how work on both can run in parallel.
+This document describes how one codebase will serve two front ends: the existing macOS app and a new handheld build for the Anbernic RG40XXV running Knulli. It also covers how people get each version and how work on both can run in parallel. Getting the apps onto the device itself (Knulli, packaging and the order of work) is in [HANDHELD_PLAN.md](HANDHELD_PLAN.md).
 
 ## Principles
 
