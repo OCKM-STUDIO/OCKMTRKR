@@ -50,7 +50,7 @@ target_link_libraries(voice_bench PRIVATE ockm_core)
 
 if(OCKM_CORE_TESTS)
   add_test(NAME core.voice_bench_smoke COMMAND voice_bench --quick)
-  foreach(test engine effects synth mixer arrangement pattern_length sample_edit voice_budget)
+  foreach(test engine effects synth mixer arrangement pattern_length sample_edit voice_budget project)
     add_executable(core_${test}_test tests/${test}.cpp)
     target_link_libraries(core_${test}_test PRIVATE ockm_core)
     add_test(NAME core.${test} COMMAND core_${test}_test WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
