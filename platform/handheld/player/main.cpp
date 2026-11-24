@@ -9,8 +9,9 @@
 //     --wav FILE        render to a WAV file instead of playing (needs --seconds)
 //     --no-window       audio only
 //
-// Quit: Start + Select on a game controller, hold any button for 3 seconds,
-// Escape, or close the window.
+// Quit: the menu (guide) key, Start + Select, holding any button for 2 seconds,
+// Escape, closing the window, or --seconds running out. Buttons are read
+// directly every frame, so quitting doesn't depend on SDL's events.
 // Every button, hat and stick event is logged, for building the button map.
 
 #include "project/Project.hpp"
@@ -201,16 +202,20 @@ int main(int argc, char** argv) {
 
     // Open every controller, and log its events.
     std::vector<SDL_GameController*> pads;
+    std::vector<SDL_Joystick*> sticks;   // every device, mapped or not, for reading raw buttons
     for (int i = 0; i < SDL_NumJoysticks(); i++) {
-        if (SDL_IsGameController(i)) { if (auto* c = SDL_GameControllerOpen(i)) { pads.push_back(c); printf("Controller %d: %s\n", i, SDL_GameControllerName(c)); } }
-        else if (auto* j = SDL_JoystickOpen(i)) printf("Joystick %d: %s (%d buttons, %d axes, %d hats, no controller mapping)\n", i, SDL_JoystickName(j), SDL_JoystickNumButtons(j), SDL_JoystickNumAxes(j), SDL_JoystickNumHats(j));
+        if (SDL_IsGameController(i)) {
+            if (auto* c = SDL_GameControllerOpen(i)) { pads.push_back(c); sticks.push_back(SDL_GameControllerGetJoystick(c)); printf("Controller %d: %s\n", i, SDL_GameControllerName(c)); }
+        } else if (auto* j = SDL_JoystickOpen(i)) {
+            sticks.push_back(j);
+            printf("Joystick %d: %s (%d buttons, %d axes, %d hats, no controller mapping)\n", i, SDL_JoystickName(j), SDL_JoystickNumButtons(j), SDL_JoystickNumAxes(j), SDL_JoystickNumHats(j));
+        }
     }
 
     SDL_PauseAudioDevice(device, 0);
-    printf("Playing. Quit with Start + Select, or hold any button for 3 seconds.\n");
+    printf("Playing. Quit with the menu key, Start + Select, or hold any button for 2 seconds.\n");
     auto started = std::chrono::steady_clock::now(), lastStatus = started;
-    bool start = false, select = false;
-    std::map<int, std::chrono::steady_clock::time_point> held;   // joystick button -> when pressed
+    std::map<int, std::chrono::steady_clock::time_point> held;   // device * 256 + raw button -> when first seen down
     while (!quit) {
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
@@ -221,16 +226,9 @@ int main(int argc, char** argv) {
             case SDL_CONTROLLERBUTTONUP: {
                 bool down = ev.type == SDL_CONTROLLERBUTTONDOWN;
                 printf("Button %s %s\n", SDL_GameControllerGetStringForButton(SDL_GameControllerButton(ev.cbutton.button)), down ? "down" : "up");
-                if (ev.cbutton.button == SDL_CONTROLLER_BUTTON_START) start = down;
-                if (ev.cbutton.button == SDL_CONTROLLER_BUTTON_BACK) select = down;
-                if (start && select) quit = true;
                 break;
             }
-            case SDL_JOYBUTTONDOWN:
-                printf("Joystick %d button %d down\n", ev.jbutton.which, ev.jbutton.button);
-                held[ev.jbutton.which * 256 + ev.jbutton.button] = std::chrono::steady_clock::now();
-                break;
-            case SDL_JOYBUTTONUP: held.erase(ev.jbutton.which * 256 + ev.jbutton.button); break;
+            case SDL_JOYBUTTONDOWN: printf("Joystick %d button %d down\n", ev.jbutton.which, ev.jbutton.button); break;
             case SDL_JOYHATMOTION: printf("Joystick %d hat %d -> %d\n", ev.jhat.which, ev.jhat.hat, ev.jhat.value); break;
             case SDL_CONTROLLERAXISMOTION:
                 if (std::abs(ev.caxis.value) > 16000) printf("Axis %s %d\n", SDL_GameControllerGetStringForAxis(SDL_GameControllerAxis(ev.caxis.axis)), ev.caxis.value);
@@ -239,8 +237,19 @@ int main(int argc, char** argv) {
         }
         auto now = std::chrono::steady_clock::now();
         if (seconds > 0 && std::chrono::duration<double>(now - started).count() >= seconds) quit = true;
-        for (const auto& [button, since] : held)
-            if (now - since >= std::chrono::seconds(3)) { printf("Button %d held for 3 seconds.\n", button % 256); quit = true; }
+        // Read the buttons' state directly.
+        SDL_GameControllerUpdate();
+        for (auto* c : pads) {
+            if (SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_GUIDE)) { printf("Menu key: quitting.\n"); quit = true; }
+            if (SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_START) && SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_BACK)) { printf("Start + Select: quitting.\n"); quit = true; }
+        }
+        for (size_t d = 0; d < sticks.size(); d++)
+            for (int b = 0; b < SDL_JoystickNumButtons(sticks[d]); b++) {
+                int key = int(d) * 256 + b;
+                if (!SDL_JoystickGetButton(sticks[d], b)) { held.erase(key); continue; }
+                auto it = held.emplace(key, now).first;
+                if (now - it->second >= std::chrono::seconds(2)) { printf("Button %d held for 2 seconds: quitting.\n", b); quit = true; }
+            }
         if (now - lastStatus >= std::chrono::seconds(1)) {
             lastStatus = now;
             printf("Song %d pattern %d row %2d | voices %2d | budget %3.0f%% | worst audio buffer %3.0f%%\n", engine->songPosition.load(), engine->playingPattern.load(),

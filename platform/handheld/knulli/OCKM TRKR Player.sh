@@ -1,7 +1,7 @@
 #!/bin/bash
 # OCKM TRKR player for Knulli. Plays the first .trackermac project in
-# ockmtrkr/projects through the speaker. Quit: Start + Select, or hold any
-# button for 3 seconds. The log is ockmtrkr/log.txt.
+# ockmtrkr/projects through the speaker. Quit: the menu key, Start + Select,
+# or hold any button for 2 seconds. The log is ockmtrkr/log.txt.
 HERE="$(cd "$(dirname "$0")" && pwd)/ockmtrkr"
 GOVERNOR=/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor
 
@@ -17,7 +17,8 @@ echo performance > "$GOVERNOR" 2>/dev/null
 # ockm-play falls back to the default output and says so in the log.
 export AUDIODEV="${AUDIODEV:-sysdefault:CARD=audiocodec}"
 
-"$HERE/ockm-play" --budget rg40xxv "$HERE/projects" > "$HERE/log.txt" 2>&1
+# --seconds 600: while this is a test player, stop by itself after 10 minutes.
+"$HERE/ockm-play" --budget rg40xxv --seconds 600 "$HERE/projects" > "$HERE/log.txt" 2>&1
 
 [ -n "$PREVIOUS" ] && echo "$PREVIOUS" > "$GOVERNOR" 2>/dev/null
 exit 0
