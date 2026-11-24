@@ -2,17 +2,34 @@
 
 Status: started 24 November 2026. OCKM TRKR is the first OCKM app to go onto the handheld. The goal is the full OCKM suite running on it.
 
-## Where we are (24 November 2026, afternoon)
+## Where we are (end of 24 November 2026)
 
 **Done:**
-- Knulli Scarab is installed on the RG40XXV and reachable over SSH at `root@<handheld-ip>`.
-- All 7 core tests pass on the device.
-- The voice benchmark has run on the device, and the buffer spikes are explained. Results are under "On the device next" below.
-- Committed on branch `handheld/bench` (on top of `core/split`, not pushed): the benchmark, this plan and the link from ARCHITECTURE.md.
+- Knulli Scarab runs on the RG40XXV (IP `<handheld-ip>` on the home network).
+- The core tests pass on the device. The voice benchmark is done, the load-based voice budget is built and confirmed on the device, and the clicks turned out to be the CPU's clock speed.
+- `core/project` reads Mac projects (v8–12) and WAV samples. `ockm-play` played "My pattern" on the device, but silently, because ALSA's default output is silent there.
+- Listening tests found the speaker output: `sysdefault:CARD=audiocodec` or `plughw:0,0`. The launcher now uses the first.
+- After the player trapped Simon once, it now reads its quit buttons directly: the menu key, Start + Select, or holding any button for 2 seconds. It also stops by itself after 10 minutes.
 
-**Open:**
-- OCKM-STUDIO/OCKMTRKR pull request 1 (the core split) is waiting for review and CI.
-- **Decided 24 November 2026: a load-based voice budget,** not fixed caps. Each voice costs what its sound measured on the device (`core/engine/VoiceBudget.hpp`). When a new note would go over the budget, fading voices are cut first, then the oldest. The Mac keeps 64 of anything. The handheld screen gets a load meter.
+**Not yet on the device:** that fixed player. It's built in `build/knulli` on the Mac but hasn't been copied over.
+
+**Blocked: SSH login.** Knulli changed the root password (shown under System Settings, Security), and even the new password was refused. Next time, try in order:
+1. Restart the handheld, then use exactly the password shown under Security.
+2. Switch "Enforce security" off, restart, and use `linux`.
+3. Skip the network: put the Knulli card in the Mac and copy `build/knulli/*` into `SHARE/roms/ports/`, then eject before removing it.
+
+Once logged in, set up a key so password changes stop mattering: `ssh-keygen -t ed25519` (the Mac has no key yet), then `ssh-copy-id root@<handheld-ip>`.
+
+**Not explained yet:** once, choosing OCKM TRKR Player opened "an old trivia game" that couldn't be quit, and `pkill ockm-play` dropped the SSH session. Check `ps` on the device if it happens again.
+
+**Next, on the device:**
+1. Copy the fixed player and open Ports, OCKM TRKR Player. Expect to hear "My pattern".
+2. Try the volume buttons; they may not affect the direct speaker output.
+3. Quit with the menu key and check `ockmtrkr/log.txt`. The Audio line should end `output sysdefault:CARD=audiocodec`.
+
+**Branches** (local only, not pushed): `core/split` (pull request 1, open) is followed by `handheld/bench`, then `core/voice-budget`, which holds all of today's work.
+
+**Then:** the button map and screen mock-ups (milestone 5), cutting the engine's 9% fixed cost, possibly more cores, and moving the Mac onto `core/project`.
 
 **Playing a project on the device** (milestone 3):
 
