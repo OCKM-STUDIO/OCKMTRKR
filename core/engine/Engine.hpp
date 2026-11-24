@@ -7,6 +7,7 @@
 #include <vector>
 #include "engine/AudioEffects.hpp"
 #include "engine/SampleEditing.hpp"
+#include "engine/VoiceBudget.hpp"
 #include "synth/BraidsSynth.hpp"
 #include "synth/PlaitsSynth.hpp"
 #include <memory>
@@ -27,7 +28,7 @@ struct Command {
 };
 // One producer (main/UI thread), one consumer (audio callback). Never blocks audio.
 class Engine {
-    struct Voice { int track=0,note=0,instrument=0; double pos=0,step=1; float gain=0,env=0,releaseRate=float(1./(.035*Rate)); bool active=false,releasing=false,held=false,sequence=false; uint64_t age=0; float left=1,right=1,targetLeft=1,targetRight=1; int filterOverride=-1; float cutoffOverride=1,sendOverride=-1,send=0; VoiceFilter filter{}; int timbreOverride=-1,colourOverride=-1,envelopeStage=0,auditionFrames=0; bool synth=false,releaseStarted=false; int column=0; bool sliced=false,sliceReverse=false; int sliceStart=0,sliceEnd=0,sliceLength=0,sliceFadeIn=0,sliceFadeOut=0; float sliceGain=1; };
+    struct Voice { int track=0,note=0,instrument=0; double pos=0,step=1; float gain=0,env=0,releaseRate=float(1./(.035*Rate)); bool active=false,releasing=false,held=false,sequence=false; uint64_t age=0; float left=1,right=1,targetLeft=1,targetRight=1; int filterOverride=-1; float cutoffOverride=1,sendOverride=-1,send=0; VoiceFilter filter{}; int timbreOverride=-1,colourOverride=-1,envelopeStage=0,auditionFrames=0; bool synth=false,releaseStarted=false; int column=0; bool sliced=false,sliceReverse=false; int sliceStart=0,sliceEnd=0,sliceLength=0,sliceFadeIn=0,sliceFadeOut=0; float sliceGain=1; float cost=0; };
     std::array<Voice,Voices> voices{};
     std::unique_ptr<BraidsVoice[]> synthVoices{new BraidsVoice[Voices]};
     std::unique_ptr<PlaitsVoice[]> plaitsVoices{new PlaitsVoice[Voices]};
@@ -49,10 +50,12 @@ class Engine {
     bool sustain=false; uint32_t random=0x12345678;
     void on(int track,int note,int velocity,int instrument,bool sequence=false,int effect=NoEffect,int value=0,int column=0) {
         if(track<0||track>=Tracks||note<0||note>127||instrument<0||instrument>=Instruments||samples[instrument].empty()) return;
+        const float cost=voiceCost(instrument);
+        if(budget.limited())makeRoom(cost);
         auto it=std::find_if(voices.begin(),voices.end(),[](auto& v){return !v.active;});
         if(it==voices.end()) it=std::min_element(voices.begin(),voices.end(),[](auto&a,auto&b){return a.age<b.age;});
         *it={track,note,instrument,0,std::pow(2.,(note-samples[instrument].root)/12.),velocity/127.f,0,float(1./(.035*Rate)),true,false,false,sequence,++age};
-        it->column=column;it->synth=samples[instrument].synth;
+        it->column=column;it->synth=samples[instrument].synth;it->cost=cost;
         if(it->synth){auto slot=it-voices.begin();if(patches[instrument].engine==PlaitsEngine)plaitsVoices[slot].start(patches[instrument].model);else synthVoices[slot].start(patches[instrument].model);}
         if(effect==Timbre)it->timbreOverride=value;
         if(effect==Colour)it->colourOverride=value;
@@ -69,6 +72,23 @@ class Engine {
         it->send=it->sendOverride>=0?it->sendOverride:fx.send/100.f;
         it->filter.prepare(mode,coefficient);
         lastNote.store(note);
+    }
+    float voiceCost(int instrument) const {
+        if(!budget.limited())return 0;
+        if(!samples[instrument].synth)return budget.sample;
+        const auto& p=patches[instrument];
+        return p.engine==PlaitsEngine?budget.plaits[std::clamp(p.model,0,PlaitsModels-1)]:budget.braids[std::clamp(p.model,0,SynthModels-1)];
+    }
+    // Free voices until `cost` fits in the budget: fading voices first, then the oldest.
+    void makeRoom(float cost) {
+        float used=0;for(const auto& v:voices)if(v.active)used+=v.cost;
+        while(used+cost>budget.total){
+            Voice* victim=nullptr;
+            for(auto& v:voices)if(v.active&&v.releasing&&(!victim||v.age<victim->age))victim=&v;
+            if(!victim)for(auto& v:voices)if(v.active&&(!victim||v.age<victim->age))victim=&v;
+            if(!victim)return;
+            victim->active=false;used-=victim->cost;
+        }
     }
     void automate(int track,int effect,int value,int column) {
         if(effect!=Pan&&effect!=LowPass&&effect!=HighPass&&effect!=DelaySend&&effect!=Timbre&&effect!=Colour)return;
@@ -117,6 +137,11 @@ public:
     Engine(){patternLengths.fill(Rows);mixGain.fill(1);mixLeft.fill(1);mixRight.fill(1);for(auto& meter:trackPeaks)meter.store(0);for(int i=0;i<Instruments;i++)updateEnvelopeRates(i);coefficients.fill(filterCoefficient(70));delay.configure(delaySettings,120);delay.clear();}
     // Sample replacement is only allowed while the AudioUnit is stopped.
     std::array<Sample,Instruments> samples;
+    // Set before audio starts. The default is no budget (64 voices of anything).
+    VoiceBudget budget;
+    // Updated once per render: voices sounding, and their cost as a share of the budget (0 when unlimited).
+    std::atomic<int> voicesSounding{0};
+    std::atomic<float> voiceLoad{0};
     std::atomic<bool> playing{false};
     std::atomic<int> row{0},lastNote{-1},bpm{120},playingPattern{0},songPosition{-1};
     std::atomic<float> peak{0};
@@ -206,6 +231,8 @@ public:
             p=std::max({p,std::abs(out[2*i]),std::abs(out[2*i+1])});
         }
         peak=p;for(int t=0;t<Tracks;t++)trackPeaks[t].store(meterPeaks[t],std::memory_order_relaxed);
+        int sounding=0;float used=0;for(const auto& v:voices)if(v.active){sounding++;used+=v.cost;}
+        voicesSounding.store(sounding,std::memory_order_relaxed);voiceLoad.store(budget.limited()?used/budget.total:0.f,std::memory_order_relaxed);
     }
 };
 inline Sample demo(int track) {
