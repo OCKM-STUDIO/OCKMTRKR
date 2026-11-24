@@ -1,5 +1,5 @@
-#include "../src/Engine.hpp"
-#include "../src/MidiParser.hpp"
+#include "engine/Engine.hpp"
+#include "engine/MidiParser.hpp"
 #include <cassert>
 #include <iostream>
 #include <tuple>

@@ -2,10 +2,10 @@
 #import <AudioToolbox/AudioToolbox.h>
 #import <CoreMIDI/CoreMIDI.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
-#include "Engine.hpp"
-#include "BraidsModelInfo.hpp"
-#include "PlaitsModelInfo.hpp"
-#include "MidiParser.hpp"
+#include "engine/Engine.hpp"
+#include "synth/BraidsModelInfo.hpp"
+#include "synth/PlaitsModelInfo.hpp"
+#include "engine/MidiParser.hpp"
 #include <map>
 #include <string>
 #include <cstdio>
@@ -25,7 +25,7 @@ static void text(NSString* s,CGFloat x,CGFloat y,CGFloat size,NSColor* c,bool mo
 #include "AudioFile.hpp"
 #include "ProjectFormat.hpp"
 #include "SampleEditor.hpp"
-#include "Automation.hpp"
+#include "engine/Automation.hpp"
 #include "LibraryBrowser.hpp"
 // Always allow keyboard traversal here, independent of macOS Full Keyboard Access.
 @interface EffectsWindow : NSWindow

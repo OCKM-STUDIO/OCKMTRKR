@@ -1,0 +1,54 @@
+# Platform-neutral core: engine, effects, sample editing and the Braids/Plaits adapters.
+# No Cocoa, Foundation, SDL or ALSA headers may be used here.
+
+set(VENDOR "${CMAKE_SOURCE_DIR}/vendor")
+
+# Vendored DSP is pinned and kept close to upstream, so silence its harmless warnings.
+set(OCKM_DSP_WARNINGS
+    $<$<CXX_COMPILER_ID:AppleClang,Clang>:-Wno-unused-local-typedef>
+    $<$<CXX_COMPILER_ID:GNU>:-Wno-unused-local-typedefs>
+    -Wno-unused-but-set-variable
+    $<$<CXX_COMPILER_ID:AppleClang,Clang>:-Wno-unused-const-variable>)
+
+# The original fixed-point DSP intentionally wraps signed arithmetic and shifts
+# negative values. Keep address and bounds checks; check UB in our own code.
+set(OCKM_DSP_SANITIZE $<$<BOOL:${OCKM_SANITIZE}>:-fno-sanitize=shift,signed-integer-overflow>)
+
+# Braids, with the stmlib copy that provides the single stmlib::Random state.
+add_library(ockm_braids STATIC
+    ${VENDOR}/braids/braids/analog_oscillator.cc
+    ${VENDOR}/braids/braids/digital_oscillator.cc
+    ${VENDOR}/braids/braids/macro_oscillator.cc
+    ${VENDOR}/braids/braids/resources.cc
+    ${VENDOR}/braids/stmlib/utils/random.cc)
+target_include_directories(ockm_braids SYSTEM PUBLIC ${VENDOR}/braids)
+target_compile_definitions(ockm_braids PUBLIC TEST)
+target_compile_options(ockm_braids PUBLIC -fwrapv PRIVATE ${OCKM_DSP_WARNINGS} ${OCKM_DSP_SANITIZE})
+
+# Plaits and its adapter. Compiled with the Plaits include path only, never the Braids one.
+# vendor/plaits/stmlib/utils/random.cc is deliberately not compiled: it would define
+# a second stmlib::Random state alongside the Braids copy.
+file(GLOB_RECURSE OCKM_PLAITS_SOURCES CONFIGURE_DEPENDS ${VENDOR}/plaits/plaits/*.cc)
+add_library(ockm_plaits STATIC
+    ${OCKM_PLAITS_SOURCES}
+    ${VENDOR}/plaits/stmlib/dsp/atan.cc
+    ${VENDOR}/plaits/stmlib/dsp/units.cc
+    synth/PlaitsSynth.cpp)
+target_include_directories(ockm_plaits PRIVATE ${VENDOR}/plaits ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(ockm_plaits PRIVATE TEST)
+target_compile_options(ockm_plaits PRIVATE -fwrapv ${OCKM_DSP_WARNINGS} ${OCKM_DSP_SANITIZE})
+
+# Header-only core. Include as "engine/Engine.hpp", "synth/BraidsSynth.hpp" and so on.
+add_library(ockm_core INTERFACE)
+target_include_directories(ockm_core INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(ockm_core INTERFACE ockm_braids ockm_plaits)
+target_compile_features(ockm_core INTERFACE cxx_std_17)
+
+if(OCKM_CORE_TESTS)
+  foreach(test engine effects synth mixer arrangement pattern_length sample_edit)
+    add_executable(core_${test}_test tests/${test}.cpp)
+    target_link_libraries(core_${test}_test PRIVATE ockm_core)
+    add_test(NAME core.${test} COMMAND core_${test}_test WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(core.${test} PROPERTIES ENVIRONMENT "UBSAN_OPTIONS=halt_on_error=1")
+  endforeach()
+endif()
