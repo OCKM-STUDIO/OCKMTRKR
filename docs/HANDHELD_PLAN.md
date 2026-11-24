@@ -2,42 +2,19 @@
 
 Status: started 24 November 2026. OCKM TRKR is the first OCKM app to go onto the handheld. The goal is the full OCKM suite running on it.
 
-## Where we are (end of 24 November 2026)
+## Where we are (24 November 2026, afternoon)
 
 **Done:**
 - Knulli Scarab is installed on the RG40XXV and reachable over SSH at `root@192.168.0.107`.
 - All 7 core tests pass on the device.
-- The voice benchmark has had one run on the device; results are below.
+- The voice benchmark has run on the device, and the buffer spikes are explained. Results are under "On the device next" below.
+- Committed on branch `handheld/bench` (on top of `core/split`, not pushed): the benchmark, this plan and the link from ARCHITECTURE.md.
 
-**Not committed yet** (in the working tree on branch `core/split`):
-- `docs/HANDHELD_PLAN.md`, this file;
-- the link to it in `docs/ARCHITECTURE.md`;
-- the benchmark, `core/bench/voice_bench.cpp`, and its lines in `core/CMakeLists.txt`.
-
-These should go on a new branch rather than into the core-split pull request.
-
-**Open:** OCKM-STUDIO/OCKMTRKR pull request 1 (the core split) is waiting for review and CI.
-
-**Next, on the device,** in the SSH session:
-
-1. See what keeps the processor busy at idle (the load average was about 1.5):
-
-   ```
-   ps -eo pid,pcpu,rss,comm --sort=-pcpu | head -8
-   ```
-
-2. Rerun the benchmark the way a real audio app runs: full clock speed, real-time priority, one core. Then put the speed setting back (a restart also resets it):
-
-   ```
-   echo performance > /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor
-   chrt -f 50 taskset -c 3 /userdata/ockm-tests/voice_bench
-   echo schedutil > /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor
-   ```
-
-   If the worst buffers fall well below 100%, the spikes came from the system and the limits can stay close to the averages. If not, the engine needs work first.
+**Open:**
+- OCKM-STUDIO/OCKMTRKR pull request 1 (the core split) is waiting for review and CI.
+- **Decision for Simon:** the handheld's voice limits (see "Voice limits" below).
 
 **Then:**
-- set the handheld's voice limits from the results;
 - cut the engine's 9% fixed cost;
 - consider rendering voices on more than one core;
 - carry on with milestone 2 (`core/project`, `core/edit`) and milestone 3 (the headless SDL2 player).
@@ -135,6 +112,19 @@ Why Knulli: the port brief assumes it, it has a proper ports folder, its SDL2 is
    | Voices under 70% average load | samples 57, Braids 18, Plaits 12 (heaviest models) | 64 of everything |
 
    At those counts the worst single buffer reached 114–134% of real time, which would click. So the safe limits are lower than the averages suggest, until we know where the spikes come from: the menu running in the background, the CPU's clock changing, or the engine itself. The fixed cost of 9% with no voices is also worth cutting. The engine uses one of the four cores.
+
+   **Second run: the spikes are the clock speed.** With `voice_bench --rt --limits` (pinned to core 3, SCHED_FIFO priority, memory locked), measured over 5 s per row:
+
+   | Speed setting | Engine with no voices | Worst buffer at the limits |
+   |---|---|---|
+   | `schedutil` (Knulli's default) | 18.4% | 103–120% |
+   | `performance` (full speed) | 9.1% | 68–72% |
+
+   At full speed the worst buffer is within 3% of the average, so the engine itself is steady. The spikes come from the processor slowing down when it's lightly loaded and taking time to speed up again. Real-time priority alone doesn't fix it.
+
+   **What the app must do:** while it runs, set the `performance` governor, and put the setting back on exit, in the port's launcher script. Run the audio at real-time priority. Full speed costs some battery and warmth; check how much once the app runs.
+
+   **Voice limits** under 70% average load at full speed: samples 57, Braids 18–19 (heaviest model, Struck bell), Plaits 12 (heaviest model, Harmonic oscillator). Most Plaits models allow 16–24. Mixed sounds fall in between. The UI runs on another core, so it doesn't share this budget.
 
 ## The rest of the suite
 
