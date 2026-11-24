@@ -7,8 +7,16 @@
 //   voice_bench            full run: every synth model, then the limits
 //   voice_bench --quick    fewer models and shorter runs (used as a smoke test)
 //   voice_bench --buffer N buffer size in frames (default 256, 5.3 ms at 48 kHz)
+//   voice_bench --rt       Linux: run like an audio thread. Pin to the last core,
+//                          real-time (SCHED_FIFO) priority, memory locked in RAM.
+//                          Needs root, as on Knulli.
 
 #include "engine/Engine.hpp"
+#ifdef __linux__
+#include <sched.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 #include "synth/PlaitsModelInfo.hpp"
 #include <chrono>
 #include <cstdio>
@@ -35,7 +43,8 @@ struct Setup {
     bool effects = false;   // per-voice low-pass filter and delay send
 };
 
-struct Load { double average = 0, worst = 0; };
+// Loads in %: the mean, the 99th-percentile buffer and the single worst buffer.
+struct Load { double average = 0, p99 = 0, worst = 0; };
 
 // A long stereo tone, so sample voices never run out during a measurement.
 Sample longSample() {
@@ -85,18 +94,20 @@ Load measure(const Setup& setup, int voices) {
     for (int i = 0, n = int(warmSeconds / bufferSeconds); i < n; i++) e->render(out.data(), bufferFrames);
 
     int buffers = std::max(1, int(measureSeconds / bufferSeconds));
-    double total = 0, worst = 0;
+    std::vector<double> spent(buffers);
+    double total = 0;
     for (int i = 0; i < buffers; i++) {
         auto start = Clock::now();
         e->render(out.data(), bufferFrames);
-        double spent = std::chrono::duration<double>(Clock::now() - start).count();
-        total += spent;
-        worst = std::max(worst, spent);
+        spent[i] = std::chrono::duration<double>(Clock::now() - start).count();
+        total += spent[i];
     }
     // Keep the compiler from discarding the audio.
     volatile float sink = out[0];
     (void)sink;
-    return {100 * total / (buffers * bufferSeconds), 100 * worst / bufferSeconds};
+    std::sort(spent.begin(), spent.end());
+    double p99 = spent[std::min(buffers - 1, int(buffers * .99))];
+    return {100 * total / (buffers * bufferSeconds), 100 * p99 / bufferSeconds, 100 * spent.back() / bufferSeconds};
 }
 
 // Largest voice count (up to the engine's 64) whose average load stays under Target.
@@ -143,34 +154,78 @@ double averageCost(const std::vector<ModelCost>& costs) {
     return costs.empty() ? 0 : sum / costs.size();
 }
 
+// Run like an audio thread. Reports what it managed; never fails the benchmark.
+void realTime() {
+#ifdef __linux__
+    long cores = sysconf(_SC_NPROCESSORS_ONLN);
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    CPU_SET(int(std::max(0L, cores - 1)), &set);
+    bool pinned = sched_setaffinity(0, sizeof set, &set) == 0;
+    sched_param param{};
+    param.sched_priority = 50;
+    bool fifo = sched_setscheduler(0, SCHED_FIFO, &param) == 0;
+    bool locked = mlockall(MCL_CURRENT | MCL_FUTURE) == 0;
+    printf("Real-time mode: core %ld %s, SCHED_FIFO %s, memory lock %s\n", cores - 1, pinned ? "pinned" : "NOT pinned",
+           fifo ? "on" : "FAILED", locked ? "on" : "FAILED");
+#else
+    printf("Real-time mode is Linux only; running normally.\n");
+#endif
+}
+
+void printGovernor() {
+#ifdef __linux__
+    if (FILE* f = fopen("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor", "r")) {
+        char name[64] = {};
+        if (fgets(name, sizeof name, f)) {
+            name[strcspn(name, "\n")] = 0;
+            printf("CPU governor: %s\n", name);
+        }
+        fclose(f);
+    }
+#endif
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
-    bool quick = false;
+    bool quick = false, rt = false, limitsOnly = false;
     for (int i = 1; i < argc; i++) {
         if (!std::strcmp(argv[i], "--quick")) quick = true;
+        else if (!std::strcmp(argv[i], "--rt")) rt = true;
+        else if (!std::strcmp(argv[i], "--limits")) limitsOnly = true;
         else if (!std::strcmp(argv[i], "--buffer") && i + 1 < argc) bufferFrames = unsigned(std::clamp(std::atoi(argv[++i]), 32, 4096));
-        else { fprintf(stderr, "usage: %s [--quick] [--buffer frames]\n", argv[0]); return 2; }
+        else { fprintf(stderr, "usage: %s [--quick] [--rt] [--limits] [--buffer frames]\n", argv[0]); return 2; }
     }
     if (quick) { measureSeconds = .1; warmSeconds = .02; }
 
     printf("OCKM TRKR voice benchmark\n");
-    printf("Buffer %u frames (%.1f ms) at %.0f Hz, one thread. Limits keep the average load under %.0f%%.\n\n",
+    printf("Buffer %u frames (%.1f ms) at %.0f Hz, one thread. Limits keep the average load under %.0f%%.\n",
            bufferFrames, 1000.0 * bufferFrames / Rate, Rate, Target);
+    printGovernor();
+    if (rt) realTime();
+    printf("\n");
 
     double base = measure({SampleVoice, 0, false}, 0).average;
     printf("Engine with no voices (mixer, delay): %.2f%%\n\n", base);
 
-    std::vector<int> braidsOnly, plaitsOnly;
-    if (quick) { braidsOnly = {0, 1, 20}; plaitsOnly = {0, 8, 13}; }
-    printf("Cost of each synth model (8 voices held, no effects):\n");
-    auto braids = modelCosts(BraidsVoiceKind, SynthModels, braidsOnly, base);
-    auto plaits = modelCosts(PlaitsVoiceKind, PlaitsModels, plaitsOnly, base);
-    auto heavyBraids = heaviest(braids), heavyPlaits = heaviest(plaits);
-    printf("\nBraids: average %.2f%% per voice, heaviest %s at %.2f%%\n", averageCost(braids), synthModelNames[heavyBraids.model], heavyBraids.perVoice);
-    printf("Plaits: average %.2f%% per voice, heaviest %s at %.2f%%\n\n", averageCost(plaits), plaitsModelNames[heavyPlaits.model], heavyPlaits.perVoice);
+    // --limits skips the per-model survey and uses the heaviest models measured on the RG40XXV.
+    ModelCost heavyBraids{32, 0}, heavyPlaits{12, 0};
+    if (!limitsOnly) {
+        std::vector<int> braidsOnly, plaitsOnly;
+        if (quick) { braidsOnly = {0, 1, 20}; plaitsOnly = {0, 8, 13}; }
+        printf("Cost of each synth model (8 voices held, no effects):\n");
+        auto braids = modelCosts(BraidsVoiceKind, SynthModels, braidsOnly, base);
+        auto plaits = modelCosts(PlaitsVoiceKind, PlaitsModels, plaitsOnly, base);
+        heavyBraids = heaviest(braids);
+        heavyPlaits = heaviest(plaits);
+        printf("\nBraids: average %.2f%% per voice, heaviest %s at %.2f%%\n", averageCost(braids), synthModelNames[heavyBraids.model], heavyBraids.perVoice);
+        printf("Plaits: average %.2f%% per voice, heaviest %s at %.2f%%\n\n", averageCost(plaits), plaitsModelNames[heavyPlaits.model], heavyPlaits.perVoice);
+    }
+    // Spikes are rare, so measure the limits over longer runs.
+    if (!quick) measureSeconds = 5;
 
-    printf("Voice limits (largest count under %.0f%% average load, measured):\n", Target);
+    printf("Voice limits (largest count under %.0f%% average load, measured over %.1f s each):\n", Target, measureSeconds);
     struct Row { const char* label; Setup setup; };
     const Row rows[] = {
         {"Samples", {SampleVoice, 0, false}},
@@ -183,9 +238,11 @@ int main(int argc, char** argv) {
     for (const auto& row : rows) {
         Load l;
         int n = maxVoices(row.setup, base, &l);
-        printf("  %-28s %2d voices%s  (average %4.1f%%, worst buffer %5.1f%%)\n", row.label, n, n == Voices ? " (engine maximum)" : "", l.average, l.worst);
+        printf("  %-28s %2d voices%s  (average %4.1f%%, 99%% of buffers under %5.1f%%, worst %5.1f%%)\n", row.label, n,
+               n == Voices ? " (engine maximum)" : "", l.average, l.p99, l.worst);
         fflush(stdout);
     }
-    printf("\nThe worst buffer shows spikes; above 100%% it would be heard as a click.\n");
+    printf("\nAny buffer above 100%% would be heard as a click. The 99%% figure shows the usual\n"
+           "peak; the worst shows rare spikes, often from other programs or the CPU changing speed.\n");
     return 0;
 }
