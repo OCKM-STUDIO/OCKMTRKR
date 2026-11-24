@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    name: macOS (app, Mac and core tests)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build app
+        run: zsh run.sh --build
+      - name: Tests (ASan + UBSan)
+        run: zsh tests/run.sh
+
+  linux:
+    name: Linux (core tests, aarch64 cross-build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchains
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++-aarch64-linux-gnu qemu-user
+      - name: Core tests, x86-64 (ASan + UBSan)
+        run: |
+          cmake -S . -B build/linux -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS_DEBUG='-O1 -g' -DOCKM_SANITIZE=ON
+          cmake --build build/linux --parallel
+          ctest --test-dir build/linux --output-on-failure --parallel
+      - name: Core tests, aarch64 Cortex-A53 (under qemu)
+        run: |
+          cmake -S . -B build/aarch64 -DCMAKE_TOOLCHAIN_FILE=cmake/aarch64-knulli.cmake -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/aarch64 --parallel
+          ctest --test-dir build/aarch64 --output-on-failure --parallel
