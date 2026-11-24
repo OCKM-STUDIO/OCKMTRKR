@@ -6,7 +6,7 @@ The app was previously called OCKM TRACKR, and before that Tracker Mac. Its exec
 
 ## Open
 
-Double-click `build/OCKM TRKR.app`. To rebuild with the Xcode Command Line Tools, run `./run.sh`. macOS 13 or newer is required. The build targets the architecture of the Mac on which it runs. `./run.sh --build` builds without opening; `./run.sh --list-midi` lists the MIDI inputs macOS exposes.
+Double-click `build/OCKM TRKR.app`. To rebuild, run `./run.sh`; it needs the Xcode Command Line Tools and CMake 3.20 or newer (`brew install cmake`). macOS 13 or newer is required. The build targets the architecture of the Mac on which it runs. `./run.sh --build` builds without opening; `./run.sh --list-midi` lists the MIDI inputs macOS exposes.
 
 ## Play
 
@@ -182,17 +182,19 @@ Edits apply to **every step in every pattern using that instrument slot**. Apply
 
 The app and adapter use the MIT licence in `LICENSE`; Braids/stmlib retain their original MIT notices in `vendor/braids` and `THIRD_PARTY_NOTICES.md`. The notices are also copied into the built app. Everything needed for the Mac build is local: Xcode Command Line Tools are the only build prerequisite; no network downloads or sample packs are required.
 
-For a standalone source repo, use this `TrackerMac` directory and keep `src`, `tests`, `assets`, `docs`, `vendor/braids`, `run.sh`, `braids-build.sh`, `Info.plist`, `README.md`, `LICENSE`, `THIRD_PARTY_NOTICES.md` and `.gitignore`. Exclude `build`, the reference-only `vendor/tracker-ce`, local projects, personal samples, recovery data and Sample Play's catalogue. `.gitignore` covers the generated build and local project files. The default sample folder is relative to the current user's home; **Choose file…** works on Macs without that library. Distributing a signed/notarized app is a separate later step.
+The source lives in the `OCKM-STUDIO/OCKMTRKR` repository. The platform-neutral engine and synth adapters are in `core/`, the Mac app (source, tests, icon, `Info.plist`) is in `platform/mac/`, and the vendored DSP is in `vendor/braids` and `vendor/plaits`. See `docs/ARCHITECTURE.md` for the layout and the handheld plan. Exclude `build`, the reference-only `vendor/tracker-ce`, local projects, personal samples, recovery data and Sample Play's catalogue. `.gitignore` covers the generated build and local project files. The default sample folder is relative to the current user's home; **Choose file…** works on Macs without that library. Distributing a signed/notarized app is a separate later step.
 
 ## Verification
 
 Built on Apple Silicon with Apple clang. The app window was visually inspected, and the user confirmed the first version works. The physical MPK performance path has not been independently measured by automated tests.
 
-Run the complete portable suite from this folder:
+Run the complete suite from this folder:
 
 ```sh
 zsh tests/run.sh
 ```
+
+It builds everything with CMake under AddressSanitizer and UndefinedBehaviorSanitizer and runs it through `ctest`. On macOS that is the core tests (`core/tests`) and the Mac front-end tests (`platform/mac/tests`); on Linux, the core tests only. GitHub Actions runs the same on every push: a macOS job, and a Linux job that also cross-builds the core for aarch64 Cortex-A53 and runs its tests under qemu.
 
 It covers sample and synth audio, all 47 Braids models at parameter and pitch limits, A4/octave tuning, envelopes, note-off, sustain, audition release, stealing, per-step instrument changes, blank-row modulation and lane isolation, swing timing, filters/delay, keyboard entry, fill and undo, project validation, v1–v4 migration v5 synth/swing migration, v6 mixer migration, v7 boosted-level migration, v8 multi-pattern/chord persistence, independent column playback/automation, song boundaries/repeats, cross-pattern undo, resizing, exact stereo sample edits, draft keyboard/undo controls, source-file byte preservation, v9 sample-edit round-trips, stable model IDs through category filtering, non-destructive browsing, model-specific parameter help, favourite persistence, full-patch preset save/recall/update, duplicate-name protection preset-independent project playback, mixed-length song timing, continuous swing across odd pattern boundaries, preserved hidden rows, length undo/redo, editor bounds and v10 migration. Address and undefined-behaviour checks run on the app; the original fixed-point DSP disables signed-overflow/shift checks while retaining address and bounds checks. Its maximum Wave Line scan regression is covered.
 
