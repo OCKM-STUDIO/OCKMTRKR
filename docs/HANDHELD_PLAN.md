@@ -12,7 +12,7 @@ Status: started 24 November 2026. OCKM TRKR is the first OCKM app to go onto the
 
 **Open:**
 - OCKM-STUDIO/OCKMTRKR pull request 1 (the core split) is waiting for review and CI.
-- **Decision for Simon:** the handheld's voice limits (see "Voice limits" below).
+- **Decided 24 November 2026: a load-based voice budget,** not fixed caps. Each voice costs what its sound measured on the device (`core/engine/VoiceBudget.hpp`). When a new note would go over the budget, fading voices are cut first, then the oldest. The Mac keeps 64 of anything. The handheld screen gets a load meter.
 
 **Then:**
 - cut the engine's 9% fixed cost;

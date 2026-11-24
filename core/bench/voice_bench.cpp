@@ -41,6 +41,7 @@ struct Setup {
     Kind kind = SampleVoice;
     int model = 0;
     bool effects = false;   // per-voice low-pass filter and delay send
+    bool budget = false;    // apply the RG40XXV voice budget
 };
 
 // Loads in %: the mean, the 99th-percentile buffer and the single worst buffer.
@@ -67,6 +68,7 @@ const Sample& sharedSample() {
 
 std::unique_ptr<Engine> makeEngine(const Setup& setup) {
     auto e = std::make_unique<Engine>();
+    if (setup.budget) e->budget = rg40xxvBudget();
     if (setup.kind == SampleVoice) {
         e->samples[0] = sharedSample();
     } else {
@@ -240,6 +242,29 @@ int main(int argc, char** argv) {
         int n = maxVoices(row.setup, base, &l);
         printf("  %-28s %2d voices%s  (average %4.1f%%, 99%% of buffers under %5.1f%%, worst %5.1f%%)\n", row.label, n,
                n == Voices ? " (engine maximum)" : "", l.average, l.p99, l.worst);
+        fflush(stdout);
+    }
+    // Check the shipped cost table: ask for all 64 voices with the RG40XXV budget on,
+    // and the engine should keep the load near its 70% target.
+    printf("\nWith the RG40XXV voice budget (64 notes requested, filter and delay on):\n");
+    const Row budgeted[] = {
+        {"Samples", {SampleVoice, 0, true, true}},
+        {"Braids, heaviest model", {BraidsVoiceKind, heavyBraids.model, true, true}},
+        {"Plaits, heaviest model", {PlaitsVoiceKind, heavyPlaits.model, true, true}},
+        {"Plaits, Chiptune (light)", {PlaitsVoiceKind, 7, true, true}},
+    };
+    for (const auto& row : budgeted) {
+        Load l = measure(row.setup, Voices);
+        int sounding = 0;
+        {
+            auto e = makeEngine(row.setup);
+            for (int i = 0; i < Voices; i++) e->push({Command::On, i % Tracks, 36 + i, 100, 0});
+            std::vector<float> out(bufferFrames * 2);
+            e->render(out.data(), bufferFrames);
+            sounding = e->voicesSounding;
+        }
+        printf("  %-28s %2d voices sounding  (average %4.1f%%, 99%% of buffers under %5.1f%%, worst %5.1f%%)\n", row.label,
+               sounding, l.average, l.p99, l.worst);
         fflush(stdout);
     }
     printf("\nAny buffer above 100%% would be heard as a click. The 99%% figure shows the usual\n"
