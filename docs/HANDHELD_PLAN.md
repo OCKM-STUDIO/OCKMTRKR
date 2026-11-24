@@ -87,11 +87,15 @@ Why Knulli: the port brief assumes it, it has a proper ports folder, its SDL2 is
 |---|---|---|
 | 1 | Plan: [ARCHITECTURE.md](ARCHITECTURE.md) | Done, approved 24 November 2026 |
 | 2 | Core split: `core/` and `platform/mac/`, CMake, CI | In progress. OCKM-STUDIO/OCKMTRKR pull request 1 is open; `core/project` and `core/edit` are still to do |
-| 3 | Headless Linux: SDL2 audio out, the project format, a WAV loader; plays a Mac project | Built 24 November 2026: `core/project` (JSON, `.trackermac` v8–12, WAV, sample finder) and `ockm-play`. Waiting for its first run on the device |
+| 3 | Headless Linux: SDL2 audio out, the project format, a WAV loader; plays a Mac project | Done 24 November 2026: `core/project` (JSON, `.trackermac` v8–12, WAV, sample finder) and `ockm-play`. Plays "My pattern" on the RG40XXV: 5–6 voices, 12–14% of the budget, worst audio buffer 19–29% (once 44%). SDL 2.32.8 chose ALSA audio and the Mali video driver, and recognises the "Anbernic RG40XX-V Controller" |
 | 4 | Device benchmark, packaged as a Knulli port, used to set voice limits | Not started |
 | 5 | UX design: button map and screen mock-ups, for Simon to review before any UI is built | Not started |
 | 6 | Handheld UI v1 in `platform/handheld/` (SDL2, 640×480, buttons only) | Not started |
 | 7 | Later: granular instrument, USB audio input | Not started |
+
+### Controller, from the first player log
+
+SDL maps the RG40XXV as a game controller. Raw joystick buttons seen so far: L1 7, R1 8, L2 13 (also the left trigger axis), R2 14 (right trigger axis), the menu/function key 11 (SDL "guide"), and 16 (unnamed, came after the guide key). Button 2 sent no controller name, so one of the face buttons may be missing from SDL's built-in mapping. To be completed when designing the button map (milestone 5).
 
 ### On the device next
 
