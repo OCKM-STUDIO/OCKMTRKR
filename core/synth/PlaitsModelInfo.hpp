@@ -1,5 +1,5 @@
 #pragma once
-#include "BraidsModelInfo.hpp"
+#include "synth/BraidsModelInfo.hpp"
 namespace tracker {
 enum PlaitsCategory { PlaitsAll, PlaitsFavourites, PlaitsAnalog, PlaitsFM, PlaitsDigital, PlaitsVoices, PlaitsStrings, PlaitsDrums, PlaitsNoise, PlaitsCategoryCount };
 inline constexpr const char* plaitsCategoryNames[]={"All models","Favourites","Analog","FM","Digital","Voices","Strings","Drums","Noise"};

@@ -1,4 +1,4 @@
-#include "PlaitsSynth.hpp"
+#include "synth/PlaitsSynth.hpp"
 #include <algorithm>
 #include <array>
 #include <cstring>

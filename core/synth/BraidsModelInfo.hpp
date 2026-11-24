@@ -1,5 +1,5 @@
 #pragma once
-#include "BraidsSynth.hpp"
+#include "synth/BraidsSynth.hpp"
 namespace tracker {
 enum SynthCategory { AllModels, FavouriteModels, ClassicSynths, FMMetallic, DigitalWaves, VoiceFormants, StringsWinds, DrumPercussion, NoiseTextures, SynthCategories };
 inline constexpr const char* synthCategoryNames[]={"All models","Favourites","Classic synths","FM & metallic","Wavetables & digital","Voices & formants","Plucked strings & wind","Drums & percussion","Noise & textures"};

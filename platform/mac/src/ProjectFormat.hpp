@@ -1,6 +1,6 @@
 #pragma once
 #import <Foundation/Foundation.h>
-#include "Engine.hpp"
+#include "engine/Engine.hpp"
 using namespace tracker;
 static bool projectInteger(id x,int low,int high){return [x isKindOfClass:NSNumber.class]&&std::isfinite([x doubleValue])&&[x doubleValue]==[x intValue]&&[x intValue]>=low&&[x intValue]<=high;}
 static NSDictionary* synthDictionary(SynthPatch p){return @{@"model":@(p.model),@"timbre":@(p.timbre),@"colour":@(p.colour),@"attack":@(p.attack),@"decay":@(p.decay),@"sustain":@(p.sustain),@"release":@(p.release),@"harmonics":@(p.harmonics),@"engine":p.engine==PlaitsEngine?@"plaits":@"braids"};}

@@ -1,7 +1,7 @@
 #pragma once
 #import <Cocoa/Cocoa.h>
 #import <AVFoundation/AVFoundation.h>
-#include "SampleEditing.hpp"
+#include "engine/SampleEditing.hpp"
 using namespace tracker;
 @protocol SampleEditTarget <NSObject>
 -(BOOL)applySampleEdit:(SampleEdit)edit slot:(NSInteger)slot generation:(uint64_t)generation;
