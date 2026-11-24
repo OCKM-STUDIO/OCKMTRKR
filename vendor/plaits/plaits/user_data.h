@@ -33,6 +33,8 @@
 
 #ifdef TEST
 
+#include <cstdio>  // OCKM TRKR local change: printf below; needed by GCC on Linux.
+
 // Mock flash saving functions for debugging purposes.
 #define PAGE_SIZE 0x800
 
