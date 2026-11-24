@@ -14,6 +14,12 @@ Status: started 24 November 2026. OCKM TRKR is the first OCKM app to go onto the
 - OCKM-STUDIO/OCKMTRKR pull request 1 (the core split) is waiting for review and CI.
 - **Decided 24 November 2026: a load-based voice budget,** not fixed caps. Each voice costs what its sound measured on the device (`core/engine/VoiceBudget.hpp`). When a new note would go over the budget, fading voices are cut first, then the oldest. The Mac keeps 64 of anything. The handheld screen gets a load meter.
 
+**Playing a project on the device** (milestone 3):
+
+1. On the Mac: `zsh tools/build-handheld.sh` builds everything in Docker and assembles `build/knulli/`.
+2. `python3 tools/bundle-project.py <project.trackermac> build/knulli/ockmtrkr/projects` copies a project and its samples (converting non-WAV samples to WAV).
+3. `scp -r build/knulli/* root@<handheld-ip>:/userdata/roms/ports/`, then pick **OCKM TRKR Player** in Ports. It plays the first project in `ockmtrkr/projects` alphabetically. Quit with Start + Select, or hold any button for 3 seconds. The log, with every button press, is `ockmtrkr/log.txt`.
+
 **Then:**
 - cut the engine's 9% fixed cost;
 - consider rendering voices on more than one core;
@@ -81,7 +87,7 @@ Why Knulli: the port brief assumes it, it has a proper ports folder, its SDL2 is
 |---|---|---|
 | 1 | Plan: [ARCHITECTURE.md](ARCHITECTURE.md) | Done, approved 24 November 2026 |
 | 2 | Core split: `core/` and `platform/mac/`, CMake, CI | In progress. OCKM-STUDIO/OCKMTRKR pull request 1 is open; `core/project` and `core/edit` are still to do |
-| 3 | Headless Linux: SDL2 audio out, the project format, a WAV loader; plays a Mac project | Not started |
+| 3 | Headless Linux: SDL2 audio out, the project format, a WAV loader; plays a Mac project | Built 24 November 2026: `core/project` (JSON, `.trackermac` v8–12, WAV, sample finder) and `ockm-play`. Waiting for its first run on the device |
 | 4 | Device benchmark, packaged as a Knulli port, used to set voice limits | Not started |
 | 5 | UX design: button map and screen mock-ups, for Simon to review before any UI is built | Not started |
 | 6 | Handheld UI v1 in `platform/handheld/` (SDL2, 640×480, buttons only) | Not started |
