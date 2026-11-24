@@ -126,6 +126,8 @@ Why Knulli: the port brief assumes it, it has a proper ports folder, its SDL2 is
 
    **Voice limits** under 70% average load at full speed: samples 57, Braids 18–19 (heaviest model, Struck bell), Plaits 12 (heaviest model, Harmonic oscillator). Most Plaits models allow 16–24. Mixed sounds fall in between. The UI runs on another core, so it doesn't share this budget.
 
+   **Voice budget confirmed on the device, 24 November 2026.** With the RG40XXV budget on, full speed and real-time mode, asking for 64 notes gives: samples 54 voices (66.3% average, worst buffer 72.1%), Braids heaviest 18 (66.8%, 68.5%), Plaits heaviest 11 (63.7%, 66.1%), Plaits Chiptune 36 (69.3%, 71.1%).
+
 ## The rest of the suite
 
 The other OCKM apps (OCKM BSS, OCKM-03, OCKM Plaits) are built on `ockm-app`. Their screen is a web page shown in a full-screen browser on the Pi. The handheld has no such browser, and is driven by buttons rather than touch. Each app would need a native SDL2 front end, and the work in `platform/handheld/` for TRKR (button map, screens, audio, port packaging) should be built so they can reuse it. How exactly is still to be discussed.
