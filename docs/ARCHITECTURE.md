@@ -1,6 +1,6 @@
 # OCKM TRKR architecture: Mac and handheld
 
-Status: **proposal**, awaiting approval before milestone 2 (core split). Nothing below has been implemented yet.
+Status: **approved** on 24 November 2026: single repo, CMake, `platform/handheld/`, and CI now. Milestone 2 is in progress. Done so far: the engine and synth adapters are in `core/engine` and `core/synth`; the Mac app is in `platform/mac`; the CMake build, CI, and the Plaits `<cstdio>` fix. Still to do: `core/project` (the `Project` model and plain C++ project format) and `core/edit`.
 
 This document describes how one codebase will serve two front ends: the existing macOS app and a new handheld build for the Anbernic RG40XXV running Knulli. It also covers how people get each version and how work on both can run in parallel.
 
@@ -125,9 +125,11 @@ An iPad front end would be `platform/ipad/`, written in UIKit or SwiftUI on the 
 - `vendor/tracker-ce` (Polyend) is reference only: git-ignored, never linked, never copied.
 - No Dirtywave or M8 code.
 
-## Decisions needed before milestone 2
+## Decisions
 
-1. Approve the single-repo layout above.
-2. Approve CMake replacing the hand-written build, with `run.sh` kept as a wrapper.
-3. Approve the name `platform/handheld/` for the SDL2 front end.
-4. Approve setting up CI on GitHub Actions now (macOS and Linux jobs), or decide to defer it.
+Approved on 24 November 2026:
+
+1. The single-repo layout above.
+2. CMake replaces the hand-written build. `run.sh` and `tests/run.sh` remain as wrappers; `braids-build.sh` is gone.
+3. `platform/handheld/` is the name of the SDL2 front end.
+4. CI on GitHub Actions now, with macOS and Linux jobs.

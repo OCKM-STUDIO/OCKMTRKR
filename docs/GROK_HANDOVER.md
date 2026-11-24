@@ -1,3 +1,5 @@
+> **Note (24 November 2026):** this handover predates the core split. Paths such as `src/main.mm` now live under `platform/mac/src/`, engine and synth files under `core/`, and the build is CMake (`run.sh` and `tests/run.sh` still work). See `docs/ARCHITECTURE.md`.
+
 # OCKM TRACKR handover to Grok
 
 Prepared for Simon and Grok on 9 November 2026. This is the working continuation brief for OCKM TRACKR **0.16**, a native Mac tracker, sampler and Braids synthesizer. Project files use **format v10**. Continue this codebase and its established workflow; the original conversation is not required to understand the implementation.
