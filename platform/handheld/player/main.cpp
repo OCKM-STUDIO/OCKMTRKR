@@ -178,8 +178,16 @@ int main(int argc, char** argv) {
     want.callback = callback;
     want.userdata = &audio;
     SDL_AudioDeviceID device = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);
+    // SDL's ALSA driver opens the output named in AUDIODEV. If that's busy or
+    // missing, try ALSA's default output rather than giving up.
+    if (!device && getenv("AUDIODEV")) {
+        printf("Output %s could not be opened (%s); trying the default output.\n", getenv("AUDIODEV"), SDL_GetError());
+        unsetenv("AUDIODEV");
+        device = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);
+    }
     if (!device) { printf("No audio device: %s\n", SDL_GetError()); SDL_Quit(); return 1; }
-    printf("Audio: %d Hz, %d channels, %d-frame buffer\n", have.freq, have.channels, have.samples);
+    const char* output = getenv("AUDIODEV");
+    printf("Audio: %d Hz, %d channels, %d-frame buffer, output %s\n", have.freq, have.channels, have.samples, output ? output : "default");
 
     SDL_Window* win = nullptr;
     SDL_Renderer* renderer = nullptr;

@@ -93,6 +93,10 @@ Why Knulli: the port brief assumes it, it has a proper ports folder, its SDL2 is
 | 6 | Handheld UI v1 in `platform/handheld/` (SDL2, 640×480, buttons only) | Not started |
 | 7 | Later: granular instrument, USB audio input | Not started |
 
+### Sound output on Knulli
+
+Knulli's SDL2 has only the ALSA audio driver; its PipeWire and PulseAudio drivers aren't built in. On the RG40XXV (tested 24 November 2026) ALSA's `default`, `pipewire` and `pulse` outputs open without error but are silent. Only the speaker chip itself is heard: `sysdefault:CARD=audiocodec` or `plughw:0,0`. The launcher sets `AUDIODEV=sysdefault:CARD=audiocodec`. If that output is busy, `ockm-play` falls back to the default output and logs it. Still to check: whether the volume buttons change the player's volume through this output.
+
 ### Controller, from the first player log
 
 SDL maps the RG40XXV as a game controller. Raw joystick buttons seen so far: L1 7, R1 8, L2 13 (also the left trigger axis), R2 14 (right trigger axis), the menu/function key 11 (SDL "guide"), and 16 (unnamed, came after the guide key). Button 2 sent no controller name, so one of the face buttons may be missing from SDL's built-in mapping. To be completed when designing the button map (milestone 5).

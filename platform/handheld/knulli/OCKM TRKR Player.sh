@@ -10,6 +10,13 @@ GOVERNOR=/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor
 PREVIOUS="$(cat "$GOVERNOR" 2>/dev/null)"
 echo performance > "$GOVERNOR" 2>/dev/null
 
+# Knulli's SDL2 only has the ALSA driver. On the RG40XXV (tested 24 November
+# 2026) its "default", "pipewire" and "pulse" outputs open but stay silent;
+# the speaker chip is heard through "sysdefault:CARD=audiocodec" (used here, as
+# it names the chip rather than its card number) or "plughw:0,0". If it's busy,
+# ockm-play falls back to the default output and says so in the log.
+export AUDIODEV="${AUDIODEV:-sysdefault:CARD=audiocodec}"
+
 "$HERE/ockm-play" --budget rg40xxv "$HERE/projects" > "$HERE/log.txt" 2>&1
 
 [ -n "$PREVIOUS" ] && echo "$PREVIOUS" > "$GOVERNOR" 2>/dev/null
