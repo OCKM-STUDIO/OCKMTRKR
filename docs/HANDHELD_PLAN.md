@@ -2,32 +2,34 @@
 
 Status: started 24 November 2026. OCKM TRKR is the first OCKM app to go onto the handheld. The goal is the full OCKM suite running on it.
 
-## Where we are (end of 24 November 2026)
+## Where we are (end of 25 November 2026)
 
 **Done:**
-- Knulli Scarab runs on the RG40XXV (IP `<handheld-ip>` on the home network).
-- The core tests pass on the device. The voice benchmark is done, the load-based voice budget is built and confirmed on the device, and the clicks turned out to be the CPU's clock speed.
-- `core/project` reads Mac projects (v8–12) and WAV samples. `ockm-play` played "My pattern" on the device, but silently, because ALSA's default output is silent there.
-- Listening tests found the speaker output: `sysdefault:CARD=audiocodec` or `plughw:0,0`. The launcher now uses the first.
-- After the player trapped Simon once, it now reads its quit buttons directly: the menu key, Start + Select, or holding any button for 2 seconds. It also stops by itself after 10 minutes.
+- Knulli Scarab runs on the RG40XXV. The core tests pass, the voice budget is confirmed on the device, and the clicks turned out to be the CPU's clock speed.
+- `core/project` reads Mac projects (v8–12) and WAV samples. `ockm-play` plays "My pattern" on the device.
+- The fixed player (speaker output `sysdefault:CARD=audiocodec`, quitting by reading the buttons directly, a 10-minute timer) is copied to the device.
 
-**Not yet on the device:** that fixed player. It's built in `build/knulli` on the Mac but hasn't been copied over.
+**The open problem: started from Knulli's Ports menu, the player freezes.**
+- Its log (`ockmtrkr/log.txt`) shows the audio never starts: the row stays at 0, there are no voices, and the worst buffer is 0%. The main loop then stops after one button press, so it can't be quit. It stayed running, holding the speaker (`/dev/snd/pcmC0D0p`).
+- Started from SSH, the same program plays. Without a window, sound is heard (earlier tests). With a window, the bars moved but there was no sound, though the stuck menu copy was still holding the speaker at the time. Starting a window from SSH while the menu is showing made the screen flicker; a reboot cleared it.
+- Both `pipewire` and `wireplumber` are running, and an `alsamixer` (process 2765) was also seen running.
 
-**Blocked: SSH login.** Knulli changed the root password (shown under System Settings, Security), and even the new password was refused. Next time, try in order:
-1. Restart the handheld, then use exactly the password shown under Security.
-2. Switch "Enforce security" off, restart, and use `linux`.
-3. Skip the network: put the Knulli card in the Mac and copy `build/knulli/*` into `SHARE/roms/ports/`, then eject before removing it.
+**Next:** find out how Knulli launches ports: the environment it passes and how it hands over the screen and sound (look at a working port such as GrainBrick, and Knulli's port launcher). Then make the player fit:
+- if the audio hasn't started within a second, try the next output;
+- log which threads are waiting where if it stalls;
+- never hold the device if it can't play.
 
-Once logged in, set up a key so password changes stop mattering: `ssh-keygen -t ed25519` (the Mac has no key yet), then `ssh-copy-id root@<handheld-ip>`.
+Until then, start it from SSH with `--no-window` to hear it:
 
-**Not explained yet:** once, choosing OCKM TRKR Player opened "an old trivia game" that couldn't be quit, and `pkill ockm-play` dropped the SSH session. Check `ps` on the device if it happens again.
+```
+P=/userdata/roms/ports/ockmtrkr; AUDIODEV=sysdefault:CARD=audiocodec $P/ockm-play --no-window --seconds 60 --budget rg40xxv "$P/projects"
+```
 
-**Next, on the device:**
-1. Copy the fixed player and open Ports, OCKM TRKR Player. Expect to hear "My pattern".
-2. Try the volume buttons; they may not affect the direct speaker output.
-3. Quit with the menu key and check `ockmtrkr/log.txt`. The Audio line should end `output sysdefault:CARD=audiocodec`.
+If a stuck copy is running (`pgrep -l ockm-play`), stop it with `kill <pid>`, or `kill -9 <pid>` if it won't go. Turn on SSH keys next time (`ssh-keygen -t ed25519`, then `ssh-copy-id root@<ip>`).
 
-**Branches** (local only, not pushed): `core/split` (pull request 1, open) is followed by `handheld/bench`, then `core/voice-budget`, which holds all of today's work.
+**Not explained yet:** once, choosing OCKM TRKR Player opened "an old trivia game" that couldn't be quit, and `pkill ockm-play` dropped the SSH session.
+
+**Branches** (local only, not pushed): `core/split` (pull request 1, open), then `handheld/bench`, then `core/voice-budget`, which holds everything since.
 
 **Then:** the button map and screen mock-ups (milestone 5), cutting the engine's 9% fixed cost, possibly more cores, and moving the Mac onto `core/project`.
 
