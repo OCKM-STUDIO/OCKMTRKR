@@ -104,7 +104,7 @@ static bool testMode=false;
     NSPopUpButton* rootMenu; NSButton* oneShot; NSButton* sliceKeys; NSSlider* levelControl; NSTextField* levelLabel; NSButton* recordButton; NSTextField* statusLabel;
     MidiParser parser; std::map<unsigned short,int> heldKeys;
     bool audioOK; BOOL loading; NSTimer* timer;
-    NSURL* recoveryURL; NSURL* projectURL; NSDictionary* freshProject;
+    NSURL* recoveryURL; NSURL* projectURL; NSDictionary* freshProject; NSURL* openingFolder;
     BOOL changed, recoveryPending, recoveryBlocked;
     NSTimeInterval lastRecovery;
     MIDIUniqueID preferredMidiID; BOOL midiDisabled;
@@ -428,7 +428,9 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
         if([legacy isEqual:recoveryURL]||![NSFileManager.defaultManager fileExistsAtPath:legacy.path]||![NSFileManager.defaultManager copyItemAtURL:legacy toURL:recoveryURL error:nil])return;
     }
     NSData* data=[NSData dataWithContentsOfURL:recoveryURL];id p=data?[NSJSONSerialization JSONObjectWithData:data options:0 error:nil]:nil;
-    if(![self restoreProject:p]){recoveryBlocked=YES;recoveryPending=NO;[self message:@"Last session could not be restored (a sample may be missing). Recovery is preserved; use Open to load a project."];return;}
+    NSString* lastPath=[p isKindOfClass:NSDictionary.class]?p[@"savedProjectPath"]:nil;openingFolder=[lastPath isKindOfClass:NSString.class]&&lastPath.length?[NSURL fileURLWithPath:lastPath].URLByDeletingLastPathComponent:nil;
+    BOOL restored=[self restoreProject:p];openingFolder=nil;
+    if(!restored){recoveryBlocked=YES;recoveryPending=NO;[self message:@"Last session could not be restored (a sample may be missing). Recovery is preserved; use Open to load a project."];return;}
     if([p[@"version"]intValue]<12){NSURL* backup=[recoveryURL.URLByDeletingLastPathComponent URLByAppendingPathComponent:[NSString stringWithFormat:@"Recovery-v%d-%@.trkr",[p[@"version"]intValue],NSUUID.UUID.UUIDString]];NSError* error=nil;if(![NSFileManager.defaultManager copyItemAtURL:recoveryURL toURL:backup error:&error]){recoveryBlocked=YES;recoveryPending=NO;[self message:@"Session restored, but the old-format backup could not be saved. Save a new project manually."];return;}}
     NSString* path=p[@"savedProjectPath"];if([path isKindOfClass:NSString.class]&&path.length)projectURL=[NSURL fileURLWithPath:path];
     changed=[p[@"hasUnsavedChanges"] isKindOfClass:NSNumber.class]?[p[@"hasUnsavedChanges"] boolValue]:YES;
@@ -460,7 +462,8 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     for(int i=0;i<Instruments;i++){
         id inst=p[@"instruments"][i];NSString* path=inst[@"path"];int demoID=[inst[@"demo"]intValue];NSString* error=nil;
         if([inst[@"type"]isEqual:@"braids"]||[inst[@"type"]isEqual:@"plaits"]||[inst[@"type"]isEqual:@"rings"]){samples[i].synth=true;BOOL plaits=[inst[@"type"]isEqual:@"plaits"],rings=[inst[@"type"]isEqual:@"rings"];int model=[inst[@"synth"][@"model"]intValue];[newNames addObject:[NSString stringWithFormat:@"%@ · %s",plaits?@"Plaits":rings?@"Rings":@"Braids",plaits?plaitsModelNames[model]:rings?ringsModelNames[model]:synthModelNames[model]]];}
-        else if(path.length){if(!loadSample([NSURL fileURLWithPath:path],samples[i],&error)){[self message:[NSString stringWithFormat:@"Could not load %@. %@",path.lastPathComponent,error]];return NO;}[newNames addObject:path.lastPathComponent];}
+        else if(path.length){NSString* found=findSampleFile(path,openingFolder?openingFolder:projectURL.URLByDeletingLastPathComponent);if(found)path=found;
+            if(!loadSample([NSURL fileURLWithPath:path],samples[i],&error)){[self message:[NSString stringWithFormat:@"Could not load %@. %@",path.lastPathComponent,error]];return NO;}[newNames addObject:path.lastPathComponent];}
         else if(demoID>=0){samples[i]=demo(demoID);[newNames addObject:@[@"Glass • demo",@"Kick • demo",@"Hat • demo",@"Bass • demo"][demoID]];}
         else [newNames addObject:@"Empty"];
         samples[i].root=[inst[@"root"]intValue];samples[i].oneShot=[inst[@"oneShot"]boolValue];
@@ -495,7 +498,8 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     if(![self keepChangesBefore:@"Opening another project"])return;
     NSOpenPanel* panel=[NSOpenPanel openPanel];if([panel runModal]!=NSModalResponseOK)return;
     NSData* d=[NSData dataWithContentsOfURL:panel.URL];id p=d?[NSJSONSerialization JSONObjectWithData:d options:0 error:nil]:nil;
-    if(![self restoreProject:p])return;projectURL=panel.URL;
+    openingFolder=panel.URL.URLByDeletingLastPathComponent;BOOL opened=[self restoreProject:p];openingFolder=nil;
+    if(!opened)return;projectURL=panel.URL;
     if(![self preserveBlockedRecovery]){[self message:@"Project opened, but the previous recovery could not be backed up. Save this project manually."];return;}
     [self writeRecovery];[self message:@"Project opened."];
 }

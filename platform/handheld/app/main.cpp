@@ -1691,8 +1691,8 @@ public:
     }
 
     // Master volume sits here until the Project screen has it: ◀▶ changes it by 5%.
-    static constexpr const char* menuItems[] = {"Save", "Open", "Rename", "New project", "Master volume", "Help: all buttons", "Quit to Knulli"};
-    enum MenuEntry { MSave, MOpen, MRename, MNew, MVolume, MHelp, MQuit, MenuItems };
+    static constexpr const char* menuItems[] = {"Save", "Open", "Rename", "Export with samples", "New project", "Master volume", "Help: all buttons", "Quit to Knulli"};
+    enum MenuEntry { MSave, MOpen, MRename, MExport, MNew, MVolume, MHelp, MQuit, MenuItems };
     void menuButton(Btn b) {
         if (b == Up) menuItem = (menuItem + MenuItems - 1) % MenuItems;
         else if (b == Down) menuItem = (menuItem + 1) % MenuItems;
@@ -1706,6 +1706,7 @@ public:
             if (menuItem == MSave) saveProject();
             else if (menuItem == MOpen) showOpenList();
             else if (menuItem == MRename) openKeyboard(projectPath.empty() ? freeName() : name);
+            else if (menuItem == MExport) exportNow();
             else if (menuItem == MNew) newProjectNow();
             else if (menuItem == MHelp) helpOpen = true;
             else quit = true;
@@ -1797,6 +1798,20 @@ public:
         say(missing.empty() ? "Opened " + fs::path(path).stem().string() : std::to_string(missing.size()) + " sample(s) missing");
         for (const auto& m : missing) printf("Missing sample, left silent. %s\n", m.c_str());
         return true;
+    }
+
+    // Export with samples: projects/Exports/<name>/ holds the project and a copy of each
+    // sample, ready to copy to the Mac as one folder.
+    void exportNow() {
+        if (projectPath.empty() && !saveProject()) return;
+        SampleFinder finder;
+        finder.addFolder(fs::path(projectPath).parent_path().string());
+        if (!samplesRoot.empty()) finder.addFolder(samplesRoot);
+        const fs::path folder = fs::path(projectsDir) / "Exports" / name;
+        std::vector<std::string> missing; std::string error;
+        if (!exportProject(project, finder, folder.string(), name, missing, error)) { say(error); return; }
+        for (const auto& m : missing) printf("Not exported, not found: %s\n", m.c_str());
+        say(missing.empty() ? "Exported to projects/Exports/" + name : "Exported; " + std::to_string(missing.size()) + " sample(s) not found");
     }
 
     // ---- naming ----
@@ -2543,16 +2558,16 @@ public:
     }
 
     void drawMenu(Draw& d) {
-        drawOverlayBox(d, 150, 86, 340, 296);
-        d.textAt(170, 100, fit(name, 24), pal::dim);
+        drawOverlayBox(d, 150, 70, 340, 330);
+        d.textAt(170, 84, fit(name, 24), pal::dim);
         for (int i = 0; i < MenuItems; i++) {
-            int y = 136 + i * 30;
+            int y = 118 + i * 30;
             if (i == menuItem) d.fill(160, y - 4, 320, 26, pal::amber);
             std::string label = menuItems[i];
             if (i == MVolume) label = "Master volume  \x03 " + std::to_string(project.volume) + "% \x01";
             d.textAt(176, y, label, i == menuItem ? pal::bg : pal::text);
         }
-        d.textAt(170, 352, menuItem == MVolume ? "\x03\x01 change \x06 B close" : "A choose \x06 B close", pal::faint);
+        d.textAt(170, 368, menuItem == MVolume ? "\x03\x01 change \x06 B close" : "A choose \x06 B close", pal::faint);
     }
 
     void draw(Draw& d) {

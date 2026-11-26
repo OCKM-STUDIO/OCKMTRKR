@@ -4,7 +4,10 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <algorithm>
 #include <fstream>
+#include <map>
+#include <vector>
 #include <sstream>
 #include <string>
 #include "project/Project.hpp"
@@ -101,6 +104,39 @@ inline bool writeProjectFile(const std::string& path, const Project& p, std::str
     fs::rename(temp, path, ec);
     if (ec) { error = "Couldn't save " + path + ": " + ec.message(); fs::remove(temp, ec); return false; }
     return true;
+}
+
+// Export with samples: the project and a copy of every sample it uses, in one folder that can
+// be copied to another machine. Writes <folder>/<name>.trkr and <folder>/Samples/, with the
+// project's sample paths made relative ("Samples/Kick.wav"); the Mac and the handheld look
+// next to the project for them. Two samples with the same file name from different folders
+// get " 2", " 3" added. Samples that can't be found are left out and listed in `missing`.
+inline bool exportProject(Project p, SampleFinder& finder, const std::string& folder, const std::string& name,
+                          std::vector<std::string>& missing, std::string& error) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path samplesDir = fs::path(folder) / "Samples";
+    fs::create_directories(samplesDir, ec);
+    if (ec) { error = "Can't make " + samplesDir.string() + ": " + ec.message(); return false; }
+    std::map<std::string, std::string> copied;   // where a sample was found -> its name in Samples/
+    for (int i = 0; i < Instruments; i++) {
+        InstrumentSpec& s = p.instruments[size_t(i)];
+        if (s.isSynth() || s.path.empty()) continue;
+        const std::string found = finder.find(s.path);
+        if (found.empty()) { missing.push_back(s.path.substr(s.path.find_last_of('/') + 1)); continue; }
+        auto it = copied.find(found);
+        if (it == copied.end()) {
+            const fs::path f(found);
+            std::string file = f.filename().string();
+            for (int n = 2; std::any_of(copied.begin(), copied.end(), [&](const auto& c) { return c.second == file; }); n++)
+                file = f.stem().string() + " " + std::to_string(n) + f.extension().string();
+            fs::copy_file(f, samplesDir / file, fs::copy_options::overwrite_existing, ec);
+            if (ec) { error = "Couldn't copy " + f.filename().string() + ": " + ec.message(); return false; }
+            it = copied.emplace(found, file).first;
+        }
+        s.path = "Samples/" + it->second;
+    }
+    return writeProjectFile((fs::path(folder) / (name + ".trkr")).string(), p, error);
 }
 
 } // namespace tracker

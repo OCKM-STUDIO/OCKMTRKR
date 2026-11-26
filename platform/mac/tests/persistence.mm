@@ -165,6 +165,24 @@ int main(){@autoreleasepool {
       assert(handheld);TrackerView* g=[[TrackerView alloc]initWithFrame:NSMakeRect(0,0,1000,800)];g->recoveryURL=[dir URLByAppendingPathComponent:@"Handheld.trkr"];
       assert([g restoreProject:handheld]);assert([[g project]isEqual:fixture]);[g shutdown];}
      [f shutdown];puts("PASS: tests/fixtures/demo-v16.trkr (Rings included) opens on the Mac and saves back unchanged");}
+    // A handheld export (project + Samples/, relative paths) opens from its own folder, and a
+    // handheld path that isn't on this Mac is found by file name next to the project.
+    {namespace fs=std::filesystem;const fs::path root=fs::path(dir.path.UTF8String)/"export-test";fs::create_directories(root/"src");
+     std::vector<float> tone(48000*2);for(size_t i=0;i<tone.size();i++)tone[i]=.3f*float(std::sin(double(i/2)*.05));
+     assert(writeWav((root/"src"/"Kick.wav").string(),tone));
+     Project core;std::string why;std::ifstream in("tests/fixtures/demo-v16.trkr");std::stringstream text;text<<in.rdbuf();assert(parseProject(text.str(),core,why));
+     core.instruments[1].type="sample";core.instruments[1].path=(root/"src"/"Kick.wav").string();core.instruments[1].demo=-1;core.instruments[1].edit=SampleEdit{};core.instruments[1].sliceKeys=false;
+     SampleFinder finder;std::vector<std::string> missing;assert(exportProject(core,finder,(root/"out").string(),"Exported",missing,why)&&missing.empty());
+     fs::remove_all(root/"src");
+     NSURL* out=[NSURL fileURLWithPath:@((root/"out").c_str()) isDirectory:YES];
+     NSDictionary* exported=[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfURL:[out URLByAppendingPathComponent:@"Exported.trkr"]] options:0 error:nil];
+     assert([exported[@"instruments"][1][@"path"]isEqual:@"Samples/Kick.wav"]);
+     TrackerView* g=[[TrackerView alloc]initWithFrame:NSMakeRect(0,0,1000,800)];g->recoveryURL=[dir URLByAppendingPathComponent:@"Export.trkr"];
+     g->openingFolder=out;assert([g restoreProject:exported]);g->openingFolder=nil;
+     assert([g->paths[1] hasSuffix:@"/out/Samples/Kick.wav"]&&g->engine.samples[1].pcm.size()==tone.size());
+     NSMutableDictionary* moved=[exported mutableCopy];NSMutableArray* insts=[moved[@"instruments"] mutableCopy];NSMutableDictionary* one=[insts[1] mutableCopy];one[@"path"]=@"/userdata/samples/Drums/Kick.wav";insts[1]=one;moved[@"instruments"]=insts;
+     g->openingFolder=out;assert([g restoreProject:moved]);g->openingFolder=nil;assert([g->paths[1] hasSuffix:@"/out/Samples/Kick.wav"]);
+     [g shutdown];fs::remove_all(root);puts("PASS: a handheld export opens on the Mac from its own folder; missing paths are found by name");}
     // Projects were .trackermac before .trkr: an old recovery file is carried over once and kept.
     {NSURL* legacy=[dir URLByAppendingPathComponent:@"Moved.trackermac"],*current=[dir URLByAppendingPathComponent:@"Moved.trkr"];
      NSDictionary* fixture=[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfFile:@"tests/fixtures/demo-v16.trkr"] options:0 error:nil];

@@ -143,3 +143,22 @@ static NSDictionary* normalizeProject(id p){
     else for(NSUInteger i=0;i<[result[@"patterns"]count];i++)[lengths addObject:@(Rows)];
     result[@"patternLengths"]=lengths;result[@"instruments"]=instruments;result[@"version"]=@16;return result;
 }
+
+// A project's sample on this Mac: at its saved path; else relative to the project's folder (an
+// export from the handheld says "Samples/Kick.wav"); else by its file name anywhere under the
+// project's folder, then under ~/Music/SAMPLES_TO_GO (the handheld saves /userdata/samples
+// paths). nil if it's nowhere.
+static NSString* findSampleFile(NSString* path,NSURL* projectFolder){
+    NSFileManager* fm=NSFileManager.defaultManager;BOOL dir=NO;
+    if(!path.length)return nil;
+    if(path.isAbsolutePath&&[fm fileExistsAtPath:path isDirectory:&dir]&&!dir)return path;
+    if(!path.isAbsolutePath&&projectFolder){NSString* p=[projectFolder.path stringByAppendingPathComponent:path];if([fm fileExistsAtPath:p isDirectory:&dir]&&!dir)return p;}
+    NSString* name=path.lastPathComponent;
+    NSMutableArray<NSURL*>* folders=[NSMutableArray array];if(projectFolder)[folders addObject:projectFolder];
+    [folders addObject:[NSURL fileURLWithPath:[NSHomeDirectory() stringByAppendingPathComponent:@"Music/SAMPLES_TO_GO"] isDirectory:YES]];
+    for(NSURL* folder in folders){
+        NSDirectoryEnumerator* e=[fm enumeratorAtURL:folder includingPropertiesForKeys:nil options:NSDirectoryEnumerationSkipsHiddenFiles errorHandler:nil];
+        for(NSURL* url in e)if([url.lastPathComponent isEqualToString:name])return url.path;
+    }
+    return nil;
+}

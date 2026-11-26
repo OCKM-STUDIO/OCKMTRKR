@@ -225,6 +225,9 @@ public:
         namespace fs = std::filesystem;
         std::error_code ec;
         if (fs::is_regular_file(macPath, ec)) return macPath;
+        // An exported project's paths are relative to its folder ("Samples/Kick.wav").
+        if (!macPath.empty() && macPath[0] != '/')
+            for (const auto& folder : folders) if (fs::is_regular_file(folder / macPath, ec)) return (folder / macPath).string();
         // The Mac saves POSIX paths, so the file name is the text after the last '/'.
         std::string name = macPath.substr(macPath.find_last_of('/') + 1);
         if (!indexed) index();

@@ -3,6 +3,7 @@
 // tests/fixtures/demo-v16.trkr is checked on the Mac by platform/mac/tests/persistence.mm.
 #include "project/Project.hpp"
 #include "project/ProjectWriter.hpp"
+#include "edit/PatternEdit.hpp"
 #include "synth/BuiltInPresets.hpp"
 #include <cassert>
 #include <cstdio>
@@ -204,6 +205,36 @@ int main() {
         assert(!std::filesystem::exists(file + ".saving"));
         std::filesystem::remove(file);
         printf("PASS: a written project reads back field for field; saving replaces the file safely\n");
+    }
+    // Export with samples: the samples are copied beside the project, paths made relative, and
+    // the exported project opens from its own folder alone.
+    {
+        namespace fs = std::filesystem;
+        const fs::path root = fs::temp_directory_path() / ("ockm-export-test-" + std::to_string(::getpid()));
+        fs::remove_all(root);
+        fs::create_directories(root / "a"); fs::create_directories(root / "b");
+        std::vector<float> tone(48000 * 2);
+        for (size_t i = 0; i < tone.size(); i++) tone[i] = .3f * float(std::sin(double(i / 2) * .05));
+        assert(writeWav((root / "a" / "Kick.wav").string(), tone) && writeWav((root / "b" / "Kick.wav").string(), tone));
+        Project p = newProject();
+        p.instruments[0].type = "sample"; p.instruments[0].path = (root / "a" / "Kick.wav").string(); p.instruments[0].demo = -1;
+        p.instruments[1].type = "sample"; p.instruments[1].path = (root / "b" / "Kick.wav").string(); p.instruments[1].demo = -1;
+        p.instruments[2].type = "sample"; p.instruments[2].path = (root / "a" / "Kick.wav").string(); p.instruments[2].demo = -1;
+        p.instruments[3].type = "sample"; p.instruments[3].path = "/nowhere/Gone.wav"; p.instruments[3].demo = -1;
+        SampleFinder finder;
+        std::vector<std::string> missing; std::string why;
+        assert(exportProject(p, finder, (root / "out").string(), "My Song", missing, why));
+        assert(missing.size() == 1 && missing[0] == "Gone.wav");
+        Project e; assert(readProjectFile((root / "out" / "My Song.trkr").string(), e, why));
+        assert(e.instruments[0].path == "Samples/Kick.wav" && e.instruments[1].path == "Samples/Kick 2.wav" && e.instruments[2].path == "Samples/Kick.wav");
+        assert(fs::exists(root / "out" / "Samples" / "Kick.wav") && fs::exists(root / "out" / "Samples" / "Kick 2.wav"));
+        fs::remove_all(root / "a"); fs::remove_all(root / "b");
+        SampleFinder there; there.addFolder((root / "out").string());
+        std::array<Sample, Instruments> samples; std::vector<std::string> gone;
+        assert(loadProjectSamples(e, there, samples, gone, why) && samples[0].pcm.size() == tone.size() && samples[1].pcm.size() == tone.size());
+        assert(gone.size() == 1);
+        fs::remove_all(root);
+        printf("PASS: export copies samples beside the project, and it opens from there\n");
     }
     return 0;
 }
