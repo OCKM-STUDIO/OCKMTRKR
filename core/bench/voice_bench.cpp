@@ -19,6 +19,8 @@
 #endif
 #include "synth/PlaitsModelInfo.hpp"
 #include "synth/RingsModelInfo.hpp"
+#include "engine/Stretch.hpp"
+#include <chrono>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -199,7 +201,18 @@ int main(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--limits")) limitsOnly = true;
         else if (!std::strcmp(argv[i], "--buffer") && i + 1 < argc) bufferFrames = unsigned(std::clamp(std::atoi(argv[++i]), 32, 4096));
         else if (!std::strcmp(argv[i], "--rings-modes") && i + 1 < argc) setRingsModalModes(std::atoi(argv[++i]));
-        else { fprintf(stderr, "usage: %s [--quick] [--rt] [--limits] [--buffer frames] [--rings-modes 4-60]\n", argv[0]); return 2; }
+        else if (!std::strcmp(argv[i], "--stretch")) {   // how long time-stretching 2, 8 and 30 seconds of audio takes
+            for (int seconds : {2, 8, 30}) {
+                std::vector<float> audio(size_t(seconds) * 48000 * 2);
+                uint32_t r = 1; for (auto& x : audio) { r = r * 1664525 + 1013904223; x = float(int32_t(r)) / 4.3e9f; }
+                auto t0 = std::chrono::steady_clock::now();
+                auto out = stretchAudio(audio, 120.0 / 124, 0);
+                double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+                printf("Stretching %2d s of audio (120 to 124 BPM): %6.0f ms\n", seconds, ms);
+            }
+            return 0;
+        }
+        else { fprintf(stderr, "usage: %s [--quick] [--rt] [--limits] [--buffer frames] [--rings-modes 4-60] [--stretch]\n", argv[0]); return 2; }
     }
     if (quick) { measureSeconds = .1; warmSeconds = .02; }
 

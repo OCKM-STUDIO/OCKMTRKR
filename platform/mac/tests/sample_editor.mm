@@ -136,6 +136,14 @@ int main(){@autoreleasepool {
      SampleEditor* e=[[SampleEditor alloc]initWithTarget:t];[e showSlot:9 sample:t->engine.samples[9] name:@"Test" uses:0 generation:t->sampleGenerations[9] parent:t.window tempo:120];
      e->tuneStepper.intValue=7;e->fineStepper.intValue=-20;[e tuningChanged:nil];assert(t->engine.samples[9].tune==0);   // nothing until Apply
      [e apply:nil];assert(t->engine.samples[9].tune==7&&t->engine.samples[9].fine==-20);
-     assert(t->engine.samples[9].edit.chops.size()==4);[e close];[t shutdown];}
+     assert(t->engine.samples[9].edit.chops.size()==4);
+     // Loop BPM, Sync and Stretch: applied, the sample is stretched to the project's tempo and its slices follow.
+     t->tempo.integerValue=60;[e showSlot:9 sample:t->engine.samples[9] name:@"Test" uses:0 generation:t->sampleGenerations[9] parent:t.window tempo:60];
+     e->bpmField.stringValue=@"120";e->syncButton.state=NSControlStateValueOn;e->stretchButton.state=NSControlStateValueOn;[e apply:nil];
+     const Sample& stretched=t->engine.samples[9];assert(stretched.bpm10==1200&&stretched.sync&&stretched.stretch&&stretched.stretched&&stretched.stretchedRatio==2);
+     assert(stretched.slices.size()==5&&stretched.slices[1].start==24000);   // the chop at 12000 is at 24000 in the stretched audio
+     // At its own tempo the length stays, but Pitch (+7, -20 cents from above) is still rendered, tempo unchanged.
+     t->tempo.integerValue=120;[t tempo:t->tempo];{const Sample& own=t->engine.samples[9];assert(own.stretched&&own.stretchedRatio==1&&std::abs(own.stretchedSemitones-6.8)<1e-9&&own.stretched->size()==sampleSource(own).size());}
+     [e close];[t shutdown];}
     [editor close];[tracker shutdown];puts("PASS: first chops turn on slices on keys, TUNE and FINE apply with Apply, sample editor handle focus, command nudging/zoom, non-crossing, mouse drag/undo, adjacent hit targets, numeric entry, trim/fade constraints, undo/redo/reset, reverse/normalise controls, zoom and cancelled drafts");
 }return 0;}

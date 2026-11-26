@@ -5,8 +5,9 @@
 using namespace tracker;
 @protocol SampleEditTarget <NSObject>
 -(BOOL)applySampleEdit:(SampleEdit)edit slot:(NSInteger)slot generation:(uint64_t)generation;
-// The whole sample's pitch: semitones and cents.
--(void)setSampleTune:(int)tune fine:(int)fine slot:(NSInteger)slot;
+// The whole sample's pitch (semitones, cents), its own tempo (tenths of a BPM, 0: unknown), and
+// whether it follows the project's tempo and keeps tempo and pitch independent.
+-(void)setSampleTune:(int)tune fine:(int)fine bpm10:(int)bpm10 sync:(BOOL)sync stretch:(BOOL)stretch slot:(NSInteger)slot;
 @end
 @class SampleEditor;
 @interface SampleEditWindow : NSWindow
@@ -60,7 +61,8 @@ using namespace tracker;
     NSButton* reverseButton;NSButton* normalizeButton;NSButton* applyButton;NSButton* undoButton;NSButton* redoButton;NSButton* previewButton;
     NSArray<SampleTrimHandle*>* handles;
     NSTextField* titleLabel;NSTextField* summary;NSTextField* zoomLabel;SampleWaveform* waveform;
-    int draftTune,draftFine;NSStepper* tuneStepper;NSStepper* fineStepper;NSTextField* tuneValue;NSTextField* fineValue;
+    int draftTune,draftFine,draftBpm10;BOOL draftSync,draftStretch;NSStepper* tuneStepper;NSStepper* fineStepper;NSTextField* tuneValue;NSTextField* fineValue;
+    NSTextField* bpmField;NSButton* syncButton;NSButton* stretchButton;
     AVAudioEngine* previewEngine;AVAudioPlayerNode* player;uint64_t previewGeneration;BOOL auditioning;
 }
 -(id)initWithTarget:(id<SampleEditTarget>)owner;
@@ -296,12 +298,17 @@ static int chopFromNumberKey(unsigned short keyCode, BOOL shift) {
         if(i>=2){SampleEditSlider* slider=[[SampleEditSlider alloc]initWithFrame:NSMakeRect(145,y,465,26)];slider.tag=i;slider.minValue=0;slider.maxValue=1;slider.continuous=NO;slider.target=self;slider.action=@selector(sliderChanged:);[slider setAccessibilityLabel:[title stringByAppendingString:@" (arrows: 1 ms, Shift: 10 ms, Option: one frame)"]];[content addSubview:slider];[allSliders addObject:slider];[controls addObject:slider];}
         NSTextField* field=[[NSTextField alloc]initWithFrame:NSMakeRect(i<2?x+110:630,y,145,26)];field.tag=i;field.delegate=self;field.target=self;field.action=@selector(fieldReturn:);[field setAccessibilityLabel:[title stringByAppendingString:@" milliseconds"]];[content addSubview:field];[allFields addObject:field];[controls addObject:field];label(@"ms",NSMakeRect(i<2?x+265:790,y,40,26));
     }sliders=allSliders;fields=allFields;
-    // TUNE and FINE: the whole sample's pitch, for every note and slice. Applied with Apply.
-    label(@"Tune",NSMakeRect(20,194,60,22));tuneValue=label(@"",NSMakeRect(85,194,130,22));
-    tuneStepper=[[NSStepper alloc]initWithFrame:NSMakeRect(215,191,19,28)];tuneStepper.minValue=-MaxTune;tuneStepper.maxValue=MaxTune;tuneStepper.increment=1;tuneStepper.valueWraps=NO;tuneStepper.target=self;tuneStepper.action=@selector(tuningChanged:);[tuneStepper setAccessibilityLabel:@"Tune, semitones"];[content addSubview:tuneStepper];
-    label(@"Fine",NSMakeRect(430,194,60,22));fineValue=label(@"",NSMakeRect(495,194,130,22));
-    fineStepper=[[NSStepper alloc]initWithFrame:NSMakeRect(625,191,19,28)];fineStepper.minValue=-MaxFine;fineStepper.maxValue=MaxFine;fineStepper.increment=1;fineStepper.valueWraps=NO;fineStepper.target=self;fineStepper.action=@selector(tuningChanged:);[fineStepper setAccessibilityLabel:@"Fine tune, cents"];[content addSubview:fineStepper];
-    [controls addObjectsFromArray:@[tuneStepper,fineStepper]];
+    // PITCH and FINE (the whole sample), and its tempo: Loop BPM, Sync (follow the project's
+    // tempo) and Stretch (tempo and pitch independent). Applied with Apply.
+    label(@"Pitch",NSMakeRect(20,194,45,22));tuneValue=label(@"",NSMakeRect(65,194,105,22));
+    tuneStepper=[[NSStepper alloc]initWithFrame:NSMakeRect(170,191,19,28)];tuneStepper.minValue=-MaxTune;tuneStepper.maxValue=MaxTune;tuneStepper.increment=1;tuneStepper.valueWraps=NO;tuneStepper.target=self;tuneStepper.action=@selector(tuningChanged:);[tuneStepper setAccessibilityLabel:@"Tune, semitones"];[content addSubview:tuneStepper];
+    label(@"Fine",NSMakeRect(200,194,35,22));fineValue=label(@"",NSMakeRect(235,194,85,22));
+    fineStepper=[[NSStepper alloc]initWithFrame:NSMakeRect(320,191,19,28)];fineStepper.minValue=-MaxFine;fineStepper.maxValue=MaxFine;fineStepper.increment=1;fineStepper.valueWraps=NO;fineStepper.target=self;fineStepper.action=@selector(tuningChanged:);[fineStepper setAccessibilityLabel:@"Fine tune, cents"];[content addSubview:fineStepper];
+    label(@"Loop BPM",NSMakeRect(360,194,70,22));
+    bpmField=[[NSTextField alloc]initWithFrame:NSMakeRect(430,192,70,26)];bpmField.target=self;bpmField.action=@selector(tempoChanged:);bpmField.placeholderString=@"none";[bpmField setAccessibilityLabel:@"The loop's own tempo in BPM"];[content addSubview:bpmField];
+    syncButton=[NSButton checkboxWithTitle:@"Sync" target:self action:@selector(tempoChanged:)];syncButton.frame=NSMakeRect(515,192,70,26);syncButton.toolTip=@"Follow the project's tempo.";[content addSubview:syncButton];
+    stretchButton=[NSButton checkboxWithTitle:@"Stretch" target:self action:@selector(tempoChanged:)];stretchButton.frame=NSMakeRect(590,192,90,26);stretchButton.toolTip=@"Tempo and pitch independent. Off: turntable style, faster is higher.";[content addSubview:stretchButton];
+    [controls addObjectsFromArray:@[tuneStepper,fineStepper,bpmField,syncButton,stretchButton]];
     reverseButton=[NSButton checkboxWithTitle:@"Reverse playback" target:self action:@selector(sampleFlagsChanged:)];reverseButton.frame=NSMakeRect(20,151,225,28);[content addSubview:reverseButton];[controls addObject:reverseButton];
     normalizeButton=[NSButton checkboxWithTitle:@"Normalise peak to −1 dB" target:self action:@selector(sampleFlagsChanged:)];normalizeButton.frame=NSMakeRect(265,151,280,28);[content addSubview:normalizeButton];[controls addObject:normalizeButton];
     NSButton* reset=button(@"Reset to original",NSMakeRect(650,150,190,30),@selector(reset:));[controls addObject:reset];
@@ -311,7 +318,7 @@ static int chopFromNumberKey(unsigned short keyCode, BOOL shift) {
     [controls addObjectsFromArray:@[previewButton,stop,undoButton,redoButton,cancel,applyButton]];window.controls=controls;return self;
 }
 -(void)showSlot:(NSInteger)index sample:(const Sample&)sample name:(NSString*)name uses:(int)uses generation:(uint64_t)revision parent:(NSWindow*)parent tempo:(int)tempo {
-    [self stopPreview:nil];draftTune=sample.tune;draftFine=sample.fine;slot=index;generation=revision;bpm=std::clamp(tempo,40,240);source=sample.original?sample.original:std::make_shared<const std::vector<float>>(sample.pcm);draft=sample.edit;zoomStart=0;zoomEnd=int(source->size()/2);selectedChop=-1;selectedSlice=-1;[undoEdits removeAllObjects];[redoEdits removeAllObjects];waveform.endMarker=NO;
+    [self stopPreview:nil];draftTune=sample.tune;draftFine=sample.fine;draftBpm10=sample.bpm10;draftSync=sample.sync;draftStretch=sample.stretch;slot=index;generation=revision;bpm=std::clamp(tempo,40,240);source=sample.original?sample.original:std::make_shared<const std::vector<float>>(sample.pcm);draft=sample.edit;zoomStart=0;zoomEnd=int(source->size()/2);selectedChop=-1;selectedSlice=-1;[undoEdits removeAllObjects];[redoEdits removeAllObjects];waveform.endMarker=NO;
     titleLabel.stringValue=[NSString stringWithFormat:@"INSTRUMENT %02ld · %@\nApplies to all %d steps using this instrument. The original file stays untouched.",index+1,name,uses];[self refresh];[self showTuning];[parent beginSheet:self.window completionHandler:nil];[self.window makeFirstResponder:handles[0]];
 }
 -(void)refresh {
@@ -512,12 +519,19 @@ static int chopFromNumberKey(unsigned short keyCode, BOOL shift) {
 }
 -(void)finish {[self stopPreview:nil];NSWindow* parent=self.window.sheetParent;if(parent)[parent endSheet:self.window];[self.window orderOut:nil];[parent makeKeyAndOrderFront:nil];[parent makeFirstResponder:parent.contentView];}
 -(void)tuningChanged:(id)sender {draftTune=tuneStepper.intValue;draftFine=fineStepper.intValue;[self showTuning];}
+-(void)tempoChanged:(id)sender {
+    double bpm=bpmField.stringValue.doubleValue;draftBpm10=bpm>=30&&bpm<=300?int(std::lround(bpm*10)):0;
+    draftSync=syncButton.state==NSControlStateValueOn;draftStretch=stretchButton.state==NSControlStateValueOn;[self showTuning];
+}
 -(void)showTuning {
     tuneStepper.intValue=draftTune;fineStepper.intValue=draftFine;
-    tuneValue.stringValue=draftTune?[NSString stringWithFormat:@"%+d semitone%@",draftTune,std::abs(draftTune)==1?@"":@"s"]:@"0 (as recorded)";
+    tuneValue.stringValue=draftTune?[NSString stringWithFormat:@"%+d st",draftTune]:@"0";
     fineValue.stringValue=draftFine?[NSString stringWithFormat:@"%+d cents",draftFine]:@"0";
+    bpmField.stringValue=draftBpm10?[NSString stringWithFormat:@"%g",draftBpm10/10.]:@"";
+    syncButton.state=draftSync?NSControlStateValueOn:NSControlStateValueOff;stretchButton.state=draftStretch?NSControlStateValueOn:NSControlStateValueOff;
+    syncButton.enabled=draftBpm10>0;
 }
--(void)apply:(id)sender {if(![self commitFields])return;if([target applySampleEdit:draft slot:slot generation:generation]){[target setSampleTune:draftTune fine:draftFine slot:slot];[self finish];}else summary.stringValue=@"The instrument changed while this editor was open. Cancel and reopen it before editing.";}
+-(void)apply:(id)sender {if(![self commitFields])return;if([target applySampleEdit:draft slot:slot generation:generation]){[self tempoChanged:nil];[target setSampleTune:draftTune fine:draftFine bpm10:draftBpm10 sync:draftSync stretch:draftStretch slot:slot];[self finish];}else summary.stringValue=@"The instrument changed while this editor was open. Cancel and reopen it before editing.";}
 -(void)cancel:(id)sender {[self finish];}
 -(void)close {[self stopPreview:nil];[super close];}
 @end

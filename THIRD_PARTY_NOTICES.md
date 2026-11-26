@@ -1,6 +1,6 @@
 # Third-party notices
 
-OCKM TRKR includes the Braids macro oscillator, the Plaits macro oscillator and the Rings resonator by Emilie Gillet. This is an independent desktop instrument; it is not an official Mutable Instruments, Polyend or Dirtywave product, and does not claim M8 project compatibility.
+OCKM TRKR includes the Braids macro oscillator, the Plaits macro oscillator and the Rings resonator by Emilie Gillet, and Signalsmith Stretch by Geraint Luff / Signalsmith Audio. This is an independent desktop instrument; it is not an official Mutable Instruments, Polyend or Dirtywave product, and does not claim M8 project compatibility.
 
 ## Braids and stmlib
 
@@ -59,6 +59,13 @@ THE SOFTWARE.
 - The adapter plays each note on its own Rings Part at polyphony 1, struck by Rings' internal exciter, at 48 kHz in 24-sample blocks. It sums the two outputs to mono, raises the level about 10 dB with a soft knee, and shapes amplitude with OCKM TRKR's ADSR.
 - Model numbers are Rings' own order: modal, sympathetic strings, string, then the bonus FM voice, quantised sympathetic strings and string with reverb.
 - Not an official Mutable Instruments product.
+
+## Signalsmith Stretch and Signalsmith Linear
+
+- Signalsmith Stretch (time-stretch and pitch-shift): https://github.com/Signalsmith-Audio/signalsmith-stretch, release `1.4.0` (commit `a670068d9aeb64913331d5cc29337b19a457a7df`). MIT licence, Copyright (c) 2022 Geraint Luff / Signalsmith Audio Ltd. The licence is in `vendor/signalsmith-stretch/LICENSE.txt`.
+- Signalsmith Linear (the FFTs it uses): https://github.com/Signalsmith-Audio/linear, release `0.6.4` (commit `de55e6a50ffcf6f8f43f649692d94691c7025151`). MIT licence, Copyright (c) 2025 Signalsmith Audio. The licence is in `vendor/signalsmith-linear/LICENSE.txt`.
+- Only the headers and their licences and READMEs are included, unchanged; tests, examples, the web build and command-line tools are not. Built with the libraries' portable C++ code (no Accelerate, IPP or PFFFT).
+- Used offline: a sample with Stretch on is stretched and pitch-shifted once, off the audio thread, when its settings or the project's tempo change (`core/engine/Stretch.cpp`).
 
 ## Other materials
 

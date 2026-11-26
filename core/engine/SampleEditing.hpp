@@ -25,7 +25,14 @@ struct Sample {
     std::vector<float> pcm;
     int root=60;bool oneShot=false,synth=false;
     bool sliceKeys=false;   // notes choose slices (C-4 = slice 1) instead of transposing
-    int tune=0,fine=0;      // semitones, cents
+    int tune=0,fine=0;      // PITCH: semitones, cents. Turntable style unless STRETCH is on
+    int bpm10=0;            // the loop's own tempo in tenths of a BPM (1225 = 122.5), 0 if unknown
+    bool sync=false;        // follow the project's tempo
+    bool stretch=false;     // tempo and pitch independent (rendered), instead of turntable speed
+    // With STRETCH on: the original stretched and pitch-shifted, made off the audio thread, and
+    // what it was made for. Playback and slices read it; edits stay measured on the original.
+    std::shared_ptr<const std::vector<float>> stretched;
+    double stretchedRatio=1,stretchedSemitones=0;
     // How many slices notes can choose: the chops' regions, or the whole sample as slice 1.
     int sliceCount() const {return slices.empty()?1:int(slices.size());}
     // Immutable decoded source is retained only when an edit is applied. Never written to disk.
@@ -35,6 +42,25 @@ struct Sample {
     bool empty() const {return !synth&&pcm.empty();}
 };
 inline const std::vector<float>& sampleSource(const Sample& sample){return sample.original?*sample.original:sample.pcm;}
+// What playback reads: the stretched copy when there is one, else the original.
+inline const std::vector<float>& playSource(const Sample& sample){return sample.stretched?*sample.stretched:sampleSource(sample);}
+inline double playRatio(const Sample& sample){
+    const size_t original=sampleSource(sample).size();
+    return sample.stretched&&original?double(sample.stretched->size())/double(original):1.;
+}
+// The stretch a sample wants at `tempo`: how much longer, and how many semitones. 1 and 0: none.
+inline void wantedStretch(const Sample& s,int tempo,double& ratio,double& semitones){
+    ratio=1;semitones=0;
+    if(s.synth||!s.stretch)return;
+    if(s.sync&&s.bpm10>0&&tempo>0)ratio=s.bpm10/(10.*tempo);
+    semitones=s.tune+s.fine/100.;
+}
+// Whether the stretched copy (or its absence) already matches the settings at `tempo`.
+inline bool stretchIsCurrent(const Sample& s,int tempo){
+    double ratio,semitones;wantedStretch(s,tempo,ratio,semitones);
+    if(ratio==1&&semitones==0)return !s.stretched;
+    return s.stretched&&s.stretchedRatio==ratio&&s.stretchedSemitones==semitones;
+}
 inline bool validSampleEdit(const SampleEdit& e,int frames){
     int end=e.end==-1?frames:e.end;
     if(!(frames>0&&e.start>=0&&e.start<end&&end<=frames&&e.end>=-1&&e.fadeIn>=0&&e.fadeOut>=0&&e.fadeIn<end-e.start&&e.fadeOut<end-e.start))return false;
@@ -75,28 +101,42 @@ inline bool renderSampleEdit(const std::vector<float>& source,SampleEdit edit,st
     if(edit.normalize&&peak>0){double gain=double(target)/peak;for(float& value:result)value=float(value*gain);}
     output=std::move(result);return true;
 }
+// An edit measured on the original, moved onto audio `ratio` times as long.
+inline SampleEdit scaledEdit(SampleEdit e,double ratio,int frames){
+    if(ratio==1)return e;
+    auto scale=[&](int f){return std::clamp(int(std::lround(f*ratio)),0,frames);};
+    e.start=std::min(scale(e.start),std::max(0,frames-1));
+    if(e.end>=0)e.end=std::max(e.start+1,scale(e.end));
+    const int end=e.end<0?frames:e.end;
+    e.fadeIn=std::min(scale(e.fadeIn),std::max(0,end-e.start-1));e.fadeOut=std::min(scale(e.fadeOut),std::max(0,end-e.start-1));
+    std::vector<int> chops;
+    for(int c:e.chops){int f=scale(c);if(f>e.start&&f<end&&(chops.empty()||f>chops.back()))chops.push_back(f);}
+    e.chops=std::move(chops);
+    return e;
+}
 inline void buildSampleSlices(Sample& sample){
     sample.slices.clear();
     if(sample.synth||sample.edit.chops.empty())return;
-    const auto& source=sampleSource(sample);int frames=int(source.size()/2);
-    if(source.size()%2||!validSampleEdit(sample.edit,frames))return;
-    int regionEnd=sample.edit.end<0?frames:sample.edit.end;
-    std::vector<int> bounds;bounds.reserve(sample.edit.chops.size()+2);bounds.push_back(sample.edit.start);
-    bounds.insert(bounds.end(),sample.edit.chops.begin(),sample.edit.chops.end());bounds.push_back(regionEnd);
+    const auto& source=playSource(sample);int frames=int(source.size()/2);
+    const SampleEdit edit=scaledEdit(sample.edit,playRatio(sample),frames);
+    if(source.size()%2||edit.chops.empty()||!validSampleEdit(edit,frames))return;
+    int regionEnd=edit.end<0?frames:edit.end;
+    std::vector<int> bounds;bounds.reserve(edit.chops.size()+2);bounds.push_back(edit.start);
+    bounds.insert(bounds.end(),edit.chops.begin(),edit.chops.end());bounds.push_back(regionEnd);
     constexpr float target=.891250938f;
     for(size_t i=0;i+1<bounds.size();i++){
         int a=bounds[i],b=bounds[i+1],length=b-a;if(length<=0)continue;
-        int fadeIn=std::min(sample.edit.fadeIn,length-1),fadeOut=std::min(sample.edit.fadeOut,length-1);float gain=1;
-        if(sample.edit.normalize){
+        int fadeIn=std::min(edit.fadeIn,length-1),fadeOut=std::min(edit.fadeOut,length-1);float gain=1;
+        if(edit.normalize){
             float peak=0;
             for(int f=0;f<length;f++){
-                int index=sample.edit.reverse?b-1-f:a+f;float g=1;
+                int index=edit.reverse?b-1-f:a+f;float g=1;
                 if(fadeIn)g*=std::min(1.f,float(f)/fadeIn);if(fadeOut)g*=std::min(1.f,float(length-1-f)/fadeOut);
                 for(int channel=0;channel<2;channel++){float value=source[size_t(index)*2+channel];if(std::isfinite(value))peak=std::max(peak,std::abs(value*g));}
             }
             if(peak>0)gain=target/peak;
         }
-        sample.slices.push_back({a,b,fadeIn,fadeOut,gain,sample.edit.reverse});
+        sample.slices.push_back({a,b,fadeIn,fadeOut,gain,edit.reverse});
     }
 }
 // The nearest zero crossing (left + right changing sign) within `radius` frames, so a
@@ -165,8 +205,12 @@ inline std::vector<int> findTransients(const std::vector<float>& source,int star
 }
 inline bool prepareSampleEdit(const Sample& input,SampleEdit edit,Sample& output){
     if(input.synth)return false;
-    std::vector<float> rendered;if(!renderSampleEdit(sampleSource(input),edit,rendered))return false;
+    // Rendered from what plays (the stretched copy, if any), with the edit moved onto it.
+    const auto& source=playSource(input);
+    std::vector<float> rendered;if(!renderSampleEdit(source,scaledEdit(edit,playRatio(input),int(source.size()/2)),rendered))return false;
     Sample result;result.root=input.root;result.oneShot=input.oneShot;result.sliceKeys=input.sliceKeys;result.tune=input.tune;result.fine=input.fine;result.edit=edit;
+    result.bpm10=input.bpm10;result.sync=input.sync;result.stretch=input.stretch;
+    result.stretched=input.stretched;result.stretchedRatio=input.stretchedRatio;result.stretchedSemitones=input.stretchedSemitones;
     result.original=input.original?input.original:std::make_shared<const std::vector<float>>(input.pcm);
     result.pcm=std::move(rendered);buildSampleSlices(result);output=std::move(result);return true;
 }

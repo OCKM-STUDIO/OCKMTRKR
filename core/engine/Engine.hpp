@@ -60,12 +60,15 @@ class Engine {
         const int slice=!sound.synth&&sound.sliceKeys?note-SliceBaseNote:-1;
         if(!sound.synth&&sound.sliceKeys&&(slice<0||slice>=sound.sliceCount()))return;
         const int shift=effect==Pitch?std::clamp(value,0,2*PitchCentre)-PitchCentre:0;
-        const double semitones=(slice>=0?0.:note-sound.root)+sound.tune+sound.fine/100.+shift;
+        // PITCH is turntable style unless STRETCH is on (then it's in the rendered audio). SYNC without
+        // STRETCH plays faster or slower to fit the project's tempo, pitch and all.
+        const double semitones=(slice>=0?0.:note-sound.root)+(sound.stretch?0.:sound.tune+sound.fine/100.)+shift;
+        const double speed=!sound.synth&&!sound.stretch&&sound.sync&&sound.bpm10>0?bpm.load()*10./sound.bpm10:1.;
         const float cost=voiceCost(instrument);
         if(budget.limited())makeRoom(cost);
         auto it=std::find_if(voices.begin(),voices.end(),[](auto& v){return !v.active;});
         if(it==voices.end()) it=std::min_element(voices.begin(),voices.end(),[](auto&a,auto&b){return a.age<b.age;});
-        *it={track,note,instrument,0,std::pow(2.,semitones/12.),velocity/127.f,0,float(1./(.035*Rate)),true,false,false,sequence,++age};
+        *it={track,note,instrument,0,std::pow(2.,semitones/12.)*speed,velocity/127.f,0,float(1./(.035*Rate)),true,false,false,sequence,++age};
         it->column=column;it->synth=sound.synth;it->cost=cost;it->transpose=it->synth?shift:0;
         if(it->synth){auto slot=it-voices.begin();const int kind=patches[instrument].engine;if(kind==PlaitsEngine)plaitsVoices[slot].start(patches[instrument].model);else if(kind==RingsEngine)ringsVoices[slot].start(patches[instrument].model);else synthVoices[slot].start(patches[instrument].model);}
         if(effect==Timbre)it->timbreOverride=value;
@@ -217,7 +220,7 @@ public:
                         :synthVoices[slot].next(pitch,patch.model,timbre,colour);
                     vl=sample*v.gain*v.env*v.left;vr=sample*v.gain*v.env*v.right;
                 }else if(v.sliced){
-                    const auto& source=sampleSource(sound);
+                    const auto& source=playSource(sound);
                     double read=v.sliceReverse?v.sliceEnd-v.pos:v.sliceStart+v.pos;read=std::clamp(read,(double)v.sliceStart,v.sliceEnd-1e-9);
                     size_t last=size_t(v.sliceEnd-1),a=std::min(size_t(read),last),b=std::min(a+1,last);
                     if(b*2+1>=source.size()){v.active=false;continue;}

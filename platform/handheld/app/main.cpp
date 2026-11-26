@@ -13,8 +13,12 @@
 #include <cmath>
 #include <csignal>
 #include <cstring>
+#include <condition_variable>
 #include <cstdio>
+#include <deque>
 #include <filesystem>
+#include <mutex>
+#include <thread>
 #include <memory>
 #include <optional>
 #include <string>
@@ -23,6 +27,7 @@
 #include "Input.hpp"
 #include "edit/PatternEdit.hpp"
 #include "synth/BuiltInPresets.hpp"
+#include "engine/Stretch.hpp"
 #include "synth/PlaitsModelInfo.hpp"
 #include "synth/RingsModelInfo.hpp"
 
@@ -193,8 +198,8 @@ public:
     int backupPreset = -1;
 
     // Sample editor (the Sound screen for a sample instrument)
-    enum SampleRow { RChops, RAuto, RStart, REnd, RFadeIn, RFadeOut, RReverse, RNormalise, RTune, RFine, RToPattern, SampleRows };
-    int sampleRow = 0, selectedMarker = -1;   // marker: index into the chops; -1 is the start
+    enum SampleRow { RChops, RAuto, RToPattern, RBpm, RSync, RStretch, RTune, RFine, RStart, REnd, RFadeIn, RFadeOut, RReverse, RNormalise, SampleRows };
+    int sampleRow = 0, sampleTop = 0, selectedMarker = -1;   // marker: index into the chops; -1 is the start
     int viewStart = 0, viewEnd = 0, editorSlot = -1;
     bool autoTransients = false;
     int autoCount = 8, autoSensitivity = 50;
@@ -203,6 +208,20 @@ public:
     Uint32 editChangedAt = 0;
     bool aInSampleEditor = false;   // A went down here: letting go without a direction acts on the row
     int latencyFrames = 256;   // the audio buffer: R1 chops where you heard it, not where the playhead is now
+
+    // Stretching runs on a worker thread. Each change to a sample bumps its version; a finished
+    // stretch is used only if the sample hasn't changed since (a newer one is on its way).
+    struct Restretch { int slot = 0; uint64_t version = 0; int tempo = 120; Sample settings, made; bool ok = false; };
+    std::array<uint64_t, Instruments> sampleVersion{};
+    std::array<bool, Instruments> stretching{};
+    std::mutex stretchMutex;
+    std::condition_variable stretchWake;
+    std::deque<std::shared_ptr<Restretch>> stretchQueue, stretchDone;
+    bool stretchStop = false;
+    std::thread stretchThread;
+    int stretchTempo = 0;          // the tempo samples were last made for
+    bool tuningPending = false;    // pitch changed: stretch once the buttons rest
+    Uint32 tuningChangedAt = 0;
 
     // Sample browser, opened from the Instrument screen
     struct Entry { std::string name, path; bool dir = false, wav = false; std::string meta; };
@@ -215,7 +234,31 @@ public:
     static constexpr int VisibleRows = 16, VisibleLanes = 3, LaneW = 16, GridX = 40, GridY = 72;
 
     explicit App(Project p, std::string projectName, std::unique_ptr<Engine> e)
-        : project(std::move(p)), name(std::move(projectName)), engine(std::move(e)) { lanes = projectLanes(project); presetOf.fill(-1); lastSlice.fill(-1); }
+        : project(std::move(p)), name(std::move(projectName)), engine(std::move(e)) {
+        lanes = projectLanes(project); presetOf.fill(-1); lastSlice.fill(-1);
+        stretchTempo = project.bpm;
+        stretchThread = std::thread([this] {
+            for (;;) {
+                std::shared_ptr<Restretch> job;
+                {
+                    std::unique_lock<std::mutex> lock(stretchMutex);
+                    stretchWake.wait(lock, [this] { return stretchStop || !stretchQueue.empty(); });
+                    if (stretchStop) return;
+                    job = stretchQueue.front(); stretchQueue.pop_front();
+                }
+                job->ok = restretch(job->settings, job->tempo, job->made);
+                std::lock_guard<std::mutex> lock(stretchMutex);
+                stretchDone.push_back(job);
+            }
+        });
+    }
+    ~App() {
+        { std::lock_guard<std::mutex> lock(stretchMutex); stretchStop = true; }
+        stretchWake.notify_all();
+        if (stretchThread.joinable()) stretchThread.join();
+    }
+    App(const App&) = delete;
+    App& operator=(const App&) = delete;
 
     int length() const { return project.patternLengths[size_t(pat)]; }
     PatternData& pattern() { return project.patterns[size_t(pat)]; }
@@ -410,7 +453,7 @@ public:
         InstrumentSpec& s = spec();
         if (s.type == type) return;
         s.type = type; s.path.clear(); s.demo = -1; s.oneShot = false; s.root = 60; s.edit = SampleEdit{};
-        s.sliceKeys = false; s.tune = 0; s.fine = 0;
+        s.sliceKeys = false; s.tune = 0; s.fine = 0; s.bpm10 = 0; s.sync = false; s.stretch = false;
         s.synth = SynthPatch{};
         presetOf[size_t(inst)] = -1;
         s.synth = newSynthPatch(engineOf(type));
@@ -456,14 +499,8 @@ public:
             s.sliceKeys = !s.sliceKeys;
             withAudioPaused([&] { engine->samples[size_t(inst)].sliceKeys = s.sliceKeys; });
             break;
-        case ITune:
-            s.tune = std::clamp(s.tune + (dx ? dx : -dy * 12), -MaxTune, MaxTune);
-            withAudioPaused([&] { engine->samples[size_t(inst)].tune = s.tune; });
-            break;
-        case IFine:
-            s.fine = std::clamp(s.fine + (dx ? dx : -dy * 10), -MaxFine, MaxFine);
-            withAudioPaused([&] { engine->samples[size_t(inst)].fine = s.fine; });
-            break;
+        case ITune: s.tune = std::clamp(s.tune + (dx ? dx : -dy * 12), -MaxTune, MaxTune); tempoSettingsChanged(false); break;
+        case IFine: s.fine = std::clamp(s.fine + (dx ? dx : -dy * 10), -MaxFine, MaxFine); tempoSettingsChanged(false); break;
         case IOneShot:
             s.oneShot = !s.oneShot;
             withAudioPaused([&] { engine->samples[size_t(inst)].oneShot = s.oneShot; });
@@ -816,6 +853,55 @@ public:
     }
     void pushUndo() { undoEdits.push_back(spec().edit); if (undoEdits.size() > 64) undoEdits.erase(undoEdits.begin()); }
 
+    // The loop's tempo as guessed from its file name or length (tenths of a BPM, 0: no guess).
+    int guessedBpm10() {
+        const InstrumentSpec& sp = spec();
+        const std::string file = sp.path.empty() ? instrumentName(inst) : sp.path.substr(sp.path.find_last_of('/') + 1);
+        return guessBpm10(file, sourceFrames(), engine->bpm.load());
+    }
+
+    // ---- stretching ----
+    // Asks the worker to make instrument i again if its stretch no longer matches its settings and
+    // the tempo. Any change to the sample makes an older stretch stale (its version moves on).
+    void requestRestretch(int i) {
+        const Sample& current = engine->samples[size_t(i)];
+        sampleVersion[size_t(i)]++;
+        if (current.synth || current.empty() || stretchIsCurrent(current, engine->bpm.load())) { stretching[size_t(i)] = false; return; }
+        auto job = std::make_shared<Restretch>();
+        job->slot = i; job->version = sampleVersion[size_t(i)]; job->tempo = engine->bpm.load(); job->settings = sampleSettings(current);
+        {
+            std::lock_guard<std::mutex> lock(stretchMutex);
+            stretchQueue.erase(std::remove_if(stretchQueue.begin(), stretchQueue.end(), [&](auto& q) { return q->slot == i; }), stretchQueue.end());
+            stretchQueue.push_back(job);
+        }
+        stretching[size_t(i)] = true;
+        stretchWake.notify_one();
+    }
+    // Each frame: use finished stretches that are still current; follow tempo changes.
+    void collectStretches() {
+        std::deque<std::shared_ptr<Restretch>> done;
+        { std::lock_guard<std::mutex> lock(stretchMutex); done.swap(stretchDone); }
+        for (auto& job : done) {
+            if (!job->ok || job->version != sampleVersion[size_t(job->slot)]) continue;
+            withAudioPaused([&] { engine->samples[size_t(job->slot)] = std::move(job->made); });
+            stretching[size_t(job->slot)] = false;
+        }
+        if (engine->bpm.load() != stretchTempo) {   // the project's tempo moved: synced samples follow
+            stretchTempo = engine->bpm.load();
+            for (int i = 0; i < Instruments; i++) if (engine->samples[size_t(i)].sync) requestRestretch(i);
+        }
+        if (tuningPending && SDL_TICKS_PASSED(SDL_GetTicks(), tuningChangedAt + 300)) { tuningPending = false; requestRestretch(inst); }
+    }
+    // A pitch or tempo setting changed on instrument `inst`: copy it to the engine, then stretch
+    // again once the buttons rest (straight away when it's a switch).
+    void tempoSettingsChanged(bool now) {
+        const InstrumentSpec& sp = spec();
+        withAudioPaused([&] { Sample& es = engine->samples[size_t(inst)]; es.tune = sp.tune; es.fine = sp.fine; es.bpm10 = sp.bpm10; es.sync = sp.sync; es.stretch = sp.stretch; });
+        sampleVersion[size_t(inst)]++;
+        if (now) { tuningPending = false; requestRestretch(inst); }
+        else { tuningPending = true; tuningChangedAt = SDL_GetTicks(); }
+    }
+
     // Chop changes are cheap: the audio stays, only the slices are rebuilt.
     void applyChops() {
         auto src = sampleSourceOf(inst);
@@ -823,7 +909,9 @@ public:
         InstrumentSpec& sp = spec();
         constrainChops(sp.edit, int(src->size() / 2));
         Sample shape;
+        const Sample& now = engine->samples[size_t(inst)];
         shape.original = src; shape.edit = sp.edit;
+        shape.stretched = now.stretched; shape.stretchedRatio = now.stretchedRatio; shape.stretchedSemitones = now.stretchedSemitones;
         buildSampleSlices(shape);
         const bool firstChops = !sp.edit.chops.empty() && !sp.sliceKeys && engine->samples[size_t(inst)].edit.chops.empty();
         if (firstChops) sp.sliceKeys = true;   // chopping is nearly always for playing slices
@@ -831,6 +919,8 @@ public:
             Sample& es = engine->samples[size_t(inst)];
             es.edit.chops = sp.edit.chops; es.slices = std::move(shape.slices); es.sliceKeys = sp.sliceKeys;
         });
+        sampleVersion[size_t(inst)]++;
+        if (stretching[size_t(inst)]) requestRestretch(inst);   // a stretch on its way would undo these chops
         if (firstChops) say("Notes now choose slices: C-4 plays #01");
     }
     // Trim, fades, reverse and normalise re-render the sample: done a moment after the last change.
@@ -840,7 +930,10 @@ public:
         Sample prepared;
         if (!prepareSampleEdit(engine->samples[size_t(inst)], spec().edit, prepared)) { say("That edit doesn't fit this sample"); return; }
         prepared.sliceKeys = spec().sliceKeys; prepared.tune = spec().tune; prepared.fine = spec().fine;
+        prepared.bpm10 = spec().bpm10; prepared.sync = spec().sync; prepared.stretch = spec().stretch;
         withAudioPaused([&] { engine->resetVoices(); engine->samples[size_t(inst)] = std::move(prepared); });
+        sampleVersion[size_t(inst)]++;
+        if (stretching[size_t(inst)]) requestRestretch(inst);
     }
     void undoEdit() {
         if (undoEdits.empty()) { say("Nothing to undo"); return; }
@@ -963,14 +1056,20 @@ public:
         }
         case RReverse: pushUndo(); e.reverse = !e.reverse; markEdited(); break;
         case RNormalise: pushUndo(); e.normalize = !e.normalize; markEdited(); break;
-        case RTune:
-            sp.tune = std::clamp(sp.tune + (dx ? dx : -dy * 12), -MaxTune, MaxTune);
-            withAudioPaused([&] { engine->samples[size_t(inst)].tune = sp.tune; });
+        case RBpm: {
+            if (!sp.bpm10) { const int guess = guessedBpm10(); sp.bpm10 = guess ? guess : engine->bpm.load() * 10; tempoSettingsChanged(false); break; }   // first press: take the guess
+            sp.bpm10 = std::clamp(sp.bpm10 + (dx ? dx * 10 : -dy * 100), 300, 3000);   // 1 BPM, 10 BPM
+            tempoSettingsChanged(false);
             break;
-        case RFine:
-            sp.fine = std::clamp(sp.fine + (dx ? dx : -dy * 10), -MaxFine, MaxFine);
-            withAudioPaused([&] { engine->samples[size_t(inst)].fine = sp.fine; });
+        }
+        case RSync:
+            if (!sp.bpm10) sp.bpm10 = guessedBpm10();
+            if (!sp.bpm10) { say("Set the loop's BPM first"); break; }
+            sp.sync = !sp.sync; tempoSettingsChanged(true);
             break;
+        case RStretch: sp.stretch = !sp.stretch; tempoSettingsChanged(true); break;
+        case RTune: sp.tune = std::clamp(sp.tune + (dx ? dx : -dy * 12), -MaxTune, MaxTune); tempoSettingsChanged(false); break;
+        case RFine: sp.fine = std::clamp(sp.fine + (dx ? dx : -dy * 10), -MaxFine, MaxFine); tempoSettingsChanged(false); break;
         default: break;
         }
     }
@@ -978,7 +1077,7 @@ public:
     void sampleTapA() {
         switch (SampleRow(sampleRow)) {
         case RAuto: autoChop(); break;
-        case RReverse: case RNormalise: editSampleRow(1, 0); break;
+        case RReverse: case RNormalise: case RSync: case RStretch: editSampleRow(1, 0); break;
         case RToPattern: slicesToPattern(); break;
         default: break;
         }
@@ -1126,6 +1225,10 @@ public:
         InstrumentSpec& sp = spec();
         sp.type = "sample"; sp.path = e.path; sp.demo = -1; sp.edit = SampleEdit{}; sp.synth = SynthPatch{};
         sp.sliceKeys = false; sp.tune = 0; sp.fine = 0;   // a new sample has no chops yet
+        sp.sync = false; sp.stretch = false;
+        sp.bpm10 = guessBpm10(e.name, int(s.pcm.size() / 2), engine->bpm.load());   // its own tempo, guessed
+        s.bpm10 = sp.bpm10;
+        sampleVersion[size_t(inst)]++;
         s.root = sp.root;
         s.oneShot = sp.oneShot;
         withAudioPaused([&] { engine->resetVoices(); engine->samples[size_t(inst)] = std::move(s); });
@@ -1224,6 +1327,7 @@ public:
             if (b == A) aInSampleEditor = false;
             if (b == A) aOpensPresets = false;
         }
+        collectStretches();
         // A trim or fade is rendered once the buttons have rested a moment.
         if (editPending && SDL_TICKS_PASSED(SDL_GetTicks(), editChangedAt + 200)) applyEdit();
         // Holding B closes the sample picker or the preset list from anywhere in it.
@@ -1525,7 +1629,7 @@ public:
                 break;
             case IKeys: label = "KEYS"; value = s.sliceKeys ? "SLICES" : "PITCH"; help = s.sliceKeys ? "Notes choose slices: C-4 is slice 1 (#01)" : "Notes play the sample higher or lower"; break;
             case IRoot: label = "ROOT"; value = noteName(s.root); help = s.sliceKeys ? "Not used while notes choose slices" : "Plays at original speed on " + noteName(s.root); break;
-            case ITune: label = "TUNE"; value = s.tune ? signedTwo(s.tune) + " semitones" : "0"; help = "The whole sample, every note and slice \x06 A+\x04\x05 an octave"; break;
+            case ITune: label = "PITCH"; value = s.tune ? signedTwo(s.tune) + " semitones" : "0"; help = s.stretch ? "The whole sample, tempo unchanged (STRETCH on)" : "The whole sample, turntable style \x06 A+\x04\x05 an octave"; break;
             case IFine: label = "FINE"; value = s.fine ? signedTwo(s.fine) + " cents" : "0"; help = "Fine tuning, in hundredths of a semitone"; break;
             case IOneShot: label = "ONE-SHOT"; value = s.oneShot ? "ON" : "OFF"; help = s.oneShot ? "Plays to the end, ignoring note release" : "Fades out when the note is released"; break;
             case IFilter: label = "FILTER"; value = s.fx.filter == 1 ? "LOW-PASS" : s.fx.filter == 2 ? "HIGH-PASS" : "OFF"; help = "Off, low-pass or high-pass"; break;
@@ -1683,8 +1787,8 @@ public:
         const int slices = e.chops.empty() ? 1 : int(e.chops.size()) + 1, end = e.end < 0 ? frames : e.end;
         const int top = CellH * 2 + 4;
         d.textAt(8, top, fit(two(inst + 1) + " \x06 " + instrumentName(inst), 32), pal::amber);
-        std::string right = std::to_string(slices) + (slices == 1 ? " SLICE" : " SLICES") + (sp.sliceKeys ? " \x06 ON KEYS" : "");
-        d.textAt(ScreenW - 8 - int(right.size()) * CellW, top, right, sp.sliceKeys ? pal::gold : pal::dim);
+        std::string right = stretching[size_t(inst)] ? "STRETCHING..." : std::to_string(slices) + (slices == 1 ? " SLICE" : " SLICES") + (sp.sliceKeys ? " \x06 ON KEYS" : "");
+        d.textAt(ScreenW - 8 - int(right.size()) * CellW, top, right, stretching[size_t(inst)] ? pal::green : sp.sliceKeys ? pal::gold : pal::dim);
 
         // The waveform: min and max per column, brighter inside the trim.
         const int wx = 8, wy = top + CellH + 6, ww = ScreenW - 16, wh = 110, mid = wy + wh / 2, span = viewEnd - viewStart;
@@ -1734,7 +1838,11 @@ public:
         // The rows.
         int y = wy + wh + CellH + 6;
         std::string help;
-        for (int r = 0; r < SampleRows; r++) {
+        const int visible = 11;   // the rows scroll to keep the cursor on screen
+        sampleTop = std::clamp(sampleTop, std::max(0, sampleRow - visible + 1), sampleRow);
+        if (sampleTop > 0) d.textAt(ScreenW - 2 * CellW, y, "\x04", pal::faint);
+        if (sampleTop + visible < int(SampleRows)) d.textAt(ScreenW - 2 * CellW, y + (visible - 1) * CellH, "\x05", pal::faint);
+        for (int r = sampleTop; r < std::min(int(SampleRows), sampleTop + visible); r++) {
             std::string label, value;
             switch (SampleRow(r)) {
             case RChops:
@@ -1753,7 +1861,20 @@ public:
             case RFadeOut: label = "FADE OUT"; value = millis(e.fadeOut); help = "Each slice fades out \x06 A+\x03\x01 1 ms, A+\x04\x05 10 ms"; break;
             case RReverse: label = "REVERSE"; value = e.reverse ? "ON" : "OFF"; help = "Plays the sample, and each slice, backwards"; break;
             case RNormalise: label = "NORMALISE"; value = e.normalize ? "ON" : "OFF"; help = "Brings each slice up to -1 dB"; break;
-            case RTune: label = "TUNE"; value = sp.tune ? signedTwo(sp.tune) + " semitones" : "0"; help = "The whole sample \x06 A+\x04\x05 an octave"; break;
+            case RBpm: {
+                char b[24];
+                const int guess = sp.bpm10 ? 0 : guessedBpm10();
+                if (sp.bpm10) snprintf(b, sizeof b, "%.1f", sp.bpm10 / 10.0); else if (guess) snprintf(b, sizeof b, "%.1f GUESSED", guess / 10.0); else snprintf(b, sizeof b, "?");
+                label = "BPM"; value = std::string(b) + " \x06 PROJECT " + std::to_string(engine->bpm.load());
+                help = "The loop's own tempo \x06 A+\x03\x01 by 1, A+\x04\x05 by 10";
+                break;
+            }
+            case RSync: label = "SYNC"; value = sp.sync ? "ON \x06 FOLLOWS THE PROJECT" : "OFF"; help = "Plays at the project's tempo instead of its own"; break;
+            case RStretch:
+                label = "STRETCH"; value = sp.stretch ? "ON \x06 TEMPO AND PITCH APART" : "OFF \x06 TURNTABLE";
+                help = sp.stretch ? "Tempo and pitch change independently" : "Faster is higher, like a record";
+                break;
+            case RTune: label = "PITCH"; value = sp.tune ? signedTwo(sp.tune) + " semitones" : "0"; help = sp.stretch ? "Pitch alone, tempo unchanged \x06 A+\x04\x05 an octave" : "Turntable: also changes speed \x06 A+\x04\x05 an octave"; break;
             case RFine: label = "FINE"; value = sp.fine ? signedTwo(sp.fine) + " cents" : "0"; help = "Fine tuning, in hundredths of a semitone"; break;
             case RToPattern:
                 label = "TO PATTERN";

@@ -50,10 +50,18 @@ target_compile_definitions(ockm_rings PRIVATE TEST)
 target_compile_options(ockm_rings PRIVATE -fwrapv ${OCKM_DSP_WARNINGS} ${OCKM_DSP_SANITIZE})
 target_link_libraries(ockm_rings PRIVATE ockm_plaits $<LINK_ONLY:ockm_braids>)
 
+# Time-stretch and pitch-shift (Signalsmith Stretch and Linear, MIT, header-only), compiled once
+# in engine/Stretch.cpp and always optimised: the library is up to 10x slower unoptimised.
+add_library(ockm_stretch STATIC engine/Stretch.cpp)
+target_include_directories(ockm_stretch PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+    ${VENDOR}/signalsmith-stretch/include ${VENDOR}/signalsmith-linear/include)
+target_compile_features(ockm_stretch PRIVATE cxx_std_17)
+target_compile_options(ockm_stretch PRIVATE -O2)
+
 # Header-only core. Include as "engine/Engine.hpp", "synth/BraidsSynth.hpp" and so on.
 add_library(ockm_core INTERFACE)
 target_include_directories(ockm_core INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(ockm_core INTERFACE ockm_braids ockm_plaits ockm_rings)
+target_link_libraries(ockm_core INTERFACE ockm_braids ockm_plaits ockm_rings ockm_stretch)
 target_compile_features(ockm_core INTERFACE cxx_std_17)
 
 # Voice benchmark: how many voices a machine can render in real time (see bench/voice_bench.cpp).
@@ -66,7 +74,7 @@ target_link_libraries(preset_render PRIVATE ockm_core)
 
 if(OCKM_CORE_TESTS)
   add_test(NAME core.voice_bench_smoke COMMAND voice_bench --quick)
-  foreach(test engine effects synth mixer arrangement pattern_length sample_edit voice_budget project edit presets)
+  foreach(test engine effects synth mixer arrangement pattern_length sample_edit voice_budget project edit presets stretch)
     add_executable(core_${test}_test tests/${test}.cpp)
     target_link_libraries(core_${test}_test PRIVATE ockm_core)
     add_test(NAME core.${test} COMMAND core_${test}_test WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})

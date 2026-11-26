@@ -1,6 +1,6 @@
 #pragma once
 // OCKM TRKR projects (.trkr; .trackermac before 26 November 2026) in plain C++: read, find samples, load into the Engine.
-// Reads versions 8 to 14, as saved by the Mac app since patterns gained a bank and
+// Reads versions 8 to 15, as saved by the Mac app since patterns gained a bank and
 // note columns. Older projects: open and save them once on the Mac.
 // The checks mirror the Mac's normalizeProject (platform/mac/src/ProjectFormat.hpp).
 #include <array>
@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 #include "engine/Engine.hpp"
+#include "engine/Stretch.hpp"
 #include "project/Json.hpp"
 #include "project/Wav.hpp"
 
@@ -22,7 +23,9 @@ struct InstrumentSpec {
     int root = 60, demo = -1;
     bool oneShot = false;
     bool sliceKeys = false;        // notes choose slices instead of transposing ("keys": "slices")
-    int tune = 0, fine = 0;        // the whole sample: semitones -24..24, cents -50..50
+    int tune = 0, fine = 0;        // PITCH of the whole sample: semitones -24..24, cents -50..50
+    int bpm10 = 0;                 // the loop's own tempo in tenths of a BPM, 0 if unknown ("bpm": 122.5)
+    bool sync = false, stretch = false;   // follow the project's tempo; keep tempo and pitch independent
     InstrumentFX fx;
     SynthPatch synth;
     SampleEdit edit;
@@ -30,7 +33,7 @@ struct InstrumentSpec {
 };
 
 struct Project {
-    int version = 14, bpm = 120, volume = 80, swing = 50;
+    int version = 15, bpm = 120, volume = 80, swing = 50;
     DelaySettings delay;
     std::array<TrackMix, Tracks> mixer{};
     std::array<InstrumentSpec, Instruments> instruments{};
@@ -49,7 +52,7 @@ inline bool parseProject(const std::string& text, Project& out, std::string& err
     Json p;
     std::string why;
     if (!parseJson(text, p, why)) return fail(error, "That file isn't valid JSON (" + why + ").");
-    if (!p.isObject() || !p["version"].isInt(1, 14)) return fail(error, "That isn't an OCKM TRKR project (supported versions: 8 to 14).");
+    if (!p.isObject() || !p["version"].isInt(1, 15)) return fail(error, "That isn't an OCKM TRKR project (supported versions: 8 to 15).");
     const int version = p["version"].toInt();
     if (version < 8) return fail(error, "This project is from an older OCKM TRKR (version " + std::to_string(version) + "). Open it on the Mac and save it once to update it.");
     const int maxEffect = version >= 11 ? LastEffect : int(Colour);   // 9 was SLC before version 14, K since
@@ -88,6 +91,12 @@ inline bool parseProject(const std::string& text, Project& out, std::string& err
             if (!in["tune"].isInt(-MaxTune, MaxTune) || !in["fine"].isInt(-MaxFine, MaxFine)) return fail(error, where + " has its tuning out of range.");
             s.sliceKeys = keys.string == "slices"; s.tune = in["tune"].toInt(); s.fine = in["fine"].toInt();
         }
+        if (version >= 15) {
+            const Json& bpm = in["bpm"];
+            if (!bpm.isNumber() || !(bpm.number == 0 || (bpm.number >= 30 && bpm.number <= 300)) || !in["sync"].isInt(0, 1) || !in["stretch"].isInt(0, 1))
+                return fail(error, where + " has its tempo settings out of range.");
+            s.bpm10 = int(std::lround(bpm.number * 10)); s.sync = in["sync"].toInt() != 0; s.stretch = in["stretch"].toInt() != 0;
+        }
         s.type = in["type"].string;
         const bool plaits = s.type == "plaits", braids = s.type == "braids", rings = s.type == "rings";
         if (s.type != "sample" && !braids && !(plaits && version >= 12) && !(rings && version >= 13)) return fail(error, where + " has an unknown type.");
@@ -99,7 +108,7 @@ inline bool parseProject(const std::string& text, Project& out, std::string& err
         if (plaits && !patch.has("harmonics")) return fail(error, where + " is missing Plaits harmonics.");
         if (rings && (!patch["harmonics"].isInt(0, 100) || !patch["position"].isInt(0, 100))) return fail(error, where + " is missing Rings settings.");
         if (patch.has("position") && !patch["position"].isInt(0, 100)) return fail(error, where + " has synth settings out of range.");
-        if ((braids || plaits || rings) && (!s.path.empty() || s.demo != -1 || s.oneShot || s.root != 60 || s.sliceKeys || s.tune || s.fine)) return fail(error, where + " mixes a synth with sample settings.");
+        if ((braids || plaits || rings) && (!s.path.empty() || s.demo != -1 || s.oneShot || s.root != 60 || s.sliceKeys || s.tune || s.fine || s.bpm10 || s.sync || s.stretch)) return fail(error, where + " mixes a synth with sample settings.");
         SynthPatch& sp = s.synth;
         sp.model = patch["model"].toInt(); sp.timbre = patch["timbre"].toInt(); sp.colour = patch["colour"].toInt();
         sp.attack = patch["attack"].toInt(); sp.decay = patch["decay"].toInt(); sp.sustain = patch["sustain"].toInt(); sp.release = patch["release"].toInt();
@@ -253,11 +262,17 @@ inline bool loadProjectSamples(const Project& p, SampleFinder& finder, std::arra
         s.root = spec.root;
         s.oneShot = spec.oneShot;
         s.sliceKeys = spec.sliceKeys; s.tune = spec.tune; s.fine = spec.fine;
+        s.bpm10 = spec.bpm10; s.sync = spec.sync; s.stretch = spec.stretch;
         if (!s.synth && !s.pcm.empty() && spec.edit != SampleEdit{}) {
             Sample processed;
             SampleEdit edit = fitEdit(spec.edit, int(s.pcm.size() / 2));
             if (!prepareSampleEdit(s, edit, processed)) { error = "Instrument " + std::to_string(i + 1) + "'s sample edits don't fit its sample."; return false; }
             s = std::move(processed);
+        }
+        // Stretched to the project's tempo, or pitch-shifted, if its settings ask (slow: a moment each).
+        if (!s.synth && !s.pcm.empty() && !stretchIsCurrent(s, p.bpm)) {
+            Sample made;
+            if (restretch(s, p.bpm, made)) s = std::move(made);
         }
         samples[size_t(i)] = std::move(s);
     }
