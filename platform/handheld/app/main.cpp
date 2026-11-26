@@ -9,6 +9,8 @@
 
 #include <SDL.h>
 #include <algorithm>
+#include <ctime>
+#include <sys/stat.h>
 #include <atomic>
 #include <cmath>
 #include <csignal>
@@ -1563,6 +1565,7 @@ public:
     void handle(Input& in) {
         for (Btn b : in.pressed()) {
             if (keyboardOpen) { keyboardButton(b, in); continue; }
+            if (openListOpen) { openListButton(b); continue; }
             // Any other button while A or B is held makes it a combination, not a tap.
             if (b != B && in.held(B)) bUsed = true;
             if (b == A) aOnSong = screen == ScrSong && !menuOpen && !helpOpen && !in.held(B) && !in.held(Y);
@@ -1595,7 +1598,7 @@ public:
         }
         for (Btn b : in.released()) {
             if (b == Select) { if (!selectUsed && !menuOpen && !keyboardOpen) helpOpen = !helpOpen; selectUsed = false; }
-            if (b == B) { if (!bUsed && !in.held(Select) && !keyboardOpen) back(); bUsed = false; }
+            if (b == B) { if (!bUsed && !in.held(Select) && !keyboardOpen && !openListOpen) back(); bUsed = false; }
             // A tapped on its own on PRESET opens the list (held, A + D-pad steps presets).
             if (b == A && !aUsed && aOpensPresets && onPresetRow()) openPresets();
             if (b == A && !aUsed && aInSampleEditor && screen == ScrSound && !spec().isSynth()) sampleTapA();
@@ -1688,24 +1691,112 @@ public:
     }
 
     // Master volume sits here until the Project screen has it: ◀▶ changes it by 5%.
-    static constexpr const char* menuItems[] = {"Save", "Rename", "New project", "Master volume", "Help: all buttons", "Quit to Knulli"};
-    static constexpr int MenuItems = 6;
+    static constexpr const char* menuItems[] = {"Save", "Open", "Rename", "New project", "Master volume", "Help: all buttons", "Quit to Knulli"};
+    enum MenuEntry { MSave, MOpen, MRename, MNew, MVolume, MHelp, MQuit, MenuItems };
     void menuButton(Btn b) {
         if (b == Up) menuItem = (menuItem + MenuItems - 1) % MenuItems;
         else if (b == Down) menuItem = (menuItem + 1) % MenuItems;
         else if (b == B || b == Menu) menuOpen = false;
-        else if ((b == Left || b == Right) && menuItem == 3) {
+        else if ((b == Left || b == Right) && menuItem == MVolume) {
             project.volume = std::clamp(project.volume + (b == Right ? 5 : -5), 0, 100);
             engine->push({Command::Volume, project.volume});
         } else if (b == A) {
-            if (menuItem == 3) return;   // the volume changes with ◀▶; A leaves the menu open
+            if (menuItem == MVolume) return;   // the volume changes with ◀▶; A leaves the menu open
             menuOpen = false;
-            if (menuItem == 0) saveProject();
-            else if (menuItem == 1) openKeyboard(projectPath.empty() ? freeName() : name);
-            else if (menuItem == 2) newProjectNow();
-            else if (menuItem == 4) helpOpen = true;
+            if (menuItem == MSave) saveProject();
+            else if (menuItem == MOpen) showOpenList();
+            else if (menuItem == MRename) openKeyboard(projectPath.empty() ? freeName() : name);
+            else if (menuItem == MNew) newProjectNow();
+            else if (menuItem == MHelp) helpOpen = true;
             else quit = true;
         }
+    }
+
+    // ---- the Open list: saved projects, newest first ----
+    struct SavedProject { std::string path, name; time_t when; };
+    bool openListOpen = false;
+    std::vector<SavedProject> openFiles;
+    int openItem = 0, openTop = 0;
+    static constexpr int OpenRows = 10;
+    void showOpenList() {
+        openFiles.clear();
+        std::error_code ec;
+        if (!projectsDir.empty())
+            for (const auto& e : fs::directory_iterator(projectsDir, ec)) {
+                const fs::path f = e.path();
+                if (f.extension() != ".trkr" || f.filename().string()[0] == '.') continue;
+                struct stat st{};
+                openFiles.push_back({f.string(), f.stem().string(), stat(f.c_str(), &st) == 0 ? st.st_mtime : 0});
+            }
+        if (openFiles.empty()) { say("No saved projects yet: Menu \x06 Save"); return; }
+        std::sort(openFiles.begin(), openFiles.end(), [](const SavedProject& a, const SavedProject& b) { return a.when != b.when ? a.when > b.when : a.name < b.name; });
+        openItem = 0; openTop = 0;
+        for (size_t i = 0; i < openFiles.size(); i++) if (openFiles[i].path == projectPath) openItem = int(i);
+        openTop = std::max(0, openItem - OpenRows + 1);
+        openListOpen = true;
+    }
+    void openListButton(Btn b) {
+        const int n = int(openFiles.size());
+        if (b == Up) openItem = (openItem + n - 1) % n;
+        else if (b == Down) openItem = (openItem + 1) % n;
+        else if (b == Left) openItem = std::max(0, openItem - OpenRows);
+        else if (b == Right) openItem = std::min(n - 1, openItem + OpenRows);
+        else if (b == B || b == Menu) { bUsed = b == B; openListOpen = false; return; }
+        else if (b == A) { aUsed = true; openListOpen = false; openProject(openFiles[size_t(openItem)].path); return; }
+        if (openItem < openTop) openTop = openItem;
+        if (openItem >= openTop + OpenRows) openTop = openItem - OpenRows + 1;
+    }
+    void drawOpenList(Draw& d) {
+        drawOverlayBox(d, 60, 60, 520, 370);
+        d.textAt(80, 74, "OPEN A PROJECT", pal::amber);
+        for (int i = 0; i < OpenRows && openTop + i < int(openFiles.size()); i++) {
+            const SavedProject& f = openFiles[size_t(openTop + i)];
+            const int y = 106 + i * 28;
+            const bool cur = openTop + i == openItem;
+            if (cur) d.fill(70, y - 4, 500, 26, pal::amber);
+            d.textAt(84, y, fit(f.name + (f.path == projectPath ? " (open)" : ""), 26), cur ? pal::bg : pal::text);
+            char when[32] = "";
+            if (f.when) { struct tm t{}; localtime_r(&f.when, &t); strftime(when, sizeof when, "%d %b %H:%M", &t); }
+            d.textAt(420, y, when, cur ? pal::bg : pal::dim);
+        }
+        if (openFiles.size() > size_t(OpenRows)) d.textAt(80, 390, std::to_string(openItem + 1) + " of " + std::to_string(openFiles.size()), pal::faint);
+        d.textAt(250, 400, "A open \x06 B close", pal::faint);
+    }
+    // Opens a saved project, saving the one that's open first if it has changes.
+    void openProject(const std::string& path) {
+        if (unsaved && !saveProject()) return;
+        Project p; std::string error;
+        if (!readProjectFile(path, p, error)) { say("Couldn't open: " + error); return; }
+        const std::string text = writeProject(p);
+        if (!switchTo(std::move(p), path)) return;
+        name = fs::path(path).stem().string();
+        savedText = text; unsaved = false;
+        autosavedText.clear(); autosave(true);
+    }
+    // Replaces the open project, finding its samples next to it or in the samples folder.
+    bool switchTo(Project p, const std::string& path) {
+        SampleFinder finder;
+        if (!path.empty()) finder.addFolder(fs::path(path).parent_path().string());
+        if (!samplesRoot.empty()) finder.addFolder(samplesRoot);
+        std::array<Sample, Instruments> samples;
+        std::vector<std::string> missing;
+        std::string error;
+        if (!loadProjectSamples(p, finder, samples, missing, error)) { say(error); return false; }
+        engine->push({Command::Stop});
+        if (device) SDL_LockAudioDevice(device);   // samples are replaced only while audio is paused
+        applyProject(*engine, p, std::move(samples));
+        if (device) SDL_UnlockAudioDevice(device);
+        project = std::move(p);
+        lanes = projectLanes(project);
+        projectPath = path;
+        presetOf.fill(-1); lastSlice.fill(-1); rootFrom.fill(RootByHand); levelMatched.fill(false); stretching.fill(false);
+        for (auto& v : sampleVersion) v++;
+        editorSlot = -1; inst = 0; lastInstrument = 0; lastNoteInstrument = -1; songRow = 0; mixStrip = 0;
+        pat = row = lane = field = topRow = firstLane = 0;
+        selecting = false;
+        say(missing.empty() ? "Opened " + fs::path(path).stem().string() : std::to_string(missing.size()) + " sample(s) missing");
+        for (const auto& m : missing) printf("Missing sample, left silent. %s\n", m.c_str());
+        return true;
     }
 
     // ---- naming ----
@@ -1839,25 +1930,9 @@ public:
         if (unsaved || (projectPath.empty() && writeProject(project) != writeProject(newProject()))) {
             if (!saveProject()) return;   // keep what's there before starting again
         }
-        Project p = newProject();
-        std::array<Sample, Instruments> samples;
-        SampleFinder finder;
-        std::vector<std::string> missing;
-        std::string error;
-        loadProjectSamples(p, finder, samples, missing, error);
-        engine->push({Command::Stop});
-        if (device) SDL_LockAudioDevice(device);   // samples are replaced only while audio is paused
-        applyProject(*engine, p, std::move(samples));
-        if (device) SDL_UnlockAudioDevice(device);
-        project = std::move(p);
-        lanes = projectLanes(project);
+        if (!switchTo(newProject(), "")) return;
         name = "New project";
-        projectPath.clear(); savedText = writeProject(project); unsaved = false;
-        presetOf.fill(-1); lastSlice.fill(-1); rootFrom.fill(RootByHand); levelMatched.fill(false); stretching.fill(false);
-        for (auto& v : sampleVersion) v++;
-        editorSlot = -1; inst = 0; lastInstrument = 0; lastNoteInstrument = -1; songRow = 0; mixStrip = 0;
-        pat = row = lane = field = topRow = firstLane = 0;
-        selecting = false;
+        savedText = writeProject(project); unsaved = false;
         say("New project");
     }
 
@@ -2468,16 +2543,16 @@ public:
     }
 
     void drawMenu(Draw& d) {
-        drawOverlayBox(d, 150, 100, 340, 260);
-        d.textAt(170, 114, fit(name, 24), pal::dim);
+        drawOverlayBox(d, 150, 86, 340, 296);
+        d.textAt(170, 100, fit(name, 24), pal::dim);
         for (int i = 0; i < MenuItems; i++) {
-            int y = 150 + i * 30;
+            int y = 136 + i * 30;
             if (i == menuItem) d.fill(160, y - 4, 320, 26, pal::amber);
             std::string label = menuItems[i];
-            if (i == 3) label = "Master volume  \x03 " + std::to_string(project.volume) + "% \x01";
+            if (i == MVolume) label = "Master volume  \x03 " + std::to_string(project.volume) + "% \x01";
             d.textAt(176, y, label, i == menuItem ? pal::bg : pal::text);
         }
-        d.textAt(170, 342, menuItem == 3 ? "\x03\x01 change \x06 B close" : "A choose \x06 B close", pal::faint);
+        d.textAt(170, 352, menuItem == MVolume ? "\x03\x01 change \x06 B close" : "A choose \x06 B close", pal::faint);
     }
 
     void draw(Draw& d) {
@@ -2493,6 +2568,7 @@ public:
         }
         if (helpOpen) drawHelp(d);
         if (menuOpen) drawMenu(d);
+        if (openListOpen) drawOpenList(d);
         if (keyboardOpen) drawKeyboard(d);
     }
 };
