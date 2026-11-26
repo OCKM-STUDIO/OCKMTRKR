@@ -145,6 +145,17 @@ public:
     Sample copiedSample;
     int copiedPreset = -1;
 
+    // The "what goes here?" menu: A on the instrument list.
+    enum Choice { CEdit, CSample, CPlaits, CBraids, CEmpty };
+    bool chooserOpen = false;
+    int chooserItem = 0;
+    // While a sample or preset is being chosen from that menu, B returns to it,
+    // and leaving the preset list puts the slot back exactly as it was.
+    bool browseFromChooser = false, presetsFromChooser = false;
+    InstrumentSpec backupSpec;
+    Sample backupSample;
+    int backupPreset = -1;
+
     // Sample browser, opened from the Instrument screen
     struct Entry { std::string name, path; bool dir = false, wav = false; std::string meta; };
     bool browsing = false;
@@ -362,6 +373,7 @@ public:
     void hearInstrument() { engine->push({Command::Audition, lanes[size_t(lane)].track, 60, 100, inst}); }
 
     void instrumentButton(Btn b, Input& in) {
+        if (chooserOpen) { chooserButton(b); return; }
         if (browsing) { browserButton(b, in); return; }
         int dx = b == Left ? -1 : b == Right ? 1 : 0, dy = b == Up ? -1 : b == Down ? 1 : 0;
         auto fields = instFields();
@@ -378,14 +390,7 @@ public:
         case A:
             if (in.held(Y)) { copyInstrument(); break; }
             if (in.held(B)) { bUsed = true; emptySlot(); say("Instrument " + two(inst + 1) + " is empty"); break; }
-            if (instList) {
-                // Straight to the sample picker for a sample or empty slot; synths go to their settings.
-                instList = false;
-                for (size_t i = 0; i < fields.size(); i++) if (fields[i] == ISound) instRow = int(i);
-                if (!spec().isSynth()) openBrowser();
-                else { screen = ScrSound; synthRow = 0; }
-                break;
-            }
+            if (instList) { openChooser(); break; }
             if (fields[size_t(instRow)] == ISound) { if (spec().isSynth()) { screen = ScrSound; synthRow = 0; } else openBrowser(); }
             else if (fields[size_t(instRow)] == IOneShot) editInstrument(IOneShot, 1, 0);
             break;
@@ -394,6 +399,62 @@ public:
         case R1: inst = std::min(Instruments - 1, inst + 1); break;
         default: break;
         }
+    }
+
+    // ---- the "what goes here?" menu ----
+    bool slotUsed() const {
+        const InstrumentSpec& s = project.instruments[size_t(inst)];
+        return s.isSynth() || !s.path.empty() || s.demo >= 0;
+    }
+    std::vector<Choice> choices() const {
+        if (!slotUsed()) return {CSample, CPlaits, CBraids};
+        return {CEdit, CSample, CPlaits, CBraids, CEmpty};
+    }
+    void openChooser() { chooserOpen = true; chooserItem = 0; }
+    void chooserButton(Btn b) {
+        auto items = choices();
+        int n = int(items.size());
+        if (b == Up) chooserItem = (chooserItem + n - 1) % n;
+        else if (b == Down) chooserItem = (chooserItem + 1) % n;
+        else if (b == X) hearInstrument();
+        else if (b == A) {
+            chooserOpen = false;
+            switch (items[size_t(std::clamp(chooserItem, 0, n - 1))]) {
+            case CEdit:
+                if (spec().isSynth()) { screen = ScrSound; synthRow = 0; }
+                else { instList = false; auto f = instFields(); for (size_t i = 0; i < f.size(); i++) if (f[i] == ISound) instRow = int(i); }
+                break;
+            case CSample: browseFromChooser = true; openBrowser(); if (!browsing) chooserOpen = true; break;
+            case CPlaits: choosePreset(PlaitsEngine); break;
+            case CBraids: choosePreset(BraidsEngine); break;
+            case CEmpty: emptySlot(); say("Instrument " + two(inst + 1) + " is empty"); break;
+            }
+        }
+        // B closes it: handled as "back" when B is let go.
+    }
+    // Plaits or Braids from the menu: make the slot that synth for now and open
+    // its presets; B puts the slot back as it was.
+    void choosePreset(int engineKind) {
+        backupSpec = spec();
+        backupSample = engine->samples[size_t(inst)];
+        backupPreset = presetOf[size_t(inst)];
+        const std::string type = engineKind == PlaitsEngine ? "plaits" : "braids";
+        bool same = spec().type == type;
+        if (!same) setType(type);
+        presetsFromChooser = true;
+        screen = ScrSound;
+        synthRow = 0;
+        openPresets();
+        if (!same) { presetRow = 0; loadPreset(0, true); }   // start on a real sound
+    }
+    void restoreBackup() {
+        stopHeld();
+        Sample s = backupSample;
+        spec() = backupSpec;
+        presetOf[size_t(inst)] = backupPreset;
+        withAudioPaused([&] { engine->resetVoices(); engine->samples[size_t(inst)] = std::move(s); });
+        if (spec().isSynth()) sendSynth(inst);
+        sendEffects(inst);
     }
 
     void copyInstrument() {
@@ -501,9 +562,24 @@ public:
     }
 
     // ---- presets ----
+    // A blank sound: what a new Braids or Plaits starts as.
+    static SynthPatch initPatch(int engineKind) {
+        SynthPatch p;
+        p.engine = engineKind;
+        if (engineKind == PlaitsEngine) { p.model = 0; p.timbre = 50; }
+        return p;
+    }
     void loadPreset(int i, bool hear) {
         SynthPatch& p = spec().synth;
         int count = builtInPresetCount(p.engine);
+        if (i < 0) {   // Init
+            p = initPatch(p.engine);
+            presetOf[size_t(inst)] = -1;
+            sendSynth(inst);
+            if (synthHeld) startHeld();
+            else if (hear) engine->push({Command::Audition, lanes[size_t(lane)].track, 60, 100, inst});
+            return;
+        }
         i = std::clamp(i, 0, count - 1);
         const BuiltInPreset& b = builtInPresets(p.engine)[i];
         p = b.patch;
@@ -527,10 +603,20 @@ public:
     void openPresets() {
         presetBefore = spec().synth;
         presetBeforeIndex = presetOf[size_t(inst)];
-        presetRow = std::max(0, presetBeforeIndex);
+        presetRow = presetBeforeIndex;   // -1 is Init, at the top
         presetOpen = true;
     }
     void closePresets(bool putBack) {
+        if (putBack && presetsFromChooser) {   // back to the menu, the slot as it was
+            restoreBackup();
+            presetsFromChooser = false;
+            presetOpen = false;
+            screen = ScrInstrument;
+            instList = true;
+            chooserOpen = true;
+            return;
+        }
+        presetsFromChooser = false;
         if (putBack) {
             spec().synth = presetBefore;
             presetOf[size_t(inst)] = presetBeforeIndex;
@@ -544,13 +630,13 @@ public:
         int count = builtInPresetCount(spec().synth.engine);
         if (b == Up || b == Down) {
             int dy = b == Up ? -1 : 1;
-            if (in.held(B)) { bUsed = true; presetRow = groupStep(presetRow, dy); }
-            else presetRow = std::clamp(presetRow + dy, 0, count - 1);
+            if (in.held(B)) { bUsed = true; presetRow = presetRow < 0 ? (dy > 0 ? 0 : -1) : (dy < 0 && groupStep(presetRow, -1) == presetRow ? -1 : groupStep(presetRow, dy)); }
+            else presetRow = std::clamp(presetRow + dy, -1, count - 1);
             loadPreset(presetRow, true);
         } else if (b == A) {
             if (presetOf[size_t(inst)] != presetRow) loadPreset(presetRow, false);
             closePresets(false);
-            say("Instrument " + two(inst + 1) + ": " + builtInPresets(spec().synth.engine)[presetRow].name);
+            say("Instrument " + two(inst + 1) + ": " + (presetRow < 0 ? std::string("Init") : builtInPresets(spec().synth.engine)[presetRow].name));
         } else if (b == X) {
             if (synthHeld) stopHeld(); else startHeld();
         }
@@ -695,8 +781,10 @@ public:
         s.root = sp.root;
         s.oneShot = sp.oneShot;
         withAudioPaused([&] { engine->resetVoices(); engine->samples[size_t(inst)] = std::move(s); });
+        presetOf[size_t(inst)] = -1;
         stopPreview();
         browsing = false;
+        browseFromChooser = false;
         say("Loaded " + e.name + " into " + two(inst + 1));
     }
     void browserButton(Btn b, Input& in) {
@@ -727,14 +815,19 @@ public:
         listFolder(up);
         for (size_t i = 0; i < entries.size(); i++) if (entries[i].path == from) browseRow = int(i);
     }
-    void closeBrowser() { stopPreview(); browsing = false; }
+    void closeBrowser() {
+        stopPreview();
+        browsing = false;
+        if (browseFromChooser) { browseFromChooser = false; chooserOpen = true; }
+    }
 
     // ---- input ----
     void navigate(Btn b) {
         Screen before = screen;
         navigateTo(b);
         if (before != screen && browsing) { stopPreview(); browsing = false; }
-        if (before == ScrSound && screen != ScrSound) { stopHeld(); presetOpen = false; }
+        if (before == ScrSound && screen != ScrSound) { stopHeld(); presetOpen = false; presetsFromChooser = false; }
+        if (before != screen) { chooserOpen = false; browseFromChooser = false; }
         // Arriving from Pattern opens the instrument under the cursor.
         if (before == ScrPattern && screen == ScrInstrument && cell().instrument >= 0) inst = cell().instrument;
     }
@@ -803,7 +896,8 @@ public:
     void back() {
         if (screen == ScrPattern) { selecting = false; return; }
         if (screen == ScrInstrument) {
-            if (browsing) browseUp();
+            if (chooserOpen) chooserOpen = false;
+            else if (browsing) browseUp();
             else if (!instList) instList = true;
             return;
         }
@@ -1089,7 +1183,7 @@ public:
         d.textAt(x, top + 16 * CellH, used ? "Used on " + std::to_string(used) + (used == 1 ? " step" : " steps") : "Not used in any pattern", pal::faint);
 
         drawInfo(d, instList ? "INSTRUMENT " + two(inst + 1) + " \x06 " + instrumentName(inst) : helpText);
-        if (instList) drawHints(d, {{"\x04\x05", "choose"}, {"A", s.isSynth() ? "edit synth" : "pick sample"}, {"\x01", "settings"}, {"X", "hear"}, {"B+A", "empty"}});
+        if (instList) drawHints(d, {{"\x04\x05", "choose"}, {"A", "sound"}, {"\x01", "settings"}, {"X", "hear"}, {"B+A", "empty"}});
         else drawHints(d, {{"A+\x03\x01", "change"}, {"A", fields[size_t(instRow)] == ISound ? (s.isSynth() ? "edit" : "browse") : "toggle"}, {"X", "hear"}, {"L1/R1", "instrument"}, {"\x03", "list"}});
     }
     std::string helpText;
@@ -1204,27 +1298,60 @@ public:
         const SynthPatch& p = spec().synth;
         const BuiltInPreset* list = builtInPresets(p.engine);
         int count = builtInPresetCount(p.engine);
-        presetRow = std::clamp(presetRow, 0, count - 1);
+        presetRow = std::clamp(presetRow, -1, count - 1);
         d.fill(0, top, ScreenW, 22, pal::panel);
         d.textAt(6, top + 2, two(inst + 1) + " \x06 " + (p.engine == PlaitsEngine ? "PLAITS" : "BRAIDS") + " PRESETS", pal::text);
-        std::string pos = std::to_string(presetRow + 1) + " / " + std::to_string(count);
+        std::string pos = presetRow < 0 ? "INIT" : std::to_string(presetRow + 1) + " / " + std::to_string(count);
         d.textAt(ScreenW - 6 - int(pos.size()) * CellW, top + 2, pos, pal::dim);
-        const int listY = top + 28, rows = 18;
-        presetTop = std::clamp(presetTop, std::max(0, presetRow - rows + 1), presetRow);
-        for (int i = 0; i < rows && presetTop + i < count; i++) {
-            int n = presetTop + i, y = listY + i * CellH;
-            const BuiltInPreset& b = list[n];
+        // Row 0 on screen is Init; preset n is row n + 1.
+        const int listY = top + 28, rows = 18, shown = presetRow + 1;
+        presetTop = std::clamp(presetTop, std::max(0, shown - rows + 1), shown);
+        for (int i = 0; i < rows && presetTop + i <= count; i++) {
+            int r = presetTop + i, n = r - 1, y = listY + i * CellH;
             bool cur = n == presetRow;
             if (cur) d.fill(0, y, ScreenW, CellH, pal::amber);
+            if (n < 0) {
+                d.textAt(6 + 7 * CellW, y, "Init", cur ? pal::bg : pal::text);
+                d.textAt(6 + 25 * CellW, y, "a blank sound to start from", cur ? pal::bg : pal::faint);
+                continue;
+            }
+            const BuiltInPreset& b = list[n];
             bool firstOfGroup = n == 0 || list[n - 1].group != b.group;
             if (firstOfGroup || cur) d.textAt(6, y, presetGroupNames[b.group], cur ? pal::bg : pal::dim);
             d.textAt(6 + 7 * CellW, y, b.name, cur ? pal::bg : pal::text);
             const char* model = p.engine == PlaitsEngine ? plaitsModelNames[b.patch.model] : synthModelNames[b.patch.model];
             d.textAt(6 + 25 * CellW, y, fit(plain(model), 27), cur ? pal::bg : pal::faint);
-            if (firstOfGroup && n > 0 && !cur) d.fill(6, y, ScreenW - 12, 1, pal::line);
+            if (firstOfGroup && !cur) d.fill(6, y, ScreenW - 12, 1, pal::line);
         }
-        drawInfo(d, "Each one plays as you move \x06 A keeps it \x06 B puts yours back");
+        drawInfo(d, presetsFromChooser ? "Plays as you move \x06 A keeps it \x06 B goes back"
+                                       : "Plays as you move \x06 A keeps it \x06 B puts yours back");
         drawHints(d, {{"\x04\x05", "hear"}, {"B+\x04\x05", "group"}, {"A", "keep"}, {"B", "cancel"}, {"X", synthHeld ? "stop" : "hold"}});
+    }
+
+    void drawChooser(Draw& d) {
+        auto items = choices();
+        const int w = 440, rowH = 34, h = 70 + int(items.size()) * rowH + 30, x = (ScreenW - w) / 2, y = 88;
+        drawOverlayBox(d, x, y, w, h);
+        d.textAt(x + 16, y + 12, fit(two(inst + 1) + " \x06 " + instrumentName(inst), 30), pal::amber);
+        d.textAt(x + 16, y + 36, slotUsed() ? "Change or edit this instrument" : "What goes here?", pal::dim);
+        chooserItem = std::clamp(chooserItem, 0, int(items.size()) - 1);
+        bool synth = spec().isSynth();
+        for (size_t i = 0; i < items.size(); i++) {
+            int ry = y + 66 + int(i) * rowH;
+            bool cur = int(i) == chooserItem;
+            if (cur) d.fill(x + 8, ry - 4, w - 16, CellH + 8, pal::amber);
+            const char* label = ""; const char* what = "";
+            switch (items[i]) {
+            case CEdit: label = "Edit"; what = synth ? "open the Synth editor" : "its settings"; break;
+            case CSample: label = "Sample..."; what = slotUsed() ? "replace with a sample" : "browse your samples"; break;
+            case CPlaits: label = "Plaits..."; what = "pick a preset"; break;
+            case CBraids: label = "Braids..."; what = "pick a preset"; break;
+            case CEmpty: label = "Empty"; what = "clear this slot"; break;
+            }
+            d.textAt(x + 20, ry, label, cur ? pal::bg : pal::text);
+            d.textAt(x + 20 + 11 * CellW, ry, what, cur ? pal::bg : pal::dim);
+        }
+        d.textAt(x + 16, y + h - 26, "A choose \x06 B close \x06 X hear", pal::faint);
     }
 
     void drawPlaceholder(Draw& d, const char* title, const char* what) {
@@ -1274,7 +1401,7 @@ public:
         switch (screen) {
         case ScrPattern: drawPattern(d); break;
         case ScrSong: drawPlaceholder(d, "SONG", "The order of patterns, up to 128 entries."); break;
-        case ScrInstrument: drawInstrument(d); break;
+        case ScrInstrument: drawInstrument(d); if (chooserOpen) drawChooser(d); break;
         case ScrSound: if (presetOpen) drawPresets(d); else drawSynth(d); break;
         case ScrMixer: drawPlaceholder(d, "MIXER", "16 tracks: level, pan, mute, solo."); break;
         case ScrProject: drawPlaceholder(d, "PROJECT", "Tempo, swing, delay, files."); break;
