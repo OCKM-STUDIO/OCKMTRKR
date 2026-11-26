@@ -133,5 +133,13 @@ int main(){
         {Engine e;e.samples[0]=sine(440);Command c{Command::TableRowEdit,0,0,12,0};c.column=0;e.push(c);e.push({Command::On,0,60,127,0});std::vector<float> b(12000*2);e.render(b.data(),12000);assert(std::abs(crossings(b,500,5500)-low)<=2&&rms(b,1000,5000)>.05);}
         std::cout<<"PASS: tables: arpeggio loops, gate, loop off holds the last row, effects and K in rows, off plays plain\n";
     }
+    {   // Clearing a step lets go of the held synth note it started; editing another step doesn't.
+        Engine e;e.samples[0].synth=true;Command c{Command::SynthParameters,0};c.patch.engine=BraidsEngine;c.patch.attack=0;c.patch.sustain=100;c.patch.release=0;e.push(c);
+        e.push({Command::Edit,0,0,60,127,0});e.push({Command::PatternLength,0,32});e.push({Command::Play});
+        std::vector<float> b(12000*2);e.render(b.data(),12000);assert(rms(b,8000,12000)>.01);
+        e.push({Command::Edit,5,0,-1,100,-1});e.render(b.data(),12000);assert(rms(b,8000,12000)>.01);   // another step: still sounding
+        e.push({Command::Edit,0,0,-1,100,-1});e.render(b.data(),12000);assert(rms(b,8000,12000)<.001); // its own step cleared: gone
+        std::cout<<"PASS: clearing a step releases the held note it started\n";
+    }
     std::cout<<"PASS: low/high-pass frequency response, row filter overrides, timed echoes, stereo feedback decay, tempo sync, row delay sends, zero-send override, Stop/Panic/reset clearing tails, bounded parameter sweeps, blank-row filter/pan/delay automation, lane isolation, no retrigger, new-note defaults\n";
 }

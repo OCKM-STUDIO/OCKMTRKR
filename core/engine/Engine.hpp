@@ -43,6 +43,7 @@ struct Command {
 class Engine {
     struct Voice { int track=0,note=0,instrument=0; double pos=0,step=1; float gain=0,env=0,releaseRate=float(1./(.035*Rate)); bool active=false,releasing=false,held=false,sequence=false; uint64_t age=0; float left=1,right=1,targetLeft=1,targetRight=1; int filterOverride=-1; float cutoffOverride=1,sendOverride=-1,send=0; VoiceFilter filter{}; int timbreOverride=-1,colourOverride=-1,envelopeStage=0,auditionFrames=0; bool synth=false,releaseStarted=false; int column=0; bool sliced=false,sliceReverse=false; int sliceStart=0,sliceEnd=0,sliceLength=0,sliceFadeIn=0,sliceFadeOut=0; float sliceGain=1; float cost=0; int transpose=0; float reverbOverride=-1,reverbSend=0; DriveState drive{}; EqState eq{};
         // The instrument's table, as this note runs it.
+        int stepPattern=-1,stepRow=-1;   // the step that started it, if the sequencer did
         bool table=false; int tableRow=0,tableTranspose=0; double tableFrames=0,baseStep=1; float tableVolume=1,tableGain=1; };
     std::array<Voice,Voices> voices{};
     std::unique_ptr<BraidsVoice[]> synthVoices{new BraidsVoice[Voices]};
@@ -177,7 +178,13 @@ class Engine {
         case Command::PatternLength: if(c.a>=0&&c.a<MaxPatterns){patternLengths[c.a]=std::clamp(c.b,1,Rows);if(c.a==activePattern&&cursor>=patternLengths[c.a]){cursor=0;advancePattern=true;}}break;
         case Command::Stop: playing=false;cuedPattern=-1; [[fallthrough]];
         case Command::Panic: resetVoices(); sustain=false; break;
-        case Command::Edit: if(c.a>=0&&c.a<Rows&&c.b>=0&&c.b<Tracks&&c.pattern>=0&&c.pattern<MaxPatterns&&c.column>=0&&c.column<NoteColumns) patterns[c.pattern][c.a][c.b][c.column]={std::clamp(c.c,-2,127),std::clamp(c.d,1,127),std::clamp(c.e,-1,Instruments-1),std::clamp(c.f,0,LastEffect),std::clamp(c.g,0,effectMaxValue(c.f))}; break;
+        case Command::Edit: if(c.a>=0&&c.a<Rows&&c.b>=0&&c.b<Tracks&&c.pattern>=0&&c.pattern<MaxPatterns&&c.column>=0&&c.column<NoteColumns){
+            Cell& cell=patterns[c.pattern][c.a][c.b][c.column];
+            cell={std::clamp(c.c,-2,127),std::clamp(c.d,1,127),std::clamp(c.e,-1,Instruments-1),std::clamp(c.f,0,LastEffect),std::clamp(c.g,0,effectMaxValue(c.f))};
+            // A step cleared or changed lets go of the note it started, so a held synth doesn't ring on.
+            for(auto& v:voices)if(v.active&&v.sequence&&!v.releasing&&v.stepPattern==c.pattern&&v.stepRow==c.a&&v.track==c.b&&v.column==c.column&&(cell.note!=v.note||cell.instrument!=v.instrument)){
+                v.releasing=true;v.releaseStarted=false;v.releaseRate=v.synth?releaseRates[v.instrument]:float(1./(.035*Rate));}
+        } break;
         case Command::TrackMixer: if(c.a>=0&&c.a<Tracks){
             mixer[c.a]={std::clamp(c.b,0,MaxTrackLevel),std::clamp(c.c,0,100),c.d>0,c.e>0};
             anySolo=std::any_of(mixer.begin(),mixer.end(),[](const auto& m){return m.solo;});
@@ -243,7 +250,8 @@ public:
                     // New notes choke only this sequencer lane, with a 2ms anti-click tail. A Rings
                     // resonator rings out over its own release instead: the ring is the sound.
                     for(auto& v:voices) if(v.active&&v.sequence&&v.track==t&&v.column==col){v.releasing=true;v.releaseStarted=false;const bool ringOut=v.synth&&patches[v.instrument].engine==RingsEngine;v.releaseRate=cell.note==-2||ringOut?(v.synth?releaseRates[v.instrument]:float(1./(.035*Rate))):float(1./(.002*Rate));}
-                    if(cell.note>=0)on(t,cell.note,cell.velocity,cell.instrument,true,cell.effect,cell.value,col);
+                    if(cell.note>=0){const auto before=age;on(t,cell.note,cell.velocity,cell.instrument,true,cell.effect,cell.value,col);
+                        if(age!=before)for(auto& v:voices)if(v.active&&v.age==age){v.stepPattern=activePattern;v.stepRow=cursor;}}
                 }
                 untilRow+=Rate*60./bpm.load()/4.*(swingOdd?(100-swing)/50.:swing/50.);swingOdd=!swingOdd;cursor=(cursor+1)%patternLengths[activePattern];if(cursor==0)advancePattern=true;
             }
