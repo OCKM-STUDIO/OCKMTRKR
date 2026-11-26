@@ -110,8 +110,8 @@ Why Knulli: the port brief assumes it, it has a proper ports folder, its SDL2 is
 | 2 | Core split: `core/` and `platform/mac/`, CMake, CI | In progress. OCKM-STUDIO/OCKMTRKR pull request 1 is open; `core/project` and `core/edit` are still to do |
 | 3 | Headless Linux: SDL2 audio out, the project format, a WAV loader; plays a Mac project | Done 24 November 2026: `core/project` (JSON, `.trkr` and older `.trackermac` projects, v8–12, WAV, sample finder) and `ockm-play`. Plays "My pattern" on the RG40XXV: 5–6 voices, 12–14% of the budget, worst audio buffer 19–29% (once 44%). SDL 2.32.8 chose ALSA audio and the Mali video driver, and recognises the "Anbernic RG40XX-V Controller" |
 | 4 | Device benchmark, packaged as a Knulli port, used to set voice limits | Not started |
-| 5 | UX design: button map and screen mock-ups, for Simon to review before any UI is built | Not started |
-| 6 | Handheld UI v1 in `platform/handheld/` (SDL2, 640×480, buttons only) | Not started |
+| 5 | UX design: button map and screen mock-ups, for Simon to review before any UI is built | Approved 26 November 2026 (design canvas). Shoulders chop samples; QWERTY keyboard for names |
+| 6 | Handheld UI v1 in `platform/handheld/` (SDL2, 640×480, buttons only) | Started 26 November 2026 on branch `handheld/ui`: `ockm-trkr` with the screen framework, the Pattern screen (editing, blocks, play), help and menu. Other screens are placeholders; saving comes next |
 | 7 | Later: granular instrument, USB audio input | Not started |
 
 ### Sound output on Knulli

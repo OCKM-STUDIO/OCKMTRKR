@@ -2,8 +2,8 @@
 # Build the handheld programs for the RG40XXV (aarch64, Cortex-A53) in Docker and
 # assemble a Knulli ports folder in build/knulli:
 #
-#   build/knulli/OCKM TRKR Player.sh
-#   build/knulli/ockmtrkr/ockm-play
+#   build/knulli/OCKM TRKR.sh          the app
+#   build/knulli/ockmtrkr/ockm-trkr, ockm-play
 #   build/knulli/ockmtrkr/projects/      (add one with tools/bundle-project.py)
 #   build/knulli/ockmtrkr/tests/         core tests and voice_bench
 #
@@ -30,9 +30,9 @@ SDL_AUDIODRIVER=dummy ctest --test-dir build/handheld --output-on-failure
 out=build/knulli
 rm -rf $out
 mkdir -p $out/ockmtrkr/projects $out/ockmtrkr/tests
-cp "platform/handheld/knulli/OCKM TRKR Player.sh" $out/
-cp build/handheld/platform/handheld/ockm-play $out/ockmtrkr/
+cp "platform/handheld/knulli/OCKM TRKR.sh" $out/
+cp build/handheld/platform/handheld/ockm-trkr build/handheld/platform/handheld/ockm-play $out/ockmtrkr/
 cp build/handheld/core/core_*_test build/handheld/core/voice_bench $out/ockmtrkr/tests/
 cp LICENSE THIRD_PARTY_NOTICES.md $out/ockmtrkr/
-chmod +x "$out/OCKM TRKR Player.sh" $out/ockmtrkr/ockm-play
+chmod +x "$out/OCKM TRKR.sh" $out/ockmtrkr/ockm-trkr $out/ockmtrkr/ockm-play
 echo "Built $out. Add a project with: python3 tools/bundle-project.py <project.trkr> $out/ockmtrkr/projects"

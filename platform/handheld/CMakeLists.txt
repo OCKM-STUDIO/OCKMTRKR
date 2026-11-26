@@ -12,3 +12,8 @@ if(OCKM_CORE_TESTS)
            COMMAND ockm-play --budget rg40xxv --seconds 2 --wav ${CMAKE_CURRENT_BINARY_DIR}/fixture.wav tests/fixtures/demo-v12.trkr
            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 endif()
+
+# The handheld app itself (OCKM TRKR on the RG40XXV).
+add_executable(ockm-trkr app/main.cpp)
+target_link_libraries(ockm-trkr PRIVATE ockm_core SDL2::SDL2)
+target_compile_options(ockm-trkr PRIVATE -Wall -Wextra)
