@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <deque>
 #include <filesystem>
+#include <fstream>
 #include <mutex>
 #include <thread>
 #include <memory>
@@ -30,6 +31,7 @@
 #include "engine/Stretch.hpp"
 #include "engine/PitchDetect.hpp"
 #include "engine/Loudness.hpp"
+#include "project/ProjectWriter.hpp"
 #include "synth/PlaitsModelInfo.hpp"
 #include "synth/RingsModelInfo.hpp"
 
@@ -232,6 +234,16 @@ public:
     int stretchTempo = 0;          // the tempo samples were last made for
     bool tuningPending = false;    // pitch changed: stretch once the buttons rest
     Uint32 tuningChangedAt = 0;
+
+    // Saving. Projects live in projectsDir (the launcher's projects folder). Every few seconds,
+    // if anything changed, the project is written to a recovery file there, reopened at launch,
+    // so work survives a flat battery. Save writes the project's own file (projectPath); a new
+    // project is named "Song 001" and so on until it's renamed.
+    std::string projectsDir, projectPath, savedText, autosavedText;
+    Uint32 lastAutosave = 0;
+    bool unsaved = false, keepRecovery = false;   // keepRecovery: only when given the projects folder
+    static constexpr const char* RecoveryName = ".recovery.trkr";
+    static constexpr const char* SessionName = ".session";
 
     // Song screen: the order patterns play in.
     int songRow = 0, songTop = 0;
@@ -1583,6 +1595,7 @@ public:
             if (b == A) aOpensPresets = false;
         }
         collectStretches();
+        autosave();
         // A trim or fade is rendered once the buttons have rested a moment.
         if (editPending && SDL_TICKS_PASSED(SDL_GetTicks(), editChangedAt + 200)) applyEdit();
         // Holding B closes the sample picker or the preset list from anywhere in it.
@@ -1666,7 +1679,7 @@ public:
     }
 
     // Master volume sits here until the Project screen has it: ◀▶ changes it by 5%.
-    static constexpr const char* menuItems[] = {"Save (coming next)", "New project", "Master volume", "Help: all buttons", "Quit to Knulli"};
+    static constexpr const char* menuItems[] = {"Save", "New project", "Master volume", "Help: all buttons", "Quit to Knulli"};
     static constexpr int MenuItems = 5;
     void menuButton(Btn b) {
         if (b == Up) menuItem = (menuItem + MenuItems - 1) % MenuItems;
@@ -1678,14 +1691,56 @@ public:
         } else if (b == A) {
             if (menuItem == 2) return;   // the volume changes with ◀▶; A leaves the menu open
             menuOpen = false;
-            if (menuItem == 0) say("Saving comes in the next version");
+            if (menuItem == 0) saveProject();
             else if (menuItem == 1) newProjectNow();
             else if (menuItem == 3) helpOpen = true;
             else quit = true;
         }
     }
 
+    // ---- saving ----
+    std::string recoveryPath() const { return projectsDir.empty() ? std::string() : (fs::path(projectsDir) / RecoveryName).string(); }
+    // The next free automatic name: Song 001, Song 002...
+    std::string freeName() const {
+        std::error_code ec;
+        for (int n = 1; n < 1000; n++) {
+            char b[32]; snprintf(b, sizeof b, "Song %03d", n);
+            if (!fs::exists(fs::path(projectsDir) / (std::string(b) + ".trkr"), ec)) return b;
+        }
+        return "Song";
+    }
+    // Keeps the recovery file and the session note up to date; quick when nothing changed.
+    void autosave(bool now = false) {
+        if (projectsDir.empty() || (!now && !SDL_TICKS_PASSED(SDL_GetTicks(), lastAutosave + 3000))) return;
+        lastAutosave = SDL_GetTicks();
+        const std::string text = writeProject(project);
+        unsaved = text != savedText;
+        if (!keepRecovery || text == autosavedText) return;
+        std::error_code ec;
+        fs::create_directories(projectsDir, ec);
+        std::ofstream session((fs::path(projectsDir) / SessionName).string(), std::ios::trunc);
+        session << projectPath << "\n" << name << "\n";
+        std::string why;
+        if (writeProjectFile(recoveryPath(), project, why)) autosavedText = text;
+    }
+    bool saveProject() {
+        if (projectsDir.empty()) { say("There's no projects folder to save into"); return false; }
+        std::error_code ec;
+        fs::create_directories(projectsDir, ec);
+        if (projectPath.empty()) { name = freeName(); projectPath = (fs::path(projectsDir) / (name + ".trkr")).string(); }
+        std::string why;
+        if (!writeProjectFile(projectPath, project, why)) { say(why); return false; }
+        savedText = writeProject(project);
+        unsaved = false;
+        autosave(true);
+        say("Saved " + name);
+        return true;
+    }
+
     void newProjectNow() {
+        if (unsaved || (projectPath.empty() && writeProject(project) != writeProject(newProject()))) {
+            if (!saveProject()) return;   // keep what's there before starting again
+        }
         Project p = newProject();
         std::array<Sample, Instruments> samples;
         SampleFinder finder;
@@ -1699,6 +1754,10 @@ public:
         project = std::move(p);
         lanes = projectLanes(project);
         name = "New project";
+        projectPath.clear(); savedText = writeProject(project); unsaved = false;
+        presetOf.fill(-1); lastSlice.fill(-1); rootFrom.fill(RootByHand); levelMatched.fill(false); stretching.fill(false);
+        for (auto& v : sampleVersion) v++;
+        editorSlot = -1; inst = 0; lastInstrument = 0; lastNoteInstrument = -1; songRow = 0; mixStrip = 0;
         pat = row = lane = field = topRow = firstLane = 0;
         selecting = false;
         say("New project");
@@ -1709,7 +1768,7 @@ public:
         d.clear(pal::bg);
         d.fill(0, 0, ScreenW, CellH, pal::panel);
         int x = d.textAt(6, 0, "OCKM TRKR", pal::amber);
-        d.textAt(x, 0, fit(" \x06 " + name, 22), pal::text);
+        d.textAt(x, 0, fit(" \x06 " + name + (unsaved ? "*" : ""), 22), pal::text);
         std::string state = engine->playing ? "\x01 P" + two(engine->playingPattern + 1) + " R" + two(engine->row) : "\x02 STOP";
         if (engine->playing && engine->cuedPattern >= 0) state = "\x01 P" + two(engine->playingPattern + 1) + ">" + two(engine->cuedPattern + 1);
         int right = ScreenW - 6;
@@ -2318,7 +2377,7 @@ public:
             if (i == menuItem) d.fill(160, y - 4, 320, 26, pal::amber);
             std::string label = menuItems[i];
             if (i == 2) label = "Master volume  \x03 " + std::to_string(project.volume) + "% \x01";
-            d.textAt(176, y, label, i == menuItem ? pal::bg : (i == 0 ? pal::faint : pal::text));
+            d.textAt(176, y, label, i == menuItem ? pal::bg : pal::text);
         }
         d.textAt(170, 312, menuItem == 2 ? "\x03\x01 change \x06 B close" : "A choose \x06 B close", pal::faint);
     }
@@ -2375,10 +2434,29 @@ int main(int argc, char** argv) {
 
     Project project = newProject();
     std::string name = "New project", path = findProject(arg), error;
-    if (!path.empty()) {
+    // Given a folder (the launcher's projects folder), TRKR saves there and keeps a recovery
+    // file, reopened at launch so you carry on where you left off. Screenshot runs never write.
+    std::error_code dirError;
+    const bool folderGiven = !arg.empty() && fs::is_directory(arg, dirError);
+    const std::string projectsDir = folderGiven ? fs::absolute(arg, dirError).lexically_normal().string() : (path.empty() ? std::string() : fs::absolute(fs::path(path).parent_path(), dirError).lexically_normal().string());
+    const bool keepRecovery = folderGiven;
+    bool recovered = false;
+    if (keepRecovery) {
+        const fs::path recovery = fs::path(projectsDir) / ".recovery.trkr";
+        Project loaded;
+        if (fs::exists(recovery, dirError) && readProjectFile(recovery.string(), loaded, error)) {
+            project = std::move(loaded); recovered = true;
+            std::ifstream session((fs::path(projectsDir) / ".session").string());
+            std::string savedPath, savedName;
+            std::getline(session, savedPath); std::getline(session, savedName);
+            path = savedPath; name = savedName.empty() ? "New project" : savedName;
+            printf("Carrying on from the last session (%s)\n", name.c_str());
+        }
+    }
+    if (!recovered && !path.empty()) {
         Project loaded;
         if (readProjectFile(path, loaded, error)) { project = std::move(loaded); name = fs::path(path).stem().string(); printf("Project: %s\n", path.c_str()); }
-        else printf("Could not open %s: %s. Starting a new project.\n", path.c_str(), error.c_str());
+        else { printf("Could not open %s: %s. Starting a new project.\n", path.c_str(), error.c_str()); path.clear(); }
     }
     SampleFinder finder;
     if (!path.empty()) finder.addFolder(fs::path(path).parent_path().string());
@@ -2392,6 +2470,16 @@ int main(int argc, char** argv) {
     if (budgetName == "rg40xxv") { engine->budget = rg40xxvBudget(); setRingsModalModes(rg40xxvRingsModes); }
     applyProject(*engine, project, std::move(samples));
     App app(std::move(project), name, std::move(engine));
+    app.projectsDir = folderGiven || shot.empty() ? projectsDir : std::string();   // a screenshot run of a single file never saves
+    app.keepRecovery = keepRecovery;
+    app.projectPath = path;
+    {   // what's saved: the project's file as it is on disk (so a recovered session shows *)
+        Project onDisk; std::string why;
+        app.savedText = !path.empty() && readProjectFile(path, onDisk, why) ? writeProject(onDisk) : writeProject(newProject());
+        app.autosavedText = recovered ? writeProject(app.project) : std::string();
+        app.unsaved = writeProject(app.project) != app.savedText;
+        if (!keepRecovery) app.autosavedText = writeProject(app.project);   // nothing to recover to
+    }
     {
         // The browser's top folder: --samples, else /userdata/samples on the handheld,
         // else ~/Music/SAMPLES_TO_GO on a Mac, else the project's folder.
@@ -2404,6 +2492,7 @@ int main(int argc, char** argv) {
         printf("Samples folder: %s\n", app.samplesRoot.c_str());
     }
     if (!missing.empty()) app.say(std::to_string(missing.size()) + " sample(s) missing; see the log");
+    else if (recovered) app.say("Carrying on where you left off");
 
     std::signal(SIGINT, onSignal);
     std::signal(SIGTERM, onSignal);
@@ -2490,6 +2579,7 @@ int main(int argc, char** argv) {
         }
     }
     printf("Quitting.\n");
+    app.autosave(true);   // the last changes, kept for next time
     SDL_CloseAudioDevice(device);
     for (auto* c : pads) SDL_GameControllerClose(c);
     SDL_DestroyRenderer(renderer);
