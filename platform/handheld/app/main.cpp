@@ -1749,16 +1749,19 @@ public:
         if (before == ScrPattern && screen == ScrInstrument && cell().instrument >= 0) inst = cell().instrument;
     }
     void navigateTo(Btn b) {
-        // Song - Pattern - Instrument - Sound along the main row; Project above Pattern, Mixer
-        // below, and Live below the Mixer.
+        // SELECT+◀▶ steps through the tabs in the order they're shown. SELECT+▲▼ are shortcuts:
+        // Project above Pattern, the Mixer below it, and Live below the Mixer.
+        if (screen == ScrTable) screen = ScrInstrument;   // the table belongs to the Instrument tab
+        if (b == Left || b == Right) {
+            const int n = int(ScrLive) + 1;
+            screen = static_cast<Screen>(std::clamp(int(screen) + (b == Right ? 1 : -1), 0, n - 1));
+            return;
+        }
         if (screen == ScrProject) { if (b == Down) screen = ScrPattern; return; }
         if (screen == ScrMixer) { if (b == Up) screen = ScrPattern; else if (b == Down) screen = ScrLive; return; }
         if (screen == ScrLive) { if (b == Up) screen = ScrMixer; return; }
-        if (screen == ScrTable) screen = ScrInstrument;   // moves on from the Instrument screen
         if (b == Up && screen == ScrPattern) screen = ScrProject;
         else if (b == Down && screen == ScrPattern) screen = ScrMixer;
-        else if (b == Left && screen > ScrSong) screen = static_cast<Screen>(screen - 1);
-        else if (b == Right && screen < ScrSound) screen = static_cast<Screen>(screen + 1);
     }
 
     void handle(Input& in) {
@@ -2773,7 +2776,7 @@ public:
     void drawHelp(Draw& d) {
         drawOverlayBox(d, 24, 24, 592, 432);
         const char* lines[][2] = {
-            {"D-PAD", "move"}, {"SEL + D-PAD", "change screen"}, {"START", "play / stop; cue another"},
+            {"D-PAD", "move"}, {"SEL + D-PAD", "screens: \x03\x01 in tab order"}, {"START", "play / stop; cue another"},
             {"SEL + START", "play the song"}, {"B + START", "play now from this row"}, {"A", "insert last note"},
             {"A + \x03\x01 / \x04\x05", "change by 1 / 10 (octave)"}, {"A + B", "clear (empty step: OFF)"},
             {"B + D-PAD", "jump 16 rows / a track"}, {"X", "hear the note"}, {"Y + D-PAD", "mark a block"},

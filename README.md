@@ -190,7 +190,7 @@ On the Mac, open **Table…** (**Command-T**) for the selected instrument. On th
 
 ### Live effects on the handheld
 
-The **LIVE** screen is below the Mixer (SELECT+▼ from the Mixer). Hold a direction on the D-pad for an effect on the chosen tracks; let go and they're back as they were. The pattern is never changed. **▲ Filter sweep** closes a low-pass over a second and a half and opens again when you let go. **▶ Repeat** loops the last 1/16 note. **▼ Tape stop** slows the tracks to a halt. **◀ Reverb throw** sends them all to the shared reverb, so the tail carries on after you let go. Several can be held together. L1/R1 move between the 16 tracks, X turns one on or off, A chooses only that one, and Y chooses all or none.
+The **LIVE** screen is the last tab (SELECT+▶ steps through the tabs in order; SELECT+▼ from the Mixer also gets there). Hold a direction on the D-pad for an effect on the chosen tracks; let go and they're back as they were. The pattern is never changed. **▲ Filter sweep** closes a low-pass over a second and a half and opens again when you let go. **▶ Repeat** loops the last 1/16 note. **▼ Tape stop** slows the tracks to a halt. **◀ Reverb throw** sends them all to the shared reverb, so the tail carries on after you let go. Several can be held together. L1/R1 move between the 16 tracks, X turns one on or off, A chooses only that one, and Y chooses all or none.
 
 ### Saving on the handheld
 
