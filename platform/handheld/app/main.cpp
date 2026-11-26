@@ -97,6 +97,12 @@ struct Audio {
     // with the audio device locked.
     std::vector<float> preview;
     size_t previewPos = 0;
+    // The sample editor's playback: the instrument's original audio, read in place from
+    // playFrame up to playEnd. playFrame is the playhead (-1 when stopped). playSource and
+    // playEnd change only with the device locked; playFrame is read by the screen.
+    std::shared_ptr<const std::vector<float>> playSource;
+    int playEnd = 0;
+    std::atomic<int> playFrame{-1};
 };
 
 void audioCallback(void* user, Uint8* stream, int bytes) {
@@ -108,6 +114,16 @@ void audioCallback(void* user, Uint8* stream, int bytes) {
     for (unsigned i = 0; i < frames && a->previewPos + 1 < a->preview.size(); i++, a->previewPos += 2) {
         out[i * 2] = std::tanh(out[i * 2] + .8f * a->preview[a->previewPos]);
         out[i * 2 + 1] = std::tanh(out[i * 2 + 1] + .8f * a->preview[a->previewPos + 1]);
+    }
+    int pf = a->playFrame.load(std::memory_order_relaxed);
+    if (pf >= 0 && a->playSource) {
+        const std::vector<float>& src = *a->playSource;
+        const int end = std::min(a->playEnd, int(src.size() / 2));
+        for (unsigned i = 0; i < frames && pf < end; i++, pf++) {
+            out[i * 2] = std::tanh(out[i * 2] + .8f * src[size_t(pf) * 2]);
+            out[i * 2 + 1] = std::tanh(out[i * 2 + 1] + .8f * src[size_t(pf) * 2 + 1]);
+        }
+        a->playFrame.store(pf >= end ? -1 : pf, std::memory_order_relaxed);
     }
     double spent = double(SDL_GetPerformanceCounter() - start) / double(SDL_GetPerformanceFrequency());
     float load = float(spent / (frames / Rate)), seen = a->worst.load();
@@ -175,6 +191,18 @@ public:
     InstrumentSpec backupSpec;
     Sample backupSample;
     int backupPreset = -1;
+
+    // Sample editor (the Sound screen for a sample instrument)
+    enum SampleRow { RChops, RAuto, RStart, REnd, RFadeIn, RFadeOut, RReverse, RNormalise, RTune, RFine, RToPattern, SampleRows };
+    int sampleRow = 0, selectedMarker = -1;   // marker: index into the chops; -1 is the start
+    int viewStart = 0, viewEnd = 0, editorSlot = -1;
+    bool autoTransients = false;
+    int autoCount = 8, autoSensitivity = 50;
+    std::vector<SampleEdit> undoEdits;
+    bool editPending = false;   // a trim, fade, reverse or normalise waiting to be rendered
+    Uint32 editChangedAt = 0;
+    bool aInSampleEditor = false;   // A went down here: letting go without a direction acts on the row
+    int latencyFrames = 256;   // the audio buffer: R1 chops where you heard it, not where the playhead is now
 
     // Sample browser, opened from the Instrument screen
     struct Entry { std::string name, path; bool dir = false, wav = false; std::string meta; };
@@ -498,7 +526,7 @@ public:
             switch (items[size_t(std::clamp(chooserItem, 0, n - 1))]) {
             case CEdit:
                 if (spec().isSynth()) { screen = ScrSound; synthRow = 0; }
-                else { instList = false; auto f = instFields(); for (size_t i = 0; i < f.size(); i++) if (f[i] == ISound) instRow = int(i); }
+                else { screen = ScrSound; sampleRow = RChops; }   // the sample editor
                 break;
             case CSample: browseFromChooser = true; openBrowser(); if (!browsing) chooserOpen = true; break;
             case CPlaits: choosePreset(PlaitsEngine); break;
@@ -731,6 +759,12 @@ public:
     }
     void synthButton(Btn b, Input& in) {
         if (presetOpen) { presetButton(b, in); return; }
+        const InstrumentSpec& here = spec();
+        if (!here.isSynth() && (!here.path.empty() || here.demo >= 0)) {
+            if (b == X && in.held(Y)) { pasteInstrument(); return; }
+            sampleButton(b, in);
+            return;
+        }
         if (b == L1 || b == R1) { stopHeld(); inst = std::clamp(inst + (b == L1 ? -1 : 1), 0, Instruments - 1); return; }
         if (!spec().isSynth()) { if (b == X && in.held(Y)) pasteInstrument(); return; }
         auto fields = synthFields();
@@ -752,6 +786,230 @@ public:
             else if (synthHeld) stopHeld();
             else startHeld();
             break;
+        default: break;
+        }
+    }
+
+    // ---- sample editor ----
+    // The original audio the chops and trims refer to, shared with the engine (made once).
+    std::shared_ptr<const std::vector<float>> sampleSourceOf(int i) {
+        Sample& engineSample = engine->samples[size_t(i)];
+        if (!engineSample.original && !engineSample.pcm.empty()) {
+            auto copy = std::make_shared<const std::vector<float>>(engineSample.pcm);
+            withAudioPaused([&] { engineSample.original = copy; });
+        }
+        return engineSample.original;
+    }
+    int sourceFrames() { auto src = sampleSourceOf(inst); return src ? int(src->size() / 2) : 0; }
+    int trimEnd() { const SampleEdit& e = spec().edit; return e.end < 0 ? sourceFrames() : e.end; }
+    // Where marker m sits (-1: the trimmed start).
+    int markerFrame(int m) { const SampleEdit& e = spec().edit; return m < 0 ? e.start : e.chops[size_t(m)]; }
+    int markerEnd(int m) { const SampleEdit& e = spec().edit; return m + 1 < int(e.chops.size()) ? e.chops[size_t(m + 1)] : trimEnd(); }
+    void openSampleEditor() {
+        if (editorSlot == inst) return;
+        editorSlot = inst; selectedMarker = -1; undoEdits.clear(); sampleRow = 0;
+        viewStart = 0; viewEnd = std::max(1, sourceFrames());
+    }
+    void keepMarkerInView() {
+        int f = markerFrame(selectedMarker), span = viewEnd - viewStart;
+        if (f < viewStart || f >= viewEnd) { viewStart = std::clamp(f - span / 2, 0, std::max(0, sourceFrames() - span)); viewEnd = viewStart + span; }
+    }
+    void pushUndo() { undoEdits.push_back(spec().edit); if (undoEdits.size() > 64) undoEdits.erase(undoEdits.begin()); }
+
+    // Chop changes are cheap: the audio stays, only the slices are rebuilt.
+    void applyChops() {
+        auto src = sampleSourceOf(inst);
+        if (!src) return;
+        InstrumentSpec& sp = spec();
+        constrainChops(sp.edit, int(src->size() / 2));
+        Sample shape;
+        shape.original = src; shape.edit = sp.edit;
+        buildSampleSlices(shape);
+        const bool firstChops = !sp.edit.chops.empty() && !sp.sliceKeys && engine->samples[size_t(inst)].edit.chops.empty();
+        if (firstChops) sp.sliceKeys = true;   // chopping is nearly always for playing slices
+        withAudioPaused([&] {
+            Sample& es = engine->samples[size_t(inst)];
+            es.edit.chops = sp.edit.chops; es.slices = std::move(shape.slices); es.sliceKeys = sp.sliceKeys;
+        });
+        if (firstChops) say("Notes now choose slices: C-4 plays #01");
+    }
+    // Trim, fades, reverse and normalise re-render the sample: done a moment after the last change.
+    void markEdited() { editPending = true; editChangedAt = SDL_GetTicks(); }
+    void applyEdit() {
+        editPending = false;
+        Sample prepared;
+        if (!prepareSampleEdit(engine->samples[size_t(inst)], spec().edit, prepared)) { say("That edit doesn't fit this sample"); return; }
+        prepared.sliceKeys = spec().sliceKeys; prepared.tune = spec().tune; prepared.fine = spec().fine;
+        withAudioPaused([&] { engine->resetVoices(); engine->samples[size_t(inst)] = std::move(prepared); });
+    }
+    void undoEdit() {
+        if (undoEdits.empty()) { say("Nothing to undo"); return; }
+        spec().edit = undoEdits.back(); undoEdits.pop_back();
+        selectedMarker = std::min(selectedMarker, int(spec().edit.chops.size()) - 1);
+        applyEdit(); say("Undone");
+    }
+
+    // Playback with a playhead: from the selected marker to the trimmed end, or just one slice.
+    bool sampleIsPlaying() const { return audio && audio->playFrame.load() >= 0; }
+    void playFrom(int from, int to) {
+        auto src = sampleSourceOf(inst);
+        if (!audio || !src) return;
+        stopPreview();
+        withAudioPaused([&] { audio->playSource = src; audio->playEnd = to; audio->playFrame.store(from); });
+    }
+    void stopPlaying() { if (audio && audio->playFrame.load() >= 0) withAudioPaused([&] { audio->playFrame.store(-1); }); }
+
+    void chopAt(int frame) {
+        auto src = sampleSourceOf(inst);
+        SampleEdit& e = spec().edit;
+        if (!src) return;
+        if (int(e.chops.size()) >= MaxChops) { say("That's the most chops a sample can have (63)"); return; }
+        frame = snapToZero(*src, frame);
+        if (frame <= e.start + 48 || frame >= trimEnd() - 48) return;
+        for (int c : e.chops) if (std::abs(c - frame) < 48) return;   // already one there
+        pushUndo();
+        e.chops.insert(std::upper_bound(e.chops.begin(), e.chops.end(), frame), frame);
+        selectedMarker = int(std::find(e.chops.begin(), e.chops.end(), frame) - e.chops.begin());
+        applyChops();
+    }
+    // R1: while it plays, chop where you heard it; stopped, cut the selected slice in half.
+    void pressChop() {
+        if (sampleIsPlaying()) chopAt(audio->playFrame.load() - latencyFrames);
+        else chopAt((markerFrame(selectedMarker) + markerEnd(selectedMarker)) / 2);
+    }
+    void removeMarker() {
+        SampleEdit& e = spec().edit;
+        if (selectedMarker < 0 || e.chops.empty()) { say("Pick a chop with L2/R2 to remove it"); return; }
+        pushUndo();
+        e.chops.erase(e.chops.begin() + selectedMarker);
+        selectedMarker = std::min(selectedMarker, int(e.chops.size()) - 1);
+        applyChops();
+    }
+    void nudgeMarker(int frames) {
+        SampleEdit& e = spec().edit;
+        if (selectedMarker < 0) { say("The start moves with TRIM START"); return; }
+        int lo = selectedMarker ? e.chops[size_t(selectedMarker - 1)] : e.start, hi = markerEnd(selectedMarker);
+        int to = std::clamp(e.chops[size_t(selectedMarker)] + frames, lo + 1, hi - 1);
+        if (to == e.chops[size_t(selectedMarker)]) return;
+        if (undoEdits.empty() || undoEdits.back().chops != e.chops) pushUndo();
+        e.chops[size_t(selectedMarker)] = to;
+        keepMarkerInView();
+        applyChops();
+    }
+    void zoom(int dir) {
+        int frames = sourceFrames(), span = viewEnd - viewStart;
+        int centre = sampleIsPlaying() ? audio->playFrame.load() : markerFrame(selectedMarker);
+        span = std::clamp(dir > 0 ? span / 2 : span * 2, 600, std::max(600, frames));
+        viewStart = std::clamp(centre - span / 2, 0, std::max(0, frames - span));
+        viewEnd = std::min(frames, viewStart + span);
+    }
+    void autoChop() {
+        auto src = sampleSourceOf(inst);
+        if (!src) return;
+        SampleEdit next = spec().edit;
+        if (autoTransients) {
+            next.chops = findTransients(*src, next.start, trimEnd(), autoSensitivity);
+            if (next.chops.empty()) { say("No transients found: try a higher sensitivity"); return; }
+        } else if (!setEvenChops(next, int(src->size() / 2), autoCount)) { say("Too short to cut into " + std::to_string(autoCount)); return; }
+        pushUndo();
+        spec().edit.chops = next.chops;
+        selectedMarker = -1;
+        applyChops();
+        say(std::to_string(spec().edit.chops.size() + 1) + " slices");
+    }
+    // Write each slice on its own step of this pattern's current column, evenly spaced.
+    void slicesToPattern() {
+        InstrumentSpec& sp = spec();
+        const int count = sp.edit.chops.empty() ? 1 : int(sp.edit.chops.size()) + 1, len = length();
+        if (!sp.sliceKeys) { sp.sliceKeys = true; withAudioPaused([&] { engine->samples[size_t(inst)].sliceKeys = true; }); }
+        const int step = std::max(1, len / count), written = std::min(count, len);
+        for (int r = 0; r < len; r++) { cellAt(pattern(), r, lanes[size_t(lane)]) = Cell{}; sendCell(r, lane); }
+        for (int i = 0; i < written; i++) {
+            Cell& c = cellAt(pattern(), i * step, lanes[size_t(lane)]);
+            c = Cell{SliceBaseNote + i, 100, inst, NoEffect, 0};
+            sendCell(i * step, lane);
+        }
+        lastSlice[size_t(inst)] = written - 1;
+        say("#01-#" + two(written) + " on pattern " + two(pat + 1) + ", track " + two(lanes[size_t(lane)].track + 1) + (step > 1 ? ", every " + std::to_string(step) + " rows" : ""));
+    }
+
+    void editSampleRow(int dx, int dy) {
+        InstrumentSpec& sp = spec();
+        SampleEdit& e = sp.edit;
+        const int frames = sourceFrames(), fine = std::max(1, (viewEnd - viewStart) / 600);
+        switch (SampleRow(sampleRow)) {
+        case RChops: nudgeMarker(dx ? dx * fine : -dy * fine * 10); break;
+        case RAuto:
+            if (dy) autoTransients = !autoTransients;
+            else if (autoTransients) autoSensitivity = std::clamp(autoSensitivity + dx * 5, 0, 100);
+            else { static const int counts[] = {2, 4, 8, 16, 32, 64}; int i = 0; while (i < 5 && counts[i] < autoCount) i++; autoCount = counts[std::clamp(i + dx, 0, 5)]; }
+            break;
+        case RStart: case REnd: {
+            if (undoEdits.empty() || undoEdits.back() != e) pushUndo();
+            const int delta = dx ? dx * fine : -dy * fine * 10;
+            if (sampleRow == RStart) e.start = std::clamp(e.start + delta, 0, trimEnd() - 48);
+            else { int end = std::clamp(trimEnd() + delta, e.start + 48, frames); e.end = end >= frames ? -1 : end; }
+            constrainChops(e, frames);
+            selectedMarker = std::min(selectedMarker, int(e.chops.size()) - 1);
+            markEdited();
+            break;
+        }
+        case RFadeIn: case RFadeOut: {
+            if (undoEdits.empty() || undoEdits.back() != e) pushUndo();
+            int& fade = sampleRow == RFadeIn ? e.fadeIn : e.fadeOut;
+            fade = std::clamp(fade + (dx ? dx * 48 : -dy * 480), 0, std::max(0, trimEnd() - e.start - 1));   // 1 ms, 10 ms
+            markEdited();
+            break;
+        }
+        case RReverse: pushUndo(); e.reverse = !e.reverse; markEdited(); break;
+        case RNormalise: pushUndo(); e.normalize = !e.normalize; markEdited(); break;
+        case RTune:
+            sp.tune = std::clamp(sp.tune + (dx ? dx : -dy * 12), -MaxTune, MaxTune);
+            withAudioPaused([&] { engine->samples[size_t(inst)].tune = sp.tune; });
+            break;
+        case RFine:
+            sp.fine = std::clamp(sp.fine + (dx ? dx : -dy * 10), -MaxFine, MaxFine);
+            withAudioPaused([&] { engine->samples[size_t(inst)].fine = sp.fine; });
+            break;
+        default: break;
+        }
+    }
+    // A tapped (let go without a direction): the row's action.
+    void sampleTapA() {
+        switch (SampleRow(sampleRow)) {
+        case RAuto: autoChop(); break;
+        case RReverse: case RNormalise: editSampleRow(1, 0); break;
+        case RToPattern: slicesToPattern(); break;
+        default: break;
+        }
+    }
+    void sampleButton(Btn b, Input& in) {
+        if (b == L1 && in.held(B)) return;
+        const int dx = b == Left ? -1 : b == Right ? 1 : 0, dy = b == Up ? -1 : b == Down ? 1 : 0;
+        if (dx || dy) {
+            if (in.held(A)) editSampleRow(dx, dy);
+            else if (in.held(B)) {   // B + D-pad: zoom and scroll the waveform
+                if (dy) zoom(-dy);
+                else { int span = viewEnd - viewStart, frames = sourceFrames(); viewStart = std::clamp(viewStart + dx * span / 4, 0, std::max(0, frames - span)); viewEnd = viewStart + span; }
+            } else if (dy) sampleRow = std::clamp(sampleRow + dy, 0, SampleRows - 1);
+            return;
+        }
+        switch (b) {
+        case A: if (in.held(B)) undoEdit(); break;
+        case X:
+            if (sampleIsPlaying()) stopPlaying();
+            else playFrom(markerFrame(selectedMarker), trimEnd());
+            break;
+        case Y: playFrom(markerFrame(selectedMarker), markerEnd(selectedMarker)); break;   // just this slice
+        case R1: pressChop(); break;
+        case L1: removeMarker(); break;
+        case L2: case R2: {
+            int count = int(spec().edit.chops.size());
+            selectedMarker = std::clamp(selectedMarker + (b == R2 ? 1 : -1), -1, count - 1);
+            keepMarkerInView();
+            if (sampleRow != RChops) sampleRow = RChops;
+            break;
+        }
         default: break;
         }
     }
@@ -915,7 +1173,7 @@ public:
         Screen before = screen;
         navigateTo(b);
         if (before != screen && browsing) { stopPreview(); browsing = false; }
-        if (before == ScrSound && screen != ScrSound) { stopHeld(); presetOpen = false; presetsFromChooser = false; }
+        if (before == ScrSound && screen != ScrSound) { stopHeld(); stopPlaying(); if (editPending) applyEdit(); presetOpen = false; presetsFromChooser = false; }
         if (before != screen) { chooserOpen = false; browseFromChooser = false; }
         // Arriving from Pattern opens the instrument under the cursor.
         if (before == ScrPattern && screen == ScrInstrument && cell().instrument >= 0) inst = cell().instrument;
@@ -934,7 +1192,8 @@ public:
         for (Btn b : in.pressed()) {
             // Any other button while A or B is held makes it a combination, not a tap.
             if (b != B && in.held(B)) bUsed = true;
-            if (b == A) { aUsed = false; aOpensPresets = onPresetRow(); } else if (in.held(A)) aUsed = true;
+            if (b == A) { aUsed = false; aOpensPresets = onPresetRow(); aInSampleEditor = screen == ScrSound && !presetOpen && !menuOpen && !helpOpen && !spec().isSynth() && !in.held(B) && !in.held(Y); }
+            else if (in.held(A)) aUsed = true;
             // A then B clears too, as B then A does (on Pattern, and resets in the Synth editor).
             if (b == B && in.held(A) && !menuOpen && !helpOpen && (screen == ScrPattern || (screen == ScrSound && !presetOpen))) {
                 bUsed = true;
@@ -960,8 +1219,12 @@ public:
             if (b == B) { if (!bUsed && !in.held(Select)) back(); bUsed = false; }
             // A tapped on its own on PRESET opens the list (held, A + D-pad steps presets).
             if (b == A && !aUsed && aOpensPresets && onPresetRow()) openPresets();
+            if (b == A && !aUsed && aInSampleEditor && screen == ScrSound && !spec().isSynth()) sampleTapA();
+            if (b == A) aInSampleEditor = false;
             if (b == A) aOpensPresets = false;
         }
+        // A trim or fade is rendered once the buttons have rested a moment.
+        if (editPending && SDL_TICKS_PASSED(SDL_GetTicks(), editChangedAt + 200)) applyEdit();
         // Holding B closes the sample picker or the preset list from anywhere in it.
         if ((browsing || presetOpen) && in.held(B) && !bUsed && in.heldFor(B) > 450) {
             bUsed = true;
@@ -992,7 +1255,7 @@ public:
         }
         if (screen == ScrSound) {
             if (presetOpen) { closePresets(true); return; }
-            stopHeld();
+            stopHeld(); stopPlaying(); if (editPending) applyEdit();
             screen = ScrInstrument;
             instList = true;
         }
@@ -1398,6 +1661,117 @@ public:
         else drawHints(d, {{"A+\x03\x01/\x04\x05", "1/10"}, {"X", synthHeld ? "stop" : "play"}, {"B+A", "reset"}, {"B", "back"}});
     }
 
+    static std::string seconds(int frames) { char b[16]; snprintf(b, sizeof b, "%.3f s", frames / Rate); return b; }
+    static std::string millis(int frames) { return std::to_string(int(std::lround(frames * 1000.0 / Rate))) + " ms"; }
+
+    void drawSampleEditor(Draw& d) {
+        const InstrumentSpec& sp = spec();
+        if (sp.path.empty() && sp.demo < 0) {
+            d.textAt(40, 150, two(inst + 1) + " \x06 Empty", pal::amber);
+            d.textAt(40, 186, "No sample here yet.", pal::soft);
+            d.textAt(40, 222, "Press A on it in the Instrument list.", pal::dim);
+            drawInfo(d, "");
+            drawHints(d, {{"SEL+\x03", "instrument screen"}, {"B", "back"}});
+            return;
+        }
+        openSampleEditor();
+        auto src = sampleSourceOf(inst);
+        const int frames = src ? int(src->size() / 2) : 0;
+        if (viewEnd <= viewStart || viewEnd > frames) { viewStart = 0; viewEnd = std::max(1, frames); }
+        const SampleEdit& e = sp.edit;
+        const int slices = e.chops.empty() ? 1 : int(e.chops.size()) + 1, end = e.end < 0 ? frames : e.end;
+        const int top = CellH * 2 + 4;
+        d.textAt(8, top, fit(two(inst + 1) + " \x06 " + instrumentName(inst), 32), pal::amber);
+        std::string right = std::to_string(slices) + (slices == 1 ? " SLICE" : " SLICES") + (sp.sliceKeys ? " \x06 ON KEYS" : "");
+        d.textAt(ScreenW - 8 - int(right.size()) * CellW, top, right, sp.sliceKeys ? pal::gold : pal::dim);
+
+        // The waveform: min and max per column, brighter inside the trim.
+        const int wx = 8, wy = top + CellH + 6, ww = ScreenW - 16, wh = 110, mid = wy + wh / 2, span = viewEnd - viewStart;
+        d.fill(wx, wy, ww, wh, pal::panel);
+        auto xOf = [&](int f) { return wx + int((long long)(f - viewStart) * ww / std::max(1, span)); };
+        if (src) {
+            const std::vector<float>& pcm = *src;
+            for (int px = 0; px < ww; px++) {
+                int f0 = viewStart + int((long long)px * span / ww), f1 = std::max(f0 + 1, viewStart + int((long long)(px + 1) * span / ww));
+                f1 = std::min(f1, frames);
+                float lo = 0, hi = 0;
+                const int stride = std::max(1, (f1 - f0) / 48);
+                for (int f = f0; f < f1; f += stride) { float m = .5f * (pcm[size_t(f) * 2] + pcm[size_t(f) * 2 + 1]); lo = std::min(lo, m); hi = std::max(hi, m); }
+                const bool kept = f0 >= e.start && f0 < end;
+                int y0 = mid - int(hi * (wh / 2 - 2)), y1 = mid - int(lo * (wh / 2 - 2));
+                d.fill(wx + px, y0, 1, std::max(1, y1 - y0), kept ? pal::blue : pal::key);
+            }
+        }
+        // Trim edges, chops (numbered by the slice they start), and the playhead.
+        // Lines first, then the numbers over them, only where they fit (zoom in on a busy break to read them all).
+        struct Label { int x; ui::Colour c; std::string text; bool always; };
+        std::vector<Label> labels;
+        auto marker = [&](int f, ui::Colour c, const std::string& label, bool always = false) {
+            if (f < viewStart || f > viewEnd) return;
+            int x = std::min(xOf(f), wx + ww - 2);
+            d.fill(x, wy, 2, wh, c);
+            if (!label.empty()) labels.push_back({x + 2, c, label, always});
+        };
+        marker(e.start, selectedMarker == -1 ? pal::amber : pal::dim, "01");
+        for (size_t i = 0; i < e.chops.size(); i++) marker(e.chops[i], int(i) == selectedMarker ? pal::amber : pal::gold, two(int(i) + 2));
+        if (selectedMarker >= 0) marker(e.chops[size_t(selectedMarker)], pal::amber, two(selectedMarker + 2), true);   // the picked one always labelled
+        int labelsEnd = 0;
+        for (const Label& l : labels) {
+            const int w = int(l.text.size()) * CellW;
+            if (l.x + w >= wx + ww || (!l.always && l.x < labelsEnd)) continue;
+            d.textOn(l.x, wy + 1, l.text, pal::bg, l.c);
+            if (!l.always) labelsEnd = l.x + w + 2;
+        }
+        if (end < frames) marker(end, pal::dim, "");
+        const int head = audio ? audio->playFrame.load() : -1;
+        if (head >= 0) marker(head, pal::green, "");
+        std::string zoomText = span >= frames ? "WHOLE SAMPLE" : "ZOOM x" + std::to_string(std::max(1, frames / std::max(1, span)));
+        d.textAt(wx, wy + wh + 2, seconds(viewStart), pal::faint);
+        d.textAt(wx + (ww - int(zoomText.size()) * CellW) / 2, wy + wh + 2, zoomText, pal::faint);
+        d.textAt(wx + ww - 9 * CellW, wy + wh + 2, seconds(viewEnd), pal::faint);
+
+        // The rows.
+        int y = wy + wh + CellH + 6;
+        std::string help;
+        for (int r = 0; r < SampleRows; r++) {
+            std::string label, value;
+            switch (SampleRow(r)) {
+            case RChops:
+                label = "CHOPS";
+                value = selectedMarker < 0 ? "#01 FROM THE START" : "#" + two(selectedMarker + 2) + " AT " + seconds(e.chops[size_t(selectedMarker)]);
+                help = "R1 chops as X plays \x06 L2/R2 pick \x06 A+\x03\x01 moves";
+                break;
+            case RAuto:
+                label = "AUTO";
+                value = autoTransients ? "TRANSIENTS \x06 SENSITIVITY " + std::to_string(autoSensitivity) : "EQUAL \x06 " + std::to_string(autoCount) + " PARTS";
+                help = "A chops it \x06 A+\x03\x01 " + std::string(autoTransients ? "sensitivity" : "how many") + " \x06 A+\x04\x05 equal or transients";
+                break;
+            case RStart: label = "START"; value = seconds(e.start); help = "Trim the start \x06 A+\x03\x01 fine, A+\x04\x05 coarse (zoom for finer)"; break;
+            case REnd: label = "END"; value = seconds(end); help = "Trim the end \x06 A+\x03\x01 fine, A+\x04\x05 coarse (zoom for finer)"; break;
+            case RFadeIn: label = "FADE IN"; value = millis(e.fadeIn); help = "Each slice fades in \x06 A+\x03\x01 1 ms, A+\x04\x05 10 ms"; break;
+            case RFadeOut: label = "FADE OUT"; value = millis(e.fadeOut); help = "Each slice fades out \x06 A+\x03\x01 1 ms, A+\x04\x05 10 ms"; break;
+            case RReverse: label = "REVERSE"; value = e.reverse ? "ON" : "OFF"; help = "Plays the sample, and each slice, backwards"; break;
+            case RNormalise: label = "NORMALISE"; value = e.normalize ? "ON" : "OFF"; help = "Brings each slice up to -1 dB"; break;
+            case RTune: label = "TUNE"; value = sp.tune ? signedTwo(sp.tune) + " semitones" : "0"; help = "The whole sample \x06 A+\x04\x05 an octave"; break;
+            case RFine: label = "FINE"; value = sp.fine ? signedTwo(sp.fine) + " cents" : "0"; help = "Fine tuning, in hundredths of a semitone"; break;
+            case RToPattern:
+                label = "TO PATTERN";
+                value = "#01-#" + two(std::min(slices, length())) + " ON TRACK " + two(lanes[size_t(lane)].track + 1);
+                help = "A writes them to pattern " + two(pat + 1) + ", clearing that column";
+                break;
+            default: break;
+            }
+            const bool cur = r == sampleRow;
+            if (cur) d.textOn(12, y, " " + label + " ", pal::bg, pal::amber); else d.textAt(16, y, label, pal::dim);
+            d.textAt(16 + 12 * CellW, y, fit(value, 38), cur ? pal::text : pal::soft);
+            if (cur) helpText = help;
+            y += CellH;
+        }
+        drawInfo(d, editPending ? "Updating..." : helpText);
+        if (sampleRow == RChops) drawHints(d, {{"X", sampleIsPlaying() ? "stop" : "play"}, {"R1", "chop"}, {"L1", "remove"}, {"L2/R2", "pick"}, {"Y", "slice"}});
+        else drawHints(d, {{"A+\x03\x01", "change"}, {"A", "do it"}, {"B+A", "undo"}, {"B+\x04\x05", "zoom"}, {"B", "back"}});
+    }
+
     void drawPresets(Draw& d) {
         const int top = CellH * 2;
         const SynthPatch& p = spec().synth;
@@ -1447,7 +1821,7 @@ public:
             if (cur) d.fill(x + 8, ry - 4, w - 16, CellH + 8, pal::amber);
             const char* label = ""; const char* what = "";
             switch (items[i]) {
-            case CEdit: label = "Edit"; what = synth ? "open the Synth editor" : "its settings"; break;
+            case CEdit: label = "Edit"; what = synth ? "open the Synth editor" : "trim and chop it"; break;
             case CSample: label = "Sample..."; what = slotUsed() ? "replace with a sample" : "browse your samples"; break;
             case CPlaits: label = "Plaits..."; what = "pick a preset"; break;
             case CBraids: label = "Braids..."; what = "pick a preset"; break;
@@ -1508,7 +1882,7 @@ public:
         case ScrPattern: drawPattern(d); break;
         case ScrSong: drawPlaceholder(d, "SONG", "The order of patterns, up to 128 entries."); break;
         case ScrInstrument: drawInstrument(d); if (chooserOpen) drawChooser(d); break;
-        case ScrSound: if (presetOpen) drawPresets(d); else drawSynth(d); break;
+        case ScrSound: if (presetOpen) drawPresets(d); else if (spec().isSynth()) drawSynth(d); else drawSampleEditor(d); break;
         case ScrMixer: drawPlaceholder(d, "MIXER", "16 tracks: level, pan, mute, solo."); break;
         case ScrProject: drawPlaceholder(d, "PROJECT", "Tempo, swing, delay, files."); break;
         }
@@ -1599,6 +1973,7 @@ int main(int argc, char** argv) {
     if (!device && getenv("AUDIODEV")) { printf("Output %s could not be opened; trying the default.\n", getenv("AUDIODEV")); unsetenv("AUDIODEV"); device = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0); }
     if (!device) { printf("No audio device: %s\n", SDL_GetError()); SDL_Quit(); return 1; }
     app.device = device;
+    app.latencyFrames = have.samples;
     printf("Audio: %d Hz, %d-frame buffer, output %s\n", have.freq, have.samples, getenv("AUDIODEV") ? getenv("AUDIODEV") : "default");
 
     SDL_Window* win = SDL_CreateWindow("OCKM TRKR", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, ScreenW * zoom, ScreenH * zoom, SDL_WINDOW_SHOWN);

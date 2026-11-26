@@ -99,6 +99,70 @@ inline void buildSampleSlices(Sample& sample){
         sample.slices.push_back({a,b,fadeIn,fadeOut,gain,sample.edit.reverse});
     }
 }
+// The nearest zero crossing (left + right changing sign) within `radius` frames, so a
+// chop doesn't click; the frame itself if there isn't one.
+inline int snapToZero(const std::vector<float>& source,int frame,int radius=96){
+    const int frames=int(source.size()/2);
+    if(frames<2)return frame;
+    frame=std::clamp(frame,0,frames-1);
+    auto mono=[&](int f){return source[size_t(f)*2]+source[size_t(f)*2+1];};
+    for(int d=0;d<=radius;d++)
+        for(int f:{frame-d,frame+d})
+            if(f>0&&f<frames&&((mono(f-1)<=0&&mono(f)>0)||(mono(f-1)>=0&&mono(f)<0)))return f;
+    return frame;
+}
+// Where the level jumps, for chopping by transients: chop markers between `start` and
+// `end`. The level is measured on a high-passed copy (the first difference) in 1024-frame
+// windows every 256, so a kick's low boom doesn't ripple into false hits. Sensitivity
+// 0..100: higher finds smaller jumps. Markers are at least 80 ms apart, the strongest kept
+// if there are more than `most`, each snapped to a zero crossing.
+inline std::vector<int> findTransients(const std::vector<float>& source,int start,int end,int sensitivity,int most=MaxChops){
+    constexpr int hop=256,window=1024;
+    const int frames=int(source.size()/2);
+    end=std::clamp(end<0?frames:end,0,frames);start=std::clamp(start,0,end);
+    const int hops=(end-start-window)/hop;
+    if(hops<6)return {};
+    std::vector<float> level(static_cast<size_t>(hops));
+    float previous=.5f*(source[size_t(start)*2]+source[size_t(start)*2+1]);
+    std::vector<float> difference(static_cast<size_t>(end-start));
+    for(int f=start;f<end;f++){float m=.5f*(source[size_t(f)*2]+source[size_t(f)*2+1]);difference[size_t(f-start)]=m-previous;previous=m;}
+    for(int k=0;k<hops;k++){
+        double e=0;
+        for(int f=k*hop;f<k*hop+window;f++)e+=double(difference[size_t(f)])*difference[size_t(f)];
+        level[size_t(k)]=float(10*std::log10(e/window+1e-12));
+    }
+    const float threshold=12.f-9.f*std::clamp(sensitivity,0,100)/100.f;   // dB rise: 12 (only big hits) to 3
+    const int gap=int(.080*48000/hop)+1;
+    struct Hit{int frame;float rise;};
+    std::vector<Hit> hits;
+    int last=-gap;
+    for(int k=4;k<hops;k++){
+        // Rise against the quietest of the last four windows, so a slow swell doesn't count.
+        float before=level[size_t(k-4)];for(int j=k-4;j<k;j++)before=std::min(before,level[size_t(j)]);
+        const float rise=level[size_t(k)]-before;
+        if(rise<threshold||level[size_t(k)]<-60.f||k-last<gap)continue;
+        int best=k;for(int j=k+1;j<std::min(hops,k+3);j++)if(level[size_t(j)]>level[size_t(best)])best=j;   // where the rise peaks
+        // The exact attack: the first frame reaching 30% of the jump's peak, then the zero
+        // crossing just before it, so the slice keeps its attack.
+        const int from=std::max(0,(k-1)*hop),to=std::min(int(difference.size()),best*hop+window);
+        float peak=0;for(int f=from;f<to;f++)peak=std::max(peak,std::fabs(difference[size_t(f)]));
+        int onset=from;while(onset<to&&std::fabs(difference[size_t(onset)])<.3f*peak)onset++;
+        int frame=start+onset;
+        auto mono=[&](int f){return source[size_t(f)*2]+source[size_t(f)*2+1];};
+        for(int f=frame;f>std::max(start+1,frame-96);f--)if((mono(f-1)<=0)!=(mono(f)<=0)){frame=f;break;}
+        last=best;
+        if(frame<=start+hop||frame>=end-hop)continue;   // not right at either end
+        hits.push_back({frame,level[size_t(best)]-before});
+    }
+    if(int(hits.size())>most){
+        std::sort(hits.begin(),hits.end(),[](const Hit& a,const Hit& b){return a.rise>b.rise;});
+        hits.resize(size_t(most));
+    }
+    std::vector<int> markers;for(const Hit& h:hits)markers.push_back(h.frame);
+    std::sort(markers.begin(),markers.end());
+    markers.erase(std::unique(markers.begin(),markers.end()),markers.end());
+    return markers;
+}
 inline bool prepareSampleEdit(const Sample& input,SampleEdit edit,Sample& output){
     if(input.synth)return false;
     std::vector<float> rendered;if(!renderSampleEdit(sampleSource(input),edit,rendered))return false;

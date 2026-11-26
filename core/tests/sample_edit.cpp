@@ -44,5 +44,20 @@ int main(){
     {Sample pitched;pitched.pcm.resize(4000*2);for(int f=0;f<4000;f++)pitched.pcm[f*2]=pitched.pcm[f*2+1]=f<1000?.5f:0.f;
      auto play=[&](int note,int tune){Sample s=pitched;s.tune=tune;chopped.samples[0]=s;chopped.push({Command::Panic});std::vector<float> idle(32*2);chopped.render(idle.data(),32);chopped.push({Command::Edit,0,0,note,127,0,NoEffect,0});chopped.push({Command::Play});std::vector<float> audio(1600*2);chopped.render(audio.data(),1600);chopped.push({Command::Stop});chopped.render(idle.data(),32);return audio;};
      auto c4=play(60,0),c5=play(72,0),tuned=play(60,12);assert(c4[700*2]>.2f&&c5[700*2]==0&&tuned[700*2]==0&&c5[300*2]>.2f);}
+    // Transients: hits are found roughly where they are; a soft hit landing while a loud one
+    // still rings is found only at high sensitivity; markers snap to zero crossings.
+    {std::vector<float> beat(48000*2*2,0.f);
+     auto hit=[&](int at,float gain){for(int f=0;f<6000;f++){float v=gain*std::exp(-f/1500.f)*std::sin(f*.07f);beat[size_t(at+f)*2]=beat[size_t(at+f)*2+1]=v;}};
+     for(int f=0;f<96000;f++){float n=.001f*std::sin(f*.31f);beat[size_t(f)*2]+=n;beat[size_t(f)*2+1]+=n;}
+     hit(0,.9f);hit(24000,.9f);hit(48000,.9f);
+     for(int f=0;f<6000;f++){float v=.12f*std::exp(-f/1500.f)*std::sin(f*.05f);beat[size_t(54000+f)*2]+=v;beat[size_t(54000+f)*2+1]+=v;}   // soft, under the ring
+     hit(72000,.9f);
+     auto all=findTransients(beat,0,-1,90),loud=findTransients(beat,0,-1,10);
+     assert(all.size()==4&&loud.size()==3);   // the first hit is at the very start, so it isn't a chop
+     assert(std::abs(all[0]-24000)<100&&std::abs(all[1]-48000)<100&&std::abs(all[2]-54000)<100&&std::abs(all[3]-72000)<100);   // within 2 ms
+     for(int m:all){float a=beat[size_t(m-1)*2]+beat[size_t(m-1)*2+1],b=beat[size_t(m)*2]+beat[size_t(m)*2+1];assert((a<=0)!=(b<=0)||a==b);}
+     for(int m:all)assert(m<=24000+100||m>=48000-100);   // at or before each attack, never well after
+     assert(findTransients(beat,0,-1,90,2).size()==2);
+     assert(snapToZero(beat,24010)!=24010||beat[24010*2]==0);}
     std::cout<<"PASS: exact stereo trim/reverse/fades, linked -1 dB normalization, silence/tiny samples, idempotent edits/reset, source immutability, bounds and edited audio playback/offset, even chops, slices on keys (C-4 = slice 1, missing slices silent), per-slice reverse/trim/normalise, TUNE and K, and #01 as the whole unchopped sample\n";
 }
