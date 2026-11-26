@@ -103,7 +103,9 @@ public:
     // Whether a held modifier has been used in a combination, so its release isn't a tap.
     bool selectUsed = false, bUsed = false;
     SDL_AudioDeviceID device = 0;
-    Uint32 lastMove = 0;   // the view follows the playhead 3 s after the last cursor move or edit
+    // While playing, the view pages with the playhead until the cursor is used;
+    // then it stays with the cursor until Select + A turns following back on.
+    bool follow = false;
 
     static constexpr int VisibleRows = 16, VisibleLanes = 3, LaneW = 16, GridX = 40, GridY = 72;
 
@@ -221,9 +223,9 @@ public:
     // pattern while playing, cue it to take over at the end of the current one.
     // Select + Start plays the song; B + Start switches now, from the cursor's row.
     void startPressed(bool song, bool now) {
-        if (song) { engine->push({Command::PlaySong, 0, 0}); say("Song"); return; }
-        if (now) { engine->push({Command::Play, row, pat}); lastMove = 0; return; }
-        if (!engine->playing) { engine->push({Command::Play, 0, pat}); lastMove = 0; return; }
+        if (song) { engine->push({Command::PlaySong, 0, 0}); follow = true; say("Song"); return; }
+        if (now) { engine->push({Command::Play, row, pat}); follow = false; return; }
+        if (!engine->playing) { engine->push({Command::Play, 0, pat}); follow = true; return; }
         int playing = engine->playingPattern, cued = engine->cuedPattern;
         if (playing == pat) {
             if (cued >= 0) { engine->push({Command::Cue, 0, -1}); say("Cue cancelled; pattern " + two(pat + 1) + " keeps playing"); }
@@ -253,6 +255,7 @@ public:
             if (b == Menu) { menuOpen = true; menuItem = 0; continue; }
             bool dir = b == Up || b == Down || b == Left || b == Right;
             if (dir && in.held(Select)) { navigate(b); selectUsed = true; continue; }
+            if (b == A && in.held(Select)) { follow = true; selectUsed = true; say("Following the playhead"); continue; }
             if (b == Start) {
                 if (in.held(Select)) { startPressed(true, false); selectUsed = true; }
                 else if (in.held(B)) { startPressed(false, true); bUsed = true; }
@@ -268,7 +271,7 @@ public:
     }
 
     void patternButton(Btn b, Input& in) {
-        if (b != L2 && b != R2) lastMove = SDL_GetTicks();
+        if (b != L2 && b != R2 && b != X) follow = false;   // using the cursor keeps the view on it
         int dx = b == Left ? -1 : b == Right ? 1 : 0, dy = b == Up ? -1 : b == Down ? 1 : 0;
         if (dx || dy) {
             if (in.held(A)) adjust(dx, dy);
@@ -394,8 +397,8 @@ public:
     void drawPattern(Draw& d) {
         int len = length();
         bool playingHere = engine->playing && engine->playingPattern == pat;
-        bool follow = playingHere && (lastMove == 0 || SDL_TICKS_PASSED(SDL_GetTicks(), lastMove + 3000));
-        if (follow) topRow = engine->row / VisibleRows * VisibleRows;   // page along with the playhead
+        bool following = playingHere && follow;
+        if (following) topRow = engine->row / VisibleRows * VisibleRows;   // page along with the playhead
         else topRow = std::clamp(topRow, std::max(0, row - VisibleRows + 1), row);
         topRow = std::clamp(topRow, 0, std::max(0, len - VisibleRows));
         firstLane = std::clamp(firstLane, std::max(0, lane - VisibleLanes + 1), lane);
@@ -454,7 +457,9 @@ public:
             d.textAt(6, footY, "PATTERN " + two(pat + 1) + " OF " + std::to_string(project.patterns.size()), pal::faint);
         }
         std::string rows = "ROWS " + two(topRow) + "-" + two(std::min(len, topRow + VisibleRows) - 1) + " OF " + std::to_string(len);
-        d.textAt(ScreenW - 6 - int(rows.size()) * CellW, footY, rows, len > VisibleRows ? pal::soft : pal::faint);
+        int rowsX = ScreenW - 6 - int(rows.size()) * CellW;
+        d.textAt(rowsX, footY, rows, len > VisibleRows ? pal::soft : pal::faint);
+        if (following) d.textOn(rowsX - 8 * CellW, footY, "FOLLOW", pal::bg, pal::green);
 
         std::string info;
         if (selecting) {
@@ -473,6 +478,8 @@ public:
         if (selecting) drawHints(d, {{"Y+A", "copy"}, {"Y+B", "cut"}, {"B+A", "clear"}, {"A+\x03\x01", "transpose"}, {"B", "done"}});
         else if (engine->playing && !playingHere)
             drawHints(d, {{"START", engine->cuedPattern == pat ? "uncue" : "cue next"}, {"B+START", "now"}, {"L2/R2", "pattern"}, {"SEL", "help"}});
+        else if (playingHere && !follow)
+            drawHints(d, {{"A+\x03\x01", "\x0b""1"}, {"A+\x04\x05", "\x0b""10"}, {"B+A", "clear"}, {"X", "hear"}, {"SEL+A", "follow"}});
         else drawHints(d, {{"A+\x03\x01", "\x0b""1"}, {"A+\x04\x05", "\x0b""10"}, {"B+A", "clear"}, {"X", "hear"}, {"Y", "block"}, {"SEL", "help"}});
     }
 
@@ -499,10 +506,10 @@ public:
             {"A + \x03\x01 / \x04\x05", "change by 1 / 10 (octave)"}, {"B + A", "clear (empty note: OFF)"},
             {"B + D-PAD", "jump 16 rows / a track"}, {"X", "hear the note"}, {"Y + D-PAD", "mark a block"},
             {"Y+A Y+B Y+X", "copy, cut, paste"}, {"L1 / R1", "previous / next track"}, {"L2 / R2", "previous / next pattern"},
-            {"MENU", "menu, quit"}};
+            {"SEL + A", "follow the playhead"}, {"MENU", "menu, quit"}};
         d.textAt(44, 36, "BUTTONS", pal::amber);
-        int y = 66;
-        for (auto& l : lines) { d.textAt(44, y, l[0], pal::text); d.textAt(260, y, l[1], pal::dim); y += 24; }
+        int y = 62;
+        for (auto& l : lines) { d.textAt(44, y, l[0], pal::text); d.textAt(260, y, l[1], pal::dim); y += 22; }
         d.textAt(44, 430, "Any button closes this.", pal::faint);
     }
 
