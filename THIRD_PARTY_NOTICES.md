@@ -55,6 +55,7 @@ THE SOFTWARE.
 - Licence: MIT, the same terms as the Braids section above (the eurorack repository's README: "Code (STM32F projects): MIT license"). Individual copyright notices are preserved in every vendored source file.
 - Only the DSP (`rings/dsp/`, without the string-synth "Disastrous Peace" part) and the generated lookup tables (`rings/resources.*`) are included; hardware, bootloader, drivers, firmware UI, settings and the test harness are not.
 - Local change: `rings/dsp/part.h` and `part.cc` add `set_max_modal_resolution()`, an upper limit on the Modal resonator's modes (default: none, so behaviour is unchanged). The handheld sets 28, the count Rings itself gives each note when playing two, to make Modal voices cheaper on the RG40XXV.
+- The Rings reverb (`rings/dsp/fx/reverb.h`) is also used, unchanged, as the shared reverb that every instrument can send to (core/engine/Reverb.cpp).
 - stmlib is not copied again: Rings compiles against the Plaits copy (the same revision), and links the stmlib units and `stmlib::Random` already built for Plaits and Braids.
 - The adapter plays each note on its own Rings Part at polyphony 1, struck by Rings' internal exciter, at 48 kHz in 24-sample blocks. It sums the two outputs to mono, raises the level about 10 dB with a soft knee, and shapes amplitude with OCKM TRKR's ADSR.
 - Model numbers are Rings' own order: modal, sympathetic strings, string, then the bonus FM voice, quantised sympathetic strings and string with reverb.

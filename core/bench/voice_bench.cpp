@@ -36,6 +36,7 @@ namespace {
 
 unsigned bufferFrames = 256;
 double measureSeconds = 1.0, warmSeconds = 0.25;
+bool driveAndEq = false;   // --effects: every voice also through drive (soft) and all three EQ bands, sending to the reverb
 constexpr double Target = 70;   // highest sustained load we'd ship with, in %
 
 enum Kind { SampleVoice, BraidsVoiceKind, PlaitsVoiceKind, RingsVoiceKind };
@@ -86,6 +87,10 @@ std::unique_ptr<Engine> makeEngine(const Setup& setup) {
     if (setup.effects) {
         e->push({Command::InstrumentEffects, 0, 1, 60, 40});   // low-pass, cutoff 60, delay send 40
         e->push({Command::DelayEffects, 1, 35, 40});
+    }
+    if (driveAndEq) {
+        e->push({Command::InstrumentDrive, 0, 50, DriveSoft, 40});
+        e->push({Command::InstrumentEQ, 0, 4, -3, 60, 2});
     }
     return e;
 }
@@ -201,6 +206,18 @@ int main(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--limits")) limitsOnly = true;
         else if (!std::strcmp(argv[i], "--buffer") && i + 1 < argc) bufferFrames = unsigned(std::clamp(std::atoi(argv[++i]), 32, 4096));
         else if (!std::strcmp(argv[i], "--rings-modes") && i + 1 < argc) setRingsModalModes(std::atoi(argv[++i]));
+        else if (!std::strcmp(argv[i], "--effects")) {   // what drive, EQ and the reverb add
+            measureSeconds = 2;
+            const double none = measure({SampleVoice, 0, false}, 0).average;
+            const Load plain = measure({SampleVoice, 0, true}, 16);
+            driveAndEq = true;
+            const Load extra = measure({SampleVoice, 0, true}, 16);
+            printf("Engine with no voices (mixer, delay, reverb): %.2f%%\n", none);
+            printf("16 sample voices, filter and delay:           %.2f%%  (%.3f%% per voice)\n", plain.average, (plain.average - none) / 16);
+            printf("16 sample voices, plus drive, EQ and reverb:  %.2f%%  (%.3f%% per voice)\n", extra.average, (extra.average - none) / 16);
+            printf("Drive and EQ add %.3f%% per voice.\n", (extra.average - plain.average) / 16);
+            return 0;
+        }
         else if (!std::strcmp(argv[i], "--stretch")) {   // how long time-stretching 2, 8 and 30 seconds of audio takes
             for (int seconds : {2, 8, 30}) {
                 std::vector<float> audio(size_t(seconds) * 48000 * 2);
@@ -212,7 +229,7 @@ int main(int argc, char** argv) {
             }
             return 0;
         }
-        else { fprintf(stderr, "usage: %s [--quick] [--rt] [--limits] [--buffer frames] [--rings-modes 4-60] [--stretch]\n", argv[0]); return 2; }
+        else { fprintf(stderr, "usage: %s [--quick] [--rt] [--limits] [--buffer frames] [--rings-modes 4-60] [--stretch] [--effects]\n", argv[0]); return 2; }
     }
     if (quick) { measureSeconds = .1; warmSeconds = .02; }
 

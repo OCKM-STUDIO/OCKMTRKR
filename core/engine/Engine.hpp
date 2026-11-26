@@ -101,10 +101,11 @@ class Engine {
     }
     float voiceCost(int instrument) const {
         if(!budget.limited())return 0;
-        if(!samples[instrument].synth)return budget.sample;
+        const float extra=drives[instrument].on||eqs[instrument].on?budget.driveEq:0.f;
+        if(!samples[instrument].synth)return budget.sample+extra;
         const auto& p=patches[instrument];
-        if(p.engine==RingsEngine)return budget.rings[std::clamp(p.model,0,RingsModels-1)];
-        return p.engine==PlaitsEngine?budget.plaits[std::clamp(p.model,0,PlaitsModels-1)]:budget.braids[std::clamp(p.model,0,SynthModels-1)];
+        if(p.engine==RingsEngine)return budget.rings[std::clamp(p.model,0,RingsModels-1)]+extra;
+        return extra+(p.engine==PlaitsEngine?budget.plaits[std::clamp(p.model,0,PlaitsModels-1)]:budget.braids[std::clamp(p.model,0,SynthModels-1)]);
     }
     // Free voices until `cost` fits in the budget: fading voices first, then the oldest.
     void makeRoom(float cost) {

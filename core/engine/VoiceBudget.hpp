@@ -12,6 +12,7 @@ namespace tracker {
 struct VoiceBudget {
     float total = 0;
     float sample = 0;
+    float driveEq = 0;   // added to a voice whose instrument has drive or EQ on
     std::array<float, SynthModels> braids{};
     std::array<float, PlaitsModels> plaits{};
     std::array<float, RingsModels> rings{};
@@ -43,6 +44,9 @@ inline VoiceBudget rg40xxvBudget() {
     // rg40xxvRingsModes: 6.64% at 28 modes (about 9 voices), against 12.17% at Rings'
     // full 60 (about 4).
     b.rings = {6.64f, 8.08f, 3.30f, 2.75f, 8.09f, 4.67f};
+    // Drive and EQ, estimated on 26 November 2026 from the Mac (`voice_bench --effects`: they
+    // add 1.6 times a plain sample voice) until measured on the RG40XXV.
+    b.driveEq = 1.8f;
     return b;
 }
 

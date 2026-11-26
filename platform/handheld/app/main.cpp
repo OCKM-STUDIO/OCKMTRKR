@@ -69,6 +69,9 @@ std::string fit(std::string s, size_t width) {
 std::string two(int v) { char b[8]; snprintf(b, sizeof b, "%02d", v); return b; }
 std::string three(int v) { char b[8]; snprintf(b, sizeof b, "%03d", v); return b; }
 
+// An EQ band's gain: "0 dB", "+6 dB", "-3 dB".
+std::string gainText(int dB) { return dB ? (dB > 0 ? "+" : "") + std::to_string(dB) + " dB" : "0 dB"; }
+
 // K's value as semitones: +07, -12, 00.
 std::string signedTwo(int v) {
     char b[8];
@@ -84,7 +87,7 @@ std::string noteName(int n) {
 }
 
 const char* effectName(int e) {
-    static const char* names[] = {"NO EFFECT", "PAN", "SAMPLE OFFSET", "CHANCE", "LOW-PASS CUTOFF", "HIGH-PASS CUTOFF", "DELAY SEND", "TIMBRE", "COLOUR / MORPH", "PITCH"};
+    static const char* names[] = {"NO EFFECT", "PAN", "SAMPLE OFFSET", "CHANCE", "LOW-PASS CUTOFF", "HIGH-PASS CUTOFF", "DELAY SEND", "TIMBRE", "COLOUR / MORPH", "PITCH", "REVERB SEND"};
     return e >= 0 && e <= LastEffect ? names[e] : "?";
 }
 
@@ -180,8 +183,9 @@ public:
     std::string samplesRoot, projectDir;   // the browser's top folder; the open project's folder
 
     // Instrument screen
-    enum InstField { IType, ISound, ILevel, IKeys, IRoot, ITune, IFine, IOneShot, IFilter, ICutoff, ISend };
-    int inst = 0, instTop = 0, instRow = 0;
+    enum InstField { IType, ISound, ILevel, IKeys, IRoot, ITune, IFine, IOneShot, IFilter, ICutoff, IDrive, IDriveType, IEqLow, IEqMid, IEqFreq, IEqHigh, ISend, IReverb };
+    int inst = 0, instTop = 0, instRow = 0, instFieldTop = 0;
+    static constexpr int VisibleFields = 11;
     bool instList = false;   // cursor on the slot list (left) or the settings (right)
 
     // Synth editor (the Sound screen for a Braids, Plaits or Rings instrument)
@@ -260,7 +264,7 @@ public:
     bool aOnSong = false;   // A went down on the Song screen: letting go without a direction opens the pattern
 
     // Project screen: tempo, swing, master and the shared delay.
-    enum ProjectRow { PTempo, PSwing, PMaster, PDelayTime, PFeedback, PReturn, ProjectRows };
+    enum ProjectRow { PTempo, PSwing, PMaster, PDelayTime, PFeedback, PReturn, PReverbSize, PReverbTone, PReverbLevel, ProjectRows };
     int projectRow = 0;
 
     // Mixer: strips 0-15 are the tracks, 16 the master. Meters fall back slowly, as meters do.
@@ -481,15 +485,23 @@ public:
     // ---- instrument screen ----
     InstrumentSpec& spec() { return project.instruments[size_t(inst)]; }
     std::vector<InstField> instFields() const {
-        if (project.instruments[size_t(inst)].isSynth()) return {IType, ISound, ILevel, IFilter, ICutoff, ISend};
-        return {IType, ISound, ILevel, IKeys, IRoot, ITune, IFine, IOneShot, IFilter, ICutoff, ISend};
+        static const std::vector<InstField> effects = {IFilter, ICutoff, IDrive, IDriveType, IEqLow, IEqMid, IEqFreq, IEqHigh, ISend, IReverb};
+        std::vector<InstField> f = project.instruments[size_t(inst)].isSynth() ? std::vector<InstField>{IType, ISound, ILevel}
+                                                                                : std::vector<InstField>{IType, ISound, ILevel, IKeys, IRoot, ITune, IFine, IOneShot};
+        f.insert(f.end(), effects.begin(), effects.end());
+        return f;
     }
     template <class F> void withAudioPaused(F f) {
         if (device) SDL_LockAudioDevice(device);
         f();
         if (device) SDL_UnlockAudioDevice(device);
     }
-    void sendEffects(int i) { const auto& fx = project.instruments[size_t(i)].fx; engine->push({Command::InstrumentEffects, i, fx.filter, fx.cutoff, fx.send}); }
+    void sendEffects(int i) {
+        const auto& fx = project.instruments[size_t(i)].fx;
+        engine->push({Command::InstrumentEffects, i, fx.filter, fx.cutoff, fx.send});
+        engine->push({Command::InstrumentDrive, i, fx.drive, fx.driveType, fx.reverb});
+        engine->push({Command::InstrumentEQ, i, fx.eqLow, fx.eqMid, fx.eqFreq, fx.eqHigh});
+    }
     void sendSynth(int i) { Command c{Command::SynthParameters, i}; c.patch = project.instruments[size_t(i)].synth; engine->push(c); }
     int usedSteps(int i) const {
         int n = 0;
@@ -563,6 +575,13 @@ public:
         case IFilter: s.fx.filter = (s.fx.filter + step + 3) % 3; sendEffects(inst); break;
         case ICutoff: s.fx.cutoff = std::clamp(s.fx.cutoff + (dx ? dx : -dy * 10), 0, 100); sendEffects(inst); break;
         case ISend: s.fx.send = std::clamp(s.fx.send + (dx ? dx : -dy * 10), 0, 100); sendEffects(inst); break;
+        case IReverb: s.fx.reverb = std::clamp(s.fx.reverb + (dx ? dx : -dy * 10), 0, 100); sendEffects(inst); break;
+        case IDrive: s.fx.drive = std::clamp(s.fx.drive + (dx ? dx : -dy * 10), 0, 100); sendEffects(inst); break;
+        case IDriveType: s.fx.driveType = (s.fx.driveType + step + DriveTypes) % DriveTypes; sendEffects(inst); break;
+        case IEqLow: s.fx.eqLow = std::clamp(s.fx.eqLow + (dx ? dx : -dy * 6), -MaxEqGain, MaxEqGain); sendEffects(inst); break;
+        case IEqMid: s.fx.eqMid = std::clamp(s.fx.eqMid + (dx ? dx : -dy * 6), -MaxEqGain, MaxEqGain); sendEffects(inst); break;
+        case IEqFreq: s.fx.eqFreq = std::clamp(s.fx.eqFreq + (dx ? dx : -dy * 10), 0, 100); sendEffects(inst); break;
+        case IEqHigh: s.fx.eqHigh = std::clamp(s.fx.eqHigh + (dx ? dx : -dy * 6), -MaxEqGain, MaxEqGain); sendEffects(inst); break;
         }
     }
 
@@ -1307,14 +1326,18 @@ public:
         case PDelayTime: dl.division = std::clamp(dl.division + (dx ? dx : -dy), 0, 4); break;
         case PFeedback: dl.feedback = std::clamp(dl.feedback + (dx ? dx : -dy * 5), 0, 85); break;
         case PReturn: dl.mix = std::clamp(dl.mix + (dx ? dx : -dy * 5), 0, 100); break;
+        case PReverbSize: project.reverb.size = std::clamp(project.reverb.size + (dx ? dx : -dy * 10), 0, 100); break;
+        case PReverbTone: project.reverb.tone = std::clamp(project.reverb.tone + (dx ? dx : -dy * 10), 0, 100); break;
+        case PReverbLevel: project.reverb.mix = std::clamp(project.reverb.mix + (dx ? dx : -dy * 5), 0, 100); break;
         default: break;
         }
-        if (projectRow >= PDelayTime) engine->push({Command::DelayEffects, dl.division, dl.feedback, dl.mix});
+        if (projectRow >= PDelayTime && projectRow <= PReturn) engine->push({Command::DelayEffects, dl.division, dl.feedback, dl.mix});
+        if (projectRow >= PReverbSize) engine->push({Command::ReverbEffects, project.reverb.size, project.reverb.tone, project.reverb.mix});
     }
     void drawProject(Draw& d) {
         const int top = CellH * 2 + 8;
         d.textAt(16, top, fit(name, 40), pal::amber);
-        d.textAt(16, top + CellH + 4, "Saving and naming come next", pal::faint);
+        d.textAt(16, top + CellH + 4, "MENU: save, open, rename, export", pal::faint);
         static const char* divisions[] = {"1/16", "1/8", "DOTTED 1/8", "1/4", "1/2"};   // as the Mac names them
         int y = top + 3 * CellH;
         std::string help;
@@ -1327,14 +1350,18 @@ public:
             case PDelayTime: label = "DELAY TIME"; value = divisions[std::clamp(project.delay.division, 0, 4)]; help = "Echo spacing, in time with the tempo"; break;
             case PFeedback: label = "FEEDBACK"; value = std::to_string(project.delay.feedback) + "%"; help = "How many echoes: more feedback, more repeats"; break;
             case PReturn: label = "DELAY LEVEL"; value = std::to_string(project.delay.mix) + "%"; help = "How loud the echoes are; each instrument sets its send"; break;
+            case PReverbSize: label = "SIZE"; value = std::to_string(project.reverb.size); help = "A small room to a long hall"; break;
+            case PReverbTone: label = "TONE"; value = std::to_string(project.reverb.tone); help = "Dark to bright"; break;
+            case PReverbLevel: label = "REVERB LEVEL"; value = std::to_string(project.reverb.mix) + "%"; help = "How loud the reverb is; each instrument sets its send"; break;
             default: break;
             }
-            if (r == PDelayTime) { y += 10; d.textAt(16, y, "SHARED DELAY", pal::faint); y += CellH + 4; }
+            if (r == PDelayTime) { y += 6; d.textAt(16, y, "SHARED DELAY", pal::faint); y += CellH + 2; }
+            if (r == PReverbSize) { y += 6; d.textAt(16, y, "SHARED REVERB", pal::faint); y += CellH + 2; }
             const bool cur = r == projectRow;
             if (cur) d.textOn(12, y, " " + label + " ", pal::bg, pal::amber); else d.textAt(16, y, label, pal::dim);
             d.textAt(16 + 13 * CellW, y, value, cur ? pal::text : pal::soft);
             if (cur) helpText = help;
-            y += CellH + 6;
+            y += CellH + 4;
         }
         drawInfo(d, helpText);
         drawHints(d, {{"\x04\x05", "choose"}, {"A+\x03\x01", "by 1"}, {"A+\x04\x05", "by 10"}, {"START", "play"}, {"SEL+\x05", "pattern"}});
@@ -2128,9 +2155,12 @@ public:
         d.textAt(x, top, fit(two(inst + 1) + " \x06 " + instrumentName(inst), 31), pal::amber);
         auto fields = instFields();
         instRow = std::clamp(instRow, 0, int(fields.size()) - 1);
+        instFieldTop = std::clamp(instFieldTop, std::max(0, instRow - VisibleFields + 1), instRow);
+        instFieldTop = std::min(instFieldTop, std::max(0, int(fields.size()) - VisibleFields));
         int y = top + CellH * 2;
         std::string help;
-        for (size_t i = 0; i < fields.size(); i++) {
+        if (instFieldTop > 0) d.textAt(ScreenW - 3 * CellW, y, "\x04", pal::faint);
+        for (size_t i = size_t(instFieldTop); i < fields.size() && int(i) < instFieldTop + VisibleFields; i++) {
             std::string label, value;
             switch (fields[i]) {
             case IType: label = "TYPE"; value = s.isSynth() ? upper(engineTitle(s.synth.engine)) : "SAMPLE"; help = "Sample, Braids, Plaits or Rings \x06 A+\x03\x01 changes"; break;
@@ -2154,6 +2184,22 @@ public:
                 break;
             }
             case ISend: label = "DELAY SEND"; value = std::to_string(s.fx.send); help = "How much goes to the shared delay"; break;
+            case IReverb: label = "REVERB SEND"; value = std::to_string(s.fx.reverb); help = "How much goes to the shared reverb (Project screen)"; break;
+            case IDrive: label = "DRIVE"; value = s.fx.drive ? std::to_string(s.fx.drive) : "OFF"; help = "Dirt after the filter \x06 A+\x04\x05 by 10"; break;
+            case IDriveType: {
+                label = "DRIVE TYPE"; value = driveTypeName(s.fx.driveType);
+                static const char* why[] = {"Soft: warm, like tape", "Hard: clipped and gritty", "Fold: folds loud peaks back, metallic", "Crush: fewer bits and a lower sample rate"};
+                help = why[std::clamp(s.fx.driveType, 0, DriveTypes - 1)];
+                break;
+            }
+            case IEqLow: label = "EQ LOW"; value = gainText(s.fx.eqLow); help = "Below 120 Hz \x06 A+\x04\x05 6 dB"; break;
+            case IEqMid: label = "EQ MID"; value = gainText(s.fx.eqMid); help = "Around EQ MID AT \x06 A+\x04\x05 6 dB"; break;
+            case IEqFreq: {
+                label = "EQ MID AT"; const double hz = eqMidHz(s.fx.eqFreq); char b[32];
+                if (hz >= 1000) snprintf(b, sizeof b, "%.1f kHz", hz / 1000); else snprintf(b, sizeof b, "%d Hz", int(hz));
+                value = b; help = "Where the middle band works, 200 Hz to 8 kHz"; break;
+            }
+            case IEqHigh: label = "EQ HIGH"; value = gainText(s.fx.eqHigh); help = "Above 8 kHz \x06 A+\x04\x05 6 dB"; break;
             }
             if (fields[i] == IFilter) y += 8;
             d.textAt(x, y, label, pal::dim);
@@ -2162,8 +2208,9 @@ public:
             bool cur = !instList && int(i) == instRow;
             if (cur) d.textOn(valX, y, value, pal::bg, pal::amber); else d.textAt(valX, y, value, pal::text);
             if (int(i) == instRow) helpText = help;
-            y += CellH + 2;   // eleven rows for a sample
+            y += CellH + 2;
         }
+        if (instFieldTop + VisibleFields < int(fields.size())) d.textAt(ScreenW - 3 * CellW, y - CellH - 2, "\x05", pal::faint);
         int used = usedSteps(inst);
         if (s.isSynth() || !s.path.empty() || s.demo >= 0) d.textAt(x, top + 15 * CellH, "X PLAYS " + (sliced(inst) ? std::string("#01") : noteName(hearNote())), pal::soft);
         d.textAt(x, top + 16 * CellH, used ? "Used on " + std::to_string(used) + (used == 1 ? " step" : " steps") : "Not used in any pattern", pal::faint);
