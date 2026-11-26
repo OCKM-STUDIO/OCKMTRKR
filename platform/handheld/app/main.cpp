@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 #include "Draw.hpp"
@@ -125,6 +126,15 @@ public:
     enum InstField { IType, ISound, IRoot, IOneShot, IFilter, ICutoff, ISend };
     int inst = 0, instTop = 0, instRow = 0;
     bool instList = false;   // cursor on the slot list (left) or the settings (right)
+
+    // Synth editor (the Sound screen for a Braids or Plaits instrument)
+    enum SynthField { SModel, SHarmonics, STimbre, SColour, SAttack, SDecay, SSustain, SRelease };
+    int synthRow = 0;
+    bool synthHeld = false;   // X started a note that keeps sounding until X again
+    int heldTrack = 0;
+    // Y + A copies a whole instrument, Y + X pastes it into another slot.
+    std::optional<InstrumentSpec> copiedSpec;
+    Sample copiedSample;
 
     // Sample browser, opened from the Instrument screen
     struct Entry { std::string name, path; bool dir = false, wav = false; std::string meta; };
@@ -290,7 +300,7 @@ public:
         s.type = type; s.path.clear(); s.demo = -1; s.oneShot = false; s.root = 60; s.edit = SampleEdit{};
         s.synth = SynthPatch{};
         s.synth.engine = type == "plaits" ? PlaitsEngine : BraidsEngine;
-        if (type == "plaits") s.synth.model = 0;
+        if (type == "plaits") { s.synth.model = 0; s.synth.timbre = 50; }
         Sample fresh;
         fresh.synth = type != "sample";
         withAudioPaused([&] { engine->resetVoices(); engine->samples[size_t(inst)] = std::move(fresh); });
@@ -355,20 +365,134 @@ public:
         }
         switch (b) {
         case A:
+            if (in.held(Y)) { copyInstrument(); break; }
             if (in.held(B)) { bUsed = true; emptySlot(); say("Instrument " + two(inst + 1) + " is empty"); break; }
             if (instList) {
                 // Straight to the sample picker for a sample or empty slot; synths go to their settings.
                 instList = false;
                 for (size_t i = 0; i < fields.size(); i++) if (fields[i] == ISound) instRow = int(i);
                 if (!spec().isSynth()) openBrowser();
+                else { screen = ScrSound; synthRow = 0; }
                 break;
             }
-            if (fields[size_t(instRow)] == ISound && !spec().isSynth()) openBrowser();
+            if (fields[size_t(instRow)] == ISound) { if (spec().isSynth()) { screen = ScrSound; synthRow = 0; } else openBrowser(); }
             else if (fields[size_t(instRow)] == IOneShot) editInstrument(IOneShot, 1, 0);
             break;
-        case X: hearInstrument(); break;
+        case X: if (in.held(Y)) pasteInstrument(); else hearInstrument(); break;
         case L1: inst = std::max(0, inst - 1); break;
         case R1: inst = std::min(Instruments - 1, inst + 1); break;
+        default: break;
+        }
+    }
+
+    void copyInstrument() {
+        copiedSpec = spec();
+        copiedSample = engine->samples[size_t(inst)];   // only this thread writes samples
+        say("Copied instrument " + two(inst + 1) + ": Y+X pastes it into another slot");
+    }
+    void pasteInstrument() {
+        if (!copiedSpec) { say("Nothing copied yet: Y+A copies an instrument"); return; }
+        stopHeld();
+        Sample s = copiedSample;
+        spec() = *copiedSpec;
+        withAudioPaused([&] { engine->resetVoices(); engine->samples[size_t(inst)] = std::move(s); });
+        if (spec().isSynth()) sendSynth(inst);
+        sendEffects(inst);
+        say("Pasted into instrument " + two(inst + 1));
+    }
+
+    // ---- synth editor ----
+    std::vector<SynthField> synthFields() const {
+        if (project.instruments[size_t(inst)].synth.engine == PlaitsEngine) return {SModel, SHarmonics, STimbre, SColour, SAttack, SDecay, SSustain, SRelease};
+        return {SModel, STimbre, SColour, SAttack, SDecay, SSustain, SRelease};
+    }
+    static int& synthValue(SynthPatch& p, SynthField f) {
+        switch (f) {
+        case SHarmonics: return p.harmonics;
+        case STimbre: return p.timbre;
+        case SColour: return p.colour;
+        case SAttack: return p.attack;
+        case SDecay: return p.decay;
+        case SSustain: return p.sustain;
+        case SRelease: return p.release;
+        default: return p.model;
+        }
+    }
+    static const char* synthLabel(SynthField f, bool plaits) {
+        switch (f) {
+        case SModel: return "MODEL";
+        case SHarmonics: return "HARMONICS";
+        case STimbre: return "TIMBRE";
+        case SColour: return plaits ? "MORPH" : "COLOUR";
+        case SAttack: return "ATTACK";
+        case SDecay: return "DECAY";
+        case SSustain: return "SUSTAIN";
+        case SRelease: return "RELEASE";
+        }
+        return "";
+    }
+    std::string synthHelp(SynthField f) const {
+        const SynthPatch& p = project.instruments[size_t(inst)].synth;
+        bool plaits = p.engine == PlaitsEngine;
+        switch (f) {
+        case SModel: return plaits ? plaitsModelInfo[p.model].character : synthModelInfo[p.model].character;
+        case SHarmonics: return plaits ? plaitsModelInfo[p.model].harmonics : "";
+        case STimbre: return plaits ? plaitsModelInfo[p.model].timbre : synthModelInfo[p.model].timbre;
+        case SColour: return plaits ? plaitsModelInfo[p.model].morph : synthModelInfo[p.model].colour;
+        case SAttack: return "Attack - how long the note takes to reach full level.";
+        case SDecay: return "Decay - how long it takes to fall to the sustain level.";
+        case SSustain: return "Sustain - the level held while the note is on.";
+        case SRelease: return "Release - how long it fades after the note ends.";
+        }
+        return "";
+    }
+    void editSynth(SynthField f, int delta) {
+        SynthPatch& p = spec().synth;
+        if (f == SModel) p.model = std::clamp(p.model + delta, 0, (p.engine == PlaitsEngine ? PlaitsModels : SynthModels) - 1);
+        else synthValue(p, f) = std::clamp(synthValue(p, f) + delta, 0, 100);
+        sendSynth(inst);
+        if (f == SModel && synthHeld) startHeld();   // a sounding note keeps the model it started with
+    }
+    // B + A: back to the value a new synth starts with.
+    void resetSynth(SynthField f) {
+        if (f == SModel) return;
+        SynthPatch fresh;
+        if (spec().synth.engine == PlaitsEngine) fresh.timbre = 50;
+        synthValue(spec().synth, f) = synthValue(fresh, f);
+        sendSynth(inst);
+    }
+    void startHeld() {
+        stopHeld();
+        heldTrack = lanes[size_t(lane)].track;
+        engine->push({Command::On, heldTrack, 60, 100, inst});
+        synthHeld = true;
+    }
+    void stopHeld() {
+        if (synthHeld) engine->push({Command::Off, heldTrack, 60});
+        synthHeld = false;
+    }
+    void synthButton(Btn b, Input& in) {
+        if (b == L1 || b == R1) { stopHeld(); inst = std::clamp(inst + (b == L1 ? -1 : 1), 0, Instruments - 1); return; }
+        if (!spec().isSynth()) { if (b == X && in.held(Y)) pasteInstrument(); return; }
+        auto fields = synthFields();
+        synthRow = std::clamp(synthRow, 0, int(fields.size()) - 1);
+        SynthField f = fields[size_t(synthRow)];
+        int dx = b == Left ? -1 : b == Right ? 1 : 0, dy = b == Up ? -1 : b == Down ? 1 : 0;
+        if (dx || dy) {
+            if (in.held(A)) editSynth(f, dx ? dx : -dy * 10);
+            else if (dy) synthRow = std::clamp(synthRow + dy, 0, int(fields.size()) - 1);
+            return;
+        }
+        switch (b) {
+        case A:
+            if (in.held(Y)) copyInstrument();
+            else if (in.held(B)) { bUsed = true; resetSynth(f); }
+            break;
+        case X:
+            if (in.held(Y)) pasteInstrument();
+            else if (synthHeld) stopHeld();
+            else startHeld();
+            break;
         default: break;
         }
     }
@@ -522,6 +646,7 @@ public:
         Screen before = screen;
         navigateTo(b);
         if (before != screen && browsing) { stopPreview(); browsing = false; }
+        if (before == ScrSound && screen != ScrSound) stopHeld();
         // Arriving from Pattern opens the instrument under the cursor.
         if (before == ScrPattern && screen == ScrInstrument && cell().instrument >= 0) inst = cell().instrument;
     }
@@ -551,6 +676,7 @@ public:
             }
             if (screen == ScrPattern) patternButton(b, in);
             else if (screen == ScrInstrument) instrumentButton(b, in);
+            else if (screen == ScrSound) synthButton(b, in);
         }
         for (Btn b : in.released()) {
             if (b == Select) { if (!selectUsed && !menuOpen) helpOpen = !helpOpen; selectUsed = false; }
@@ -832,8 +958,8 @@ public:
         d.textAt(x, top + 16 * CellH, used ? "Used on " + std::to_string(used) + (used == 1 ? " step" : " steps") : "Not used in any pattern", pal::faint);
 
         drawInfo(d, instList ? "INSTRUMENT " + two(inst + 1) + " \x06 " + instrumentName(inst) : helpText);
-        if (instList) drawHints(d, {{"\x04\x05", "choose"}, {"A", s.isSynth() ? "model" : "pick sample"}, {"\x01", "settings"}, {"X", "hear"}, {"B+A", "empty"}});
-        else drawHints(d, {{"A+\x03\x01", "change"}, {"A", fields[size_t(instRow)] == ISound && !s.isSynth() ? "browse" : "toggle"}, {"X", "hear"}, {"L1/R1", "instrument"}, {"\x03", "list"}});
+        if (instList) drawHints(d, {{"\x04\x05", "choose"}, {"A", s.isSynth() ? "edit synth" : "pick sample"}, {"\x01", "settings"}, {"X", "hear"}, {"B+A", "empty"}});
+        else drawHints(d, {{"A+\x03\x01", "change"}, {"A", fields[size_t(instRow)] == ISound ? (s.isSynth() ? "edit" : "browse") : "toggle"}, {"X", "hear"}, {"L1/R1", "instrument"}, {"\x03", "list"}});
     }
     std::string helpText;
 
@@ -863,6 +989,72 @@ public:
         if (entries.empty()) d.textAt(6, listY, "No folders or WAV files here.", pal::dim);
         drawInfo(d, previewing.empty() ? "Choosing a sample for instrument " + two(inst + 1) : "\x07 Previewing " + previewing);
         drawHints(d, {{"X", "preview"}, {"A", "open / use"}, {"B", "up a folder"}, {"B+\x04\x05", "page"}});
+    }
+
+    static std::vector<std::string> wrap(const std::string& text, size_t width) {
+        std::vector<std::string> lines;
+        std::string line, word;
+        auto flush = [&] { if (!word.empty()) { if (!line.empty() && line.size() + 1 + word.size() > width) { lines.push_back(line); line.clear(); } line += (line.empty() ? "" : " ") + word; word.clear(); } };
+        for (char c : text) { if (c == ' ') flush(); else word += c; }
+        flush();
+        if (!line.empty()) lines.push_back(line);
+        return lines;
+    }
+    static std::string envelopeTime(int value) {
+        double sec = envelopeSeconds(value);
+        char b[16];
+        if (sec < 1) snprintf(b, sizeof b, "%d ms", int(sec * 1000 + .5)); else snprintf(b, sizeof b, "%.1f s", sec);
+        return b;
+    }
+
+    void drawSynth(Draw& d) {
+        const int top = CellH * 2 + 6;
+        InstrumentSpec& s = spec();
+        if (!s.isSynth()) {
+            d.textAt(40, 150, two(inst + 1) + " \x06 " + fit(instrumentName(inst), 30), pal::amber);
+            d.textAt(40, 186, "This instrument plays a sample.", pal::soft);
+            d.textAt(40, 222, "The sample editor comes later. To make a", pal::dim);
+            d.textAt(40, 246, "synth, set TYPE to Braids or Plaits on the", pal::dim);
+            d.textAt(40, 270, "Instrument screen.", pal::dim);
+            drawInfo(d, "");
+            drawHints(d, {{"L1/R1", "instrument"}, {"SEL+\x03", "instrument screen"}, {"Y+X", "paste"}});
+            return;
+        }
+        SynthPatch& p = s.synth;
+        bool plaits = p.engine == PlaitsEngine;
+        d.textAt(16, top, two(inst + 1) + " \x06 " + (plaits ? "PLAITS" : "BRAIDS"), pal::amber);
+        if (synthHeld) d.textOn(ScreenW - 16 - 9 * CellW, top, "\x07 PLAYING", pal::bg, pal::green);
+        auto fields = synthFields();
+        synthRow = std::clamp(synthRow, 0, int(fields.size()) - 1);
+        const int labelX = 16, barX = labelX + 11 * CellW, barW = 22 * CellW, valX = barX + barW + 14;
+        int y = top + CellH + 16;
+        for (size_t i = 0; i < fields.size(); i++) {
+            SynthField f = fields[i];
+            bool cur = int(i) == synthRow;
+            if (f == SAttack) y += 12;
+            if (cur) d.textOn(labelX - 4, y, " " + std::string(synthLabel(f, plaits)) + " ", pal::bg, pal::amber);
+            else d.textAt(labelX, y, synthLabel(f, plaits), pal::dim);
+            if (f == SModel) {
+                std::string m = std::to_string(p.model + 1) + " " + plain(plaits ? plaitsModelNames[p.model] : synthModelNames[p.model]);
+                d.textAt(barX, y, fit(m, 34), cur ? pal::text : pal::soft);
+            } else {
+                int v = synthValue(p, f);
+                d.fill(barX, y + 6, barW, 6, pal::key);
+                d.fill(barX, y + 6, barW * v / 100, 6, cur ? pal::amber : pal::blue);
+                std::string value = std::to_string(v);
+                if (f == SAttack || f == SDecay || f == SRelease) value += std::string(5 - value.size(), ' ') + envelopeTime(v);
+                d.textAt(valX, y, value, cur ? pal::text : pal::soft);
+            }
+            y += CellH + 8;
+        }
+        // What the current control does on this model.
+        SynthField f = fields[size_t(synthRow)];
+        int ty = 312;
+        if (f != SModel) for (const auto& l : wrap(plain(synthHelp(SModel)), 51)) { if (ty > 330) break; d.textAt(16, ty, l, pal::faint); ty += 22; }
+        if (f != SModel) ty += 6;
+        for (const auto& l : wrap(plain(synthHelp(f)), 51)) { if (ty > 392) break; d.textAt(16, ty, l, pal::soft); ty += 22; }
+        drawInfo(d, "Y+A copies this instrument \x06 Y+X pastes one here");
+        drawHints(d, {{"A+\x03\x01/\x04\x05", "1/10"}, {"X", synthHeld ? "stop" : "play"}, {"B+A", "reset"}, {"L1/R1", "instr"}});
     }
 
     void drawPlaceholder(Draw& d, const char* title, const char* what) {
@@ -907,13 +1099,13 @@ public:
     }
 
     void draw(Draw& d) {
-        int shown = screen == ScrInstrument ? inst : std::max(0, cell().instrument);
+        int shown = screen == ScrInstrument || screen == ScrSound ? inst : std::max(0, cell().instrument);
         drawChrome(d, project.instruments[size_t(shown)].isSynth());
         switch (screen) {
         case ScrPattern: drawPattern(d); break;
         case ScrSong: drawPlaceholder(d, "SONG", "The order of patterns, up to 128 entries."); break;
         case ScrInstrument: drawInstrument(d); break;
-        case ScrSound: drawPlaceholder(d, "SYNTH / SAMPLE", "Synth sound, or trim and chop a sample."); break;
+        case ScrSound: drawSynth(d); break;
         case ScrMixer: drawPlaceholder(d, "MIXER", "16 tracks: level, pan, mute, solo."); break;
         case ScrProject: drawPlaceholder(d, "PROJECT", "Tempo, swing, delay, files."); break;
         }
