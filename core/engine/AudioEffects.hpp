@@ -40,12 +40,21 @@ struct VoiceFilter {
 // (a wavefolder), crush lowers the bit depth and the sample rate. Soft, hard and fold keep a
 // half-scale signal at about the same level as the drive goes up, so it gets dirtier, not louder.
 struct DriveState { float held[2]{}; int count=0; };
+// Cheap curves for the handheld: tanh as a Padé fit (exact at 0, flat from ±3), and a sine
+// folded into ±π then a parabola with one refinement (within 0.1%).
+inline float fastTanh(float x){if(x>3.f)return 1.f;if(x<-3.f)return -1.f;const float x2=x*x;return x*(27.f+x2)/(27.f+9.f*x2);}
+inline float fastSin(float x){
+    constexpr float pi=3.14159265f,twoPi=6.28318531f;
+    x-=twoPi*std::floor((x+pi)/twoPi);
+    float y=1.27323954f*x-.405284735f*x*std::abs(x);
+    return .225f*(y*std::abs(y)-y)+y;
+}
 struct DriveShape {
     int type=DriveSoft; float pre=1,post=1,levels=65536; int hold=1; bool on=false;
     void prepare(int drive,int kind){
         on=drive>0;type=std::clamp(kind,0,DriveTypes-1);const float d=std::clamp(drive,0,100)/100.f;
         pre=1+d*d*30;
-        auto shape=[&](float x){return type==DriveSoft?std::tanh(x):type==DriveHard?std::clamp(x,-1.f,1.f):std::sin(x);};
+        auto shape=[&](float x){return type==DriveSoft?fastTanh(x):type==DriveHard?std::clamp(x,-1.f,1.f):fastSin(x);};
         post=type==DriveCrush?1.f:type==DriveFold?.6f:.5f/std::max(.05f,std::abs(shape(pre*.5f)));   // a fold's peaks wander, so a fixed trim
         levels=std::pow(2.f,16-d*13);hold=1+int(d*d*23);   // 16 bits down to 3; 48 kHz down to 2 kHz
     }
@@ -55,17 +64,18 @@ struct DriveShape {
             if(s.count--<=0){s.count=hold-1;s.held[0]=std::round(l*levels)/levels;s.held[1]=std::round(r*levels)/levels;}
             l=s.held[0];r=s.held[1];return;
         }
-        auto shape=[&](float x){return type==DriveSoft?std::tanh(x):type==DriveHard?std::clamp(x,-1.f,1.f):std::sin(x);};
-        l=shape(l*pre)*post;r=shape(r*pre)*post;
+        if(type==DriveSoft){l=fastTanh(l*pre)*post;r=fastTanh(r*pre)*post;}
+        else if(type==DriveHard){l=std::clamp(l*pre,-1.f,1.f)*post;r=std::clamp(r*pre,-1.f,1.f)*post;}
+        else{l=fastSin(l*pre)*post;r=fastSin(r*pre)*post;}
     }
 };
 // The three-band EQ: a low shelf at 120 Hz, a bell at eqFreq (an octave and a half wide) and
 // a high shelf at 8 kHz, as biquads (RBJ cookbook). Coefficients per instrument, state per note.
 struct Biquad { float b0=1,b1=0,b2=0,a1=0,a2=0; };
 struct EqShape {
-    Biquad band[3]; bool on=false;
+    Biquad band[3]; bool on=false,active[3]{};
     void prepare(int low,int mid,int freq,int high){
-        on=low||mid||high;
+        on=low||mid||high;active[0]=low;active[1]=mid;active[2]=high;   // a band at 0 dB is skipped
         constexpr double pi=3.141592653589793,rate=48000;
         auto shelf=[&](double hz,double dB,bool isHigh){
             const double A=std::pow(10.,dB/40.),w=2*pi*hz/rate,c=std::cos(w),al=std::sin(w)/2*std::sqrt(2.),sq=2*std::sqrt(A)*al;
@@ -87,7 +97,7 @@ struct EqState { float z[3][2][2]{}; };
 inline void processEq(const EqShape& eq,EqState& s,float& l,float& r){
     if(!eq.on)return;
     float* ch[2]={&l,&r};
-    for(int b=0;b<3;b++){const Biquad& q=eq.band[b];
+    for(int b=0;b<3;b++){if(!eq.active[b])continue;const Biquad& q=eq.band[b];
         for(int c=0;c<2;c++){float x=*ch[c],y=q.b0*x+s.z[b][c][0];s.z[b][c][0]=q.b1*x-q.a1*y+s.z[b][c][1];s.z[b][c][1]=q.b2*x-q.a2*y;*ch[c]=y;}}
 }
 // Allocated once before audio starts. Read taps crossfade when tempo/division changes.

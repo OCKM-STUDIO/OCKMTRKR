@@ -22,15 +22,15 @@ struct VoiceBudget {
 // Anbernic RG40XXV (Allwinner H700, Cortex-A53 at 1.6 GHz) running Knulli Scarab,
 // measured with `voice_bench` on 24 November 2026: 256-frame buffers, one core.
 // The port must run at the `performance` CPU governor for these to hold.
-// The engine's fixed cost with no voices was 9.1%; the budget keeps the average
-// load under 70%, leaving the rest for spikes.
+// The engine's fixed cost with no voices was 9.1% (11.5% once the shared reverb came, 26
+// November); the budget keeps the average load under 70%, leaving the rest for spikes.
 // The most modes a Rings Modal note uses on the RG40XXV (Rings gives one note 60, two
 // notes 28 each). Set with setRingsModalModes() wherever rg40xxvBudget() is used.
 constexpr int rg40xxvRingsModes = 28;
 
 inline VoiceBudget rg40xxvBudget() {
     VoiceBudget b;
-    b.total = 60;
+    b.total = 58;   // 60 before the reverb, which added 2.4% to the engine's fixed cost
     b.sample = 1.1f;   // 57 voices fit under 70% at 64.8% average
     b.braids = {2.60f, 2.92f, 2.81f, 3.24f, 2.71f, 2.79f, 2.78f, 2.70f, 2.66f, 2.87f,
                 3.10f, 2.89f, 2.84f, 2.59f, 2.79f, 2.62f, 2.52f, 2.67f, 2.72f, 2.63f,
@@ -44,9 +44,10 @@ inline VoiceBudget rg40xxvBudget() {
     // rg40xxvRingsModes: 6.64% at 28 modes (about 9 voices), against 12.17% at Rings'
     // full 60 (about 4).
     b.rings = {6.64f, 8.08f, 3.30f, 2.75f, 8.09f, 4.67f};
-    // Drive and EQ, estimated on 26 November 2026 from the Mac (`voice_bench --effects`: they
-    // add 1.6 times a plain sample voice) until measured on the RG40XXV.
-    b.driveEq = 1.8f;
+    // Drive and EQ: `voice_bench --effects` on 26 November 2026 measured 2.03% per voice (soft
+    // drive, all three EQ bands), and the engine's fixed cost at 11.5% with the reverb. Cheaper
+    // curves then took about a fifth off on the Mac, so 1.65% until measured again.
+    b.driveEq = 1.65f;
     return b;
 }
 
