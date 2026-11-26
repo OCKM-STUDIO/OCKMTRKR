@@ -196,6 +196,12 @@ int main() {
                 const Cell &x = p0.patterns[pi][size_t(r)][size_t(t)][size_t(c)], &y = p1.patterns[pi][size_t(r)][size_t(t)][size_t(c)];
                 assert(x.note == y.note && x.velocity == y.velocity && x.instrument == y.instrument && x.effect == y.effect && x.value == y.value);
             }
+        // Drive, EQ and the reverb survive.
+        {Project q=p1;q.reverb={12,34,56};auto& fx=q.instruments[5].fx;fx.drive=70;fx.driveType=DriveFold;fx.reverb=40;fx.eqLow=-6;fx.eqMid=9;fx.eqFreq=77;fx.eqHigh=12;
+         q.patterns[0][3][2][1]={60,100,5,ReverbSend,80};
+         Project r;assert(parseProject(writeProject(q),r,why));const auto& g=r.instruments[5].fx;
+         assert(r.reverb.size==12&&r.reverb.tone==34&&r.reverb.mix==56&&g.drive==70&&g.driveType==DriveFold&&g.reverb==40&&g.eqLow==-6&&g.eqMid==9&&g.eqFreq==77&&g.eqHigh==12);
+         assert(r.patterns[0][3][2][1].effect==ReverbSend&&r.patterns[0][3][2][1].value==80);}
         // Odd names and paths survive.
         p1.instruments[9].path = "/userdata/samples/Odd \"quoted\" name\\with\tbits.wav";
         Project p2; assert(parseProject(writeProject(p1), p2, why) && p2.instruments[9].path == p1.instruments[9].path);

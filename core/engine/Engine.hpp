@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <vector>
 #include "engine/AudioEffects.hpp"
+#include "engine/Reverb.hpp"
 #include "engine/SampleEditing.hpp"
 #include "engine/VoiceBudget.hpp"
 #include "synth/BraidsSynth.hpp"
@@ -16,8 +17,8 @@ namespace tracker {
 constexpr int Tracks=16, Instruments=48, Rows=32, Voices=64, NoteColumns=4, MaxPatterns=32, MaxSong=128;
 constexpr double Rate=48000;
 constexpr int MaxTrackLevel=400;
-enum Effect { NoEffect, Pan, Offset, Chance, LowPass, HighPass, DelaySend, Timbre, Colour, Pitch };
-constexpr int LastEffect=Pitch;
+enum Effect { NoEffect, Pan, Offset, Chance, LowPass, HighPass, DelaySend, Timbre, Colour, Pitch, ReverbSend };
+constexpr int LastEffect=ReverbSend;
 // Pitch (K) shifts one step by -24..+24 semitones, stored 0..48 with 24 as no change.
 constexpr int PitchCentre=24;
 inline int effectMaxValue(int effect){return effect==Offset?99:effect==Pitch?2*PitchCentre:100;}
@@ -25,14 +26,18 @@ struct TrackMix { int level=100,pan=50; bool mute=false,solo=false; };
 struct Cell { int note=-1, velocity=100, instrument=-1, effect=NoEffect, value=0; };
 using PatternData = std::array<std::array<std::array<Cell,NoteColumns>,Tracks>,Rows>;
 struct Command {
-    enum Type { On, Off, Play, Stop, Panic, Edit, Tempo, Volume, Sustain, InstrumentEffects, DelayEffects, SynthParameters, Audition, Swing, TrackMixer, SongEntry, SongLength, PlaySong, CopyPattern, PatternLength, Cue, InstrumentLevel } type;
+    enum Type { On, Off, Play, Stop, Panic, Edit, Tempo, Volume, Sustain, InstrumentEffects, DelayEffects, SynthParameters, Audition, Swing, TrackMixer, SongEntry, SongLength, PlaySong, CopyPattern, PatternLength, Cue, InstrumentLevel,
+        InstrumentDrive,    // a instrument, b drive 0..100, c DriveType, d reverb send 0..100
+        InstrumentEQ,       // a instrument, b low, c mid, d mid frequency 0..100, e high (dB)
+        ReverbEffects       // a size, b tone, c level, 0..100
+    } type;
     int a=0,b=0,c=0,d=0,e=-1,f=0,g=0;
     SynthPatch patch{};
     int pattern=0,column=0;
 };
 // One producer (main/UI thread), one consumer (audio callback). Never blocks audio.
 class Engine {
-    struct Voice { int track=0,note=0,instrument=0; double pos=0,step=1; float gain=0,env=0,releaseRate=float(1./(.035*Rate)); bool active=false,releasing=false,held=false,sequence=false; uint64_t age=0; float left=1,right=1,targetLeft=1,targetRight=1; int filterOverride=-1; float cutoffOverride=1,sendOverride=-1,send=0; VoiceFilter filter{}; int timbreOverride=-1,colourOverride=-1,envelopeStage=0,auditionFrames=0; bool synth=false,releaseStarted=false; int column=0; bool sliced=false,sliceReverse=false; int sliceStart=0,sliceEnd=0,sliceLength=0,sliceFadeIn=0,sliceFadeOut=0; float sliceGain=1; float cost=0; int transpose=0; };
+    struct Voice { int track=0,note=0,instrument=0; double pos=0,step=1; float gain=0,env=0,releaseRate=float(1./(.035*Rate)); bool active=false,releasing=false,held=false,sequence=false; uint64_t age=0; float left=1,right=1,targetLeft=1,targetRight=1; int filterOverride=-1; float cutoffOverride=1,sendOverride=-1,send=0; VoiceFilter filter{}; int timbreOverride=-1,colourOverride=-1,envelopeStage=0,auditionFrames=0; bool synth=false,releaseStarted=false; int column=0; bool sliced=false,sliceReverse=false; int sliceStart=0,sliceEnd=0,sliceLength=0,sliceFadeIn=0,sliceFadeOut=0; float sliceGain=1; float cost=0; int transpose=0; float reverbOverride=-1,reverbSend=0; DriveState drive{}; EqState eq{}; };
     std::array<Voice,Voices> voices{};
     std::unique_ptr<BraidsVoice[]> synthVoices{new BraidsVoice[Voices]};
     std::unique_ptr<PlaitsVoice[]> plaitsVoices{new PlaitsVoice[Voices]};
@@ -48,6 +53,9 @@ class Engine {
     double untilRow=0; int cursor=0,swing=50; float volume=.45f; uint64_t age=0;
     std::array<InstrumentFX,Instruments> effects{};
     std::array<float,Instruments> coefficients{};
+    std::array<DriveShape,Instruments> drives{};
+    std::array<EqShape,Instruments> eqs{};
+    ReverbSettings reverbSettings;SharedReverb reverb;
     std::array<float,Instruments> levelGains=[]{std::array<float,Instruments> g;g.fill(1.f);return g;}();   // each instrument's LEVEL as a gain
     DelaySettings delaySettings;StereoDelay delay;
     std::array<TrackMix,Tracks> mixer{};
@@ -86,6 +94,8 @@ class Engine {
         if(effect==LowPass||effect==HighPass){mode=effect==LowPass?1:2;coefficient=filterCoefficient(value);it->filterOverride=mode;it->cutoffOverride=coefficient;}
         if(effect==DelaySend)it->sendOverride=value/100.f;
         it->send=it->sendOverride>=0?it->sendOverride:fx.send/100.f;
+        if(effect==ReverbSend)it->reverbOverride=value/100.f;
+        it->reverbSend=it->reverbOverride>=0?it->reverbOverride:fx.reverb/100.f;
         it->filter.prepare(mode,coefficient);
         lastNote.store(note);
     }
@@ -108,12 +118,13 @@ class Engine {
         }
     }
     void automate(int track,int effect,int value,int column) {
-        if(effect!=Pan&&effect!=LowPass&&effect!=HighPass&&effect!=DelaySend&&effect!=Timbre&&effect!=Colour)return;
+        if(effect!=Pan&&effect!=LowPass&&effect!=HighPass&&effect!=DelaySend&&effect!=ReverbSend&&effect!=Timbre&&effect!=Colour)return;
         float coefficient=(effect==LowPass||effect==HighPass)?filterCoefficient(value):1;
         for(auto& v:voices)if(v.active&&v.sequence&&v.track==track&&v.column==column){
             if(effect==Pan){v.targetLeft=std::min(1.f,(100-value)/50.f);v.targetRight=std::min(1.f,value/50.f);}
             if(effect==LowPass||effect==HighPass){v.filterOverride=effect==LowPass?1:2;v.cutoffOverride=coefficient;}
             if(effect==DelaySend)v.sendOverride=value/100.f;
+            if(effect==ReverbSend)v.reverbOverride=value/100.f;
             if(v.synth&&effect==Timbre)v.timbreOverride=value;
             if(v.synth&&effect==Colour)v.colourOverride=value;
         }
@@ -143,7 +154,10 @@ class Engine {
         case Command::Tempo: bpm=std::clamp(c.a,40,240);delay.configure(delaySettings,bpm.load()); break;
         case Command::Volume: volume=std::clamp(c.a,0,100)/100.f; break;
         case Command::InstrumentLevel: if(c.a>=0&&c.a<Instruments)levelGains[c.a]=std::pow(10.f,std::clamp(c.b,-24,12)/20.f);break;
-        case Command::InstrumentEffects: if(c.a>=0&&c.a<Instruments){effects[c.a]={std::clamp(c.b,0,2),std::clamp(c.c,0,100),std::clamp(c.d,0,100)};coefficients[c.a]=filterCoefficient(effects[c.a].cutoff);}break;
+        case Command::InstrumentEffects: if(c.a>=0&&c.a<Instruments){auto& fx=effects[c.a];fx.filter=std::clamp(c.b,0,2);fx.cutoff=std::clamp(c.c,0,100);fx.send=std::clamp(c.d,0,100);coefficients[c.a]=filterCoefficient(fx.cutoff);}break;
+        case Command::InstrumentDrive: if(c.a>=0&&c.a<Instruments){auto& fx=effects[c.a];fx.drive=std::clamp(c.b,0,100);fx.driveType=std::clamp(c.c,0,DriveTypes-1);fx.reverb=std::clamp(c.d,0,100);drives[c.a].prepare(fx.drive,fx.driveType);}break;
+        case Command::InstrumentEQ: if(c.a>=0&&c.a<Instruments){auto& fx=effects[c.a];fx.eqLow=std::clamp(c.b,-MaxEqGain,MaxEqGain);fx.eqMid=std::clamp(c.c,-MaxEqGain,MaxEqGain);fx.eqFreq=std::clamp(c.d,0,100);fx.eqHigh=std::clamp(c.e,-MaxEqGain,MaxEqGain);eqs[c.a].prepare(fx.eqLow,fx.eqMid,fx.eqFreq,fx.eqHigh);}break;
+        case Command::ReverbEffects: reverbSettings={std::clamp(c.a,0,100),std::clamp(c.b,0,100),std::clamp(c.c,0,100)};reverb.configure(reverbSettings);break;
         case Command::DelayEffects: delaySettings={std::clamp(c.a,0,4),std::clamp(c.b,0,85),std::clamp(c.c,0,100)};delay.configure(delaySettings,bpm.load());break;
         case Command::Sustain: sustain=c.a; if(!sustain) for(auto& v:voices) if(v.held&&!v.releasing){v.held=false;v.releasing=true;v.releaseRate=v.synth?releaseRates[v.instrument]:float(1./(.035*Rate));} break;
         }
@@ -175,7 +189,7 @@ public:
         if(next==read.load(std::memory_order_acquire)){overflow=true; return false;}
         (*queue)[w]=c;write.store(next,std::memory_order_release);return true;
     }
-    void resetVoices() {for(auto& v:voices)v.active=false;delay.clear();for(auto& meter:trackPeaks)meter.store(0);}
+    void resetVoices() {for(auto& v:voices)v.active=false;delay.clear();reverb.clear();for(auto& meter:trackPeaks)meter.store(0);}
     void render(float* out,unsigned frames) {
         if(overflow.exchange(false)){resetVoices();playing=false;read.store(write.load(std::memory_order_acquire));}
         auto r=read.load(std::memory_order_relaxed),w=write.load(std::memory_order_acquire);
@@ -197,8 +211,8 @@ public:
                 untilRow+=Rate*60./bpm.load()/4.*(swingOdd?(100-swing)/50.:swing/50.);swingOdd=!swingOdd;cursor=(cursor+1)%patternLengths[activePattern];if(cursor==0)advancePattern=true;
             }
             if(playing)untilRow--;
-            float l=0,rch=0,sendL=0,sendR=0;
-            std::array<float,Tracks> dryL{},dryR{},echoL{},echoR{};
+            float l=0,rch=0,sendL=0,sendR=0,roomL=0,roomR=0;
+            std::array<float,Tracks> dryL{},dryR{},echoL{},echoR{},verbL{},verbR{};
             for(auto& v:voices) if(v.active) {
                 const Sample& sound=samples[v.instrument];const auto& pcm=sound.pcm; size_t n=pcm.size()/2;
                 if(!v.synth&&v.sliced){if(v.sliceLength<=0||v.pos>=v.sliceLength){v.active=false;continue;}}
@@ -240,8 +254,11 @@ public:
                 }
                 const auto& fx=effects[v.instrument];
                 v.filter.process(vl,vr,v.filterOverride>=0?v.filterOverride:fx.filter,v.filterOverride>=0?v.cutoffOverride:coefficients[v.instrument]);
+                drives[v.instrument].process(vl,vr,v.drive);
+                processEq(eqs[v.instrument],v.eq,vl,vr);
                 v.send+=((v.sendOverride>=0?v.sendOverride:fx.send/100.f)-v.send)*.002f;
-                dryL[v.track]+=vl;dryR[v.track]+=vr;echoL[v.track]+=vl*v.send;echoR[v.track]+=vr*v.send;
+                v.reverbSend+=((v.reverbOverride>=0?v.reverbOverride:fx.reverb/100.f)-v.reverbSend)*.002f;
+                dryL[v.track]+=vl;dryR[v.track]+=vr;echoL[v.track]+=vl*v.send;echoR[v.track]+=vr*v.send;verbL[v.track]+=vl*v.reverbSend;verbR[v.track]+=vr*v.reverbSend;
                 v.pos+=v.step;if((v.releasing||(v.synth&&v.envelopeStage==2&&patches[v.instrument].sustain==0))&&v.env<=0)v.active=false;
             }
             // Mixer operates after per-note FX, before the shared delay and master.
@@ -251,10 +268,11 @@ public:
                 auto smooth=[](float& value,float target){value+=(target-value)*.004f;if(std::abs(value-target)<.00001f)value=target;};
                 smooth(mixGain[t],target);smooth(mixLeft[t],std::min(1.f,(100-m.pan)/50.f));smooth(mixRight[t],std::min(1.f,m.pan/50.f));
                 float gl=mixGain[t]*mixLeft[t],gr=mixGain[t]*mixRight[t];
-                float tl=dryL[t]*gl,tr=dryR[t]*gr;l+=tl;rch+=tr;sendL+=echoL[t]*gl;sendR+=echoR[t]*gr;
+                float tl=dryL[t]*gl,tr=dryR[t]*gr;l+=tl;rch+=tr;sendL+=echoL[t]*gl;sendR+=echoR[t]*gr;roomL+=verbL[t]*gl;roomR+=verbR[t]*gr;
                 meterPeaks[t]=std::max({meterPeaks[t],std::abs(tl),std::abs(tr)});
             }
             float wetL,wetR;delay.process(sendL,sendR,wetL,wetR);l+=wetL;rch+=wetR;
+            reverb.process(roomL,roomR,wetL,wetR);l+=wetL;rch+=wetR;
             out[2*i]=std::tanh(l*volume);out[2*i+1]=std::tanh(rch*volume);
             p=std::max({p,std::abs(out[2*i]),std::abs(out[2*i+1])});
         }

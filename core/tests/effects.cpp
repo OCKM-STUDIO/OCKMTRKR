@@ -48,5 +48,29 @@ int main(){
     Engine send;send.samples[0].pcm.assign(12000*2,.3f);send.push({Command::DelayEffects,1,0,100});
     send.push({Command::Edit,0,0,60,127,0});send.push({Command::Edit,1,0,-1,100,-1,DelaySend,100});send.push({Command::Play});
     send.render(b.data(),30000);assert(rms(b,13000,17000)==0&&rms(b,20000,22000)>.08);
+    {   // Drive: dirtier without getting much louder; each type changes the wave; 0 is untouched.
+        auto play=[](int drive,int type,std::vector<float>& out){Engine e;e.samples[0]=sine(200);e.push({Command::InstrumentDrive,0,drive,type,0});e.push({Command::On,0,60,127,0});out.assign(12000*2,0);e.render(out.data(),12000);};
+        std::vector<float> clean,dirty;play(0,DriveSoft,clean);
+        for(int type=0;type<DriveTypes;type++){
+            play(80,type,dirty);double diff=0;for(int i=2000;i<10000;i++)diff+=std::abs(dirty[i*2]-clean[i*2]);
+            assert(diff/8000>.01);assert(rms(dirty,2000,10000)<rms(clean,2000,10000)*2.5&&rms(dirty,2000,10000)>rms(clean,2000,10000)*.4);
+        }
+        std::vector<float> zero;play(0,DriveFold,zero);assert(zero==clean);
+        // EQ: +12 dB low shelf lifts 60 Hz about four times and leaves 5 kHz; a mid cut at 1 kHz.
+        auto eq=[](double hz,int low,int mid,int freq,int high){Engine e;e.samples[0]=sine(hz);e.push({Command::InstrumentEQ,0,low,mid,freq,high});e.push({Command::On,0,60,127,0});std::vector<float> b(24000*2);e.render(b.data(),24000);return rms(b,8000,20000);};
+        assert(eq(60,12,0,50,0)>eq(60,0,0,50,0)*3);assert(std::abs(eq(5000,12,0,50,0)/eq(5000,0,0,50,0)-1)<.1);
+        int k=0;while(eqMidHz(k)<1000)k++;
+        assert(eq(1000,0,-12,k,0)<eq(1000,0,0,k,0)*.35);assert(eq(12000,0,0,50,12)>eq(12000,0,0,50,0)*3);
+        // Reverb: a short click with a send leaves a tail after it; without a send there's none; R
+        // on a step sends that note; Stop clears the tail.
+        auto tail=[](int send,int stepR){Engine e;e.samples[0].pcm.assign(480*2,.4f);e.push({Command::InstrumentDrive,0,0,0,send});e.push({Command::ReverbEffects,70,60,100});
+            if(stepR>=0){e.push({Command::Edit,0,0,60,127,0,ReverbSend,stepR});e.push({Command::Play});}else e.push({Command::On,0,60,127,0});
+            std::vector<float> b(24000*2);e.render(b.data(),24000);return std::make_pair(rms(b,6000,12000),rms(b,6000,12000,1));};
+        assert(tail(100,-1).first>.002&&tail(100,-1).second>.002);assert(tail(0,-1).first==0);
+        assert(tail(0,100).first>.002);assert(tail(100,0).first==0);
+        Engine e;e.samples[0].pcm.assign(480*2,.4f);e.push({Command::InstrumentDrive,0,0,0,100});e.push({Command::On,0,60,127,0});
+        std::vector<float> b(24000*2);e.render(b.data(),24000);e.push({Command::Stop});e.render(b.data(),24000);assert(rms(b,0,24000)==0);
+        std::cout<<"PASS: drive types (bounded level), EQ shelves and bell, reverb send, R step effect, Stop clears the reverb\n";
+    }
     std::cout<<"PASS: low/high-pass frequency response, row filter overrides, timed echoes, stereo feedback decay, tempo sync, row delay sends, zero-send override, Stop/Panic/reset clearing tails, bounded parameter sweeps, blank-row filter/pan/delay automation, lane isolation, no retrigger, new-note defaults\n";
 }

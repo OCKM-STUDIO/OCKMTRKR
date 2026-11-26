@@ -1,5 +1,5 @@
 #pragma once
-// Writes a Project as a .trkr file (version 16), the same keys and shapes the Mac writes,
+// Writes a Project as a .trkr file (version 17), the same keys and shapes the Mac writes,
 // so the Mac opens what the handheld saves and the handheld reads it back unchanged.
 #include <cmath>
 #include <cstdio>
@@ -37,8 +37,9 @@ inline std::string number(double v) {
 inline std::string writeProject(const Project& p) {
     using namespace project_writer;
     std::ostringstream o;
-    o << "{\n \"version\": 16,\n \"bpm\": " << p.bpm << ",\n \"volume\": " << p.volume << ",\n \"swing\": " << p.swing << ",\n";
+    o << "{\n \"version\": 17,\n \"bpm\": " << p.bpm << ",\n \"volume\": " << p.volume << ",\n \"swing\": " << p.swing << ",\n";
     o << " \"delay\": {\"division\": " << p.delay.division << ", \"feedback\": " << p.delay.feedback << ", \"mix\": " << p.delay.mix << "},\n";
+    o << " \"reverb\": {\"size\": " << p.reverb.size << ", \"tone\": " << p.reverb.tone << ", \"mix\": " << p.reverb.mix << "},\n";
     o << " \"mixer\": [";
     for (int t = 0; t < Tracks; t++) {
         const TrackMix& m = p.mixer[size_t(t)];
@@ -59,6 +60,8 @@ inline std::string writeProject(const Project& p) {
           << ", \"demo\": " << s.demo << ", \"filter\": " << s.fx.filter << ", \"cutoff\": " << s.fx.cutoff << ", \"send\": " << s.fx.send << ", \"level\": " << s.fx.level
           << ", \"keys\": " << quoted(s.sliceKeys ? "slices" : "pitch") << ", \"tune\": " << s.tune << ", \"fine\": " << s.fine
           << ", \"bpm\": " << number(s.bpm10 / 10.0) << ", \"sync\": " << (s.sync ? 1 : 0) << ", \"stretch\": " << (s.stretch ? 1 : 0)
+          << ", \"drive\": " << s.fx.drive << ", \"driveType\": " << quoted(driveTypeKey(s.fx.driveType)) << ", \"reverb\": " << s.fx.reverb
+          << ", \"eqLow\": " << s.fx.eqLow << ", \"eqMid\": " << s.fx.eqMid << ", \"eqFreq\": " << s.fx.eqFreq << ", \"eqHigh\": " << s.fx.eqHigh
           << ",\n   \"synth\": {\"engine\": " << quoted(y.engine == PlaitsEngine ? "plaits" : y.engine == RingsEngine ? "rings" : "braids") << ", \"model\": " << y.model
           << ", \"timbre\": " << y.timbre << ", \"colour\": " << y.colour << ", \"harmonics\": " << y.harmonics << ", \"position\": " << y.position
           << ", \"attack\": " << y.attack << ", \"decay\": " << y.decay << ", \"sustain\": " << y.sustain << ", \"release\": " << y.release << "}"

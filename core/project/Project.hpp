@@ -34,8 +34,9 @@ struct InstrumentSpec {
 };
 
 struct Project {
-    int version = 16, bpm = 120, volume = 80, swing = 50;
+    int version = 17, bpm = 120, volume = 80, swing = 50;
     DelaySettings delay;
+    ReverbSettings reverb;
     std::array<TrackMix, Tracks> mixer{};
     std::array<InstrumentSpec, Instruments> instruments{};
     std::vector<PatternData> patterns;
@@ -53,10 +54,10 @@ inline bool parseProject(const std::string& text, Project& out, std::string& err
     Json p;
     std::string why;
     if (!parseJson(text, p, why)) return fail(error, "That file isn't valid JSON (" + why + ").");
-    if (!p.isObject() || !p["version"].isInt(1, 16)) return fail(error, "That isn't an OCKM TRKR project (supported versions: 8 to 16).");
+    if (!p.isObject() || !p["version"].isInt(1, 17)) return fail(error, "That isn't an OCKM TRKR project (supported versions: 8 to 17).");
     const int version = p["version"].toInt();
     if (version < 8) return fail(error, "This project is from an older OCKM TRKR (version " + std::to_string(version) + "). Open it on the Mac and save it once to update it.");
-    const int maxEffect = version >= 11 ? LastEffect : int(Colour);   // 9 was SLC before version 14, K since
+    const int maxEffect = version >= 17 ? LastEffect : version >= 11 ? int(Pitch) : int(Colour);   // 9 was SLC before version 14, K since; R from 17
     Project r;
     r.version = version;
 
@@ -66,6 +67,11 @@ inline bool parseProject(const std::string& text, Project& out, std::string& err
     const Json& d = p["delay"];
     if (!d["division"].isInt(0, 4) || !d["feedback"].isInt(0, 85) || !d["mix"].isInt(0, 100)) return fail(error, "The delay settings are out of range.");
     r.delay = {d["division"].toInt(), d["feedback"].toInt(), d["mix"].toInt()};
+    if (version >= 17) {
+        const Json& v = p["reverb"];
+        if (!v["size"].isInt(0, 100) || !v["tone"].isInt(0, 100) || !v["mix"].isInt(0, 100)) return fail(error, "The reverb settings are out of range.");
+        r.reverb = {v["size"].toInt(), v["tone"].toInt(), v["mix"].toInt()};
+    } else r.reverb.mix = 0;   // older projects had no reverb
 
     const Json& mix = p["mixer"];
     if (!mix.isArray() || mix.size() != size_t(Tracks)) return fail(error, "The mixer needs 16 tracks.");
@@ -95,6 +101,16 @@ inline bool parseProject(const std::string& text, Project& out, std::string& err
         if (version >= 16) {
             if (!in["level"].isInt(MinLevel, MaxLevel)) return fail(error, where + " has its level out of range.");
             s.fx.level = in["level"].toInt();
+        }
+        if (version >= 17) {
+            const Json& type = in["driveType"];
+            int t = -1;
+            for (int k = 0; k < DriveTypes; k++) if (type.isString() && type.string == driveTypeKey(k)) t = k;
+            if (t < 0 || !in["drive"].isInt(0, 100) || !in["reverb"].isInt(0, 100)) return fail(error, where + " has its drive or reverb out of range.");
+            if (!in["eqLow"].isInt(-MaxEqGain, MaxEqGain) || !in["eqMid"].isInt(-MaxEqGain, MaxEqGain) || !in["eqFreq"].isInt(0, 100) || !in["eqHigh"].isInt(-MaxEqGain, MaxEqGain))
+                return fail(error, where + " has its EQ out of range.");
+            s.fx.drive = in["drive"].toInt(); s.fx.driveType = t; s.fx.reverb = in["reverb"].toInt();
+            s.fx.eqLow = in["eqLow"].toInt(); s.fx.eqMid = in["eqMid"].toInt(); s.fx.eqFreq = in["eqFreq"].toInt(); s.fx.eqHigh = in["eqHigh"].toInt();
         }
         if (version >= 15) {
             const Json& bpm = in["bpm"];
@@ -299,12 +315,15 @@ inline void applyProject(Engine& e, const Project& p, std::array<Sample, Instrum
         const auto& fx = p.instruments[size_t(i)].fx;
         e.push({Command::InstrumentEffects, i, fx.filter, fx.cutoff, fx.send});
         e.push({Command::InstrumentLevel, i, fx.level});
+        e.push({Command::InstrumentDrive, i, fx.drive, fx.driveType, fx.reverb});
+        e.push({Command::InstrumentEQ, i, fx.eqLow, fx.eqMid, fx.eqFreq, fx.eqHigh});
     }
     for (int t = 0; t < Tracks; t++) {
         const auto& m = p.mixer[size_t(t)];
         e.push({Command::TrackMixer, t, m.level, m.pan, int(m.mute), int(m.solo)});
     }
     e.push({Command::DelayEffects, p.delay.division, p.delay.feedback, p.delay.mix});
+    e.push({Command::ReverbEffects, p.reverb.size, p.reverb.tone, p.reverb.mix});
     e.installPatterns(p.patterns, p.patternLengths);
     for (int i = 0; i < int(p.song.size()); i++) e.push({Command::SongEntry, i, p.song[size_t(i)]});
     e.push({Command::SongLength, int(p.song.size())});

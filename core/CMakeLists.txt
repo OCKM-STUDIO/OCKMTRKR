@@ -44,7 +44,8 @@ file(GLOB OCKM_RINGS_SOURCES CONFIGURE_DEPENDS ${VENDOR}/rings/rings/dsp/*.cc)
 add_library(ockm_rings STATIC
     ${OCKM_RINGS_SOURCES}
     ${VENDOR}/rings/rings/resources.cc
-    synth/RingsSynth.cpp)
+    synth/RingsSynth.cpp
+    engine/Reverb.cpp)
 target_include_directories(ockm_rings PRIVATE ${VENDOR}/rings ${VENDOR}/plaits ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(ockm_rings PRIVATE TEST)
 target_compile_options(ockm_rings PRIVATE -fwrapv ${OCKM_DSP_WARNINGS} ${OCKM_DSP_SANITIZE})

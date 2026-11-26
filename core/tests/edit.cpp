@@ -28,7 +28,8 @@ int main() {
     assert(!adjustField(c, Field::Value, 1));            // no effect yet
     assert(adjustField(c, Field::Effect, 1) && c.effect == Pan && effectLetter(c.effect) == 'P');
     assert(adjustField(c, Field::Effect, -1) && c.effect == NoEffect);
-    assert(adjustField(c, Field::Effect, -1) && c.effect == Pitch && effectLetter(Pitch) == 'K');   // wraps
+    assert(adjustField(c, Field::Effect, -1) && c.effect == ReverbSend && effectLetter(ReverbSend) == 'R');   // wraps
+    assert(adjustField(c, Field::Effect, -1) && c.effect == Pitch && effectLetter(Pitch) == 'K');
     assert(c.value == PitchCentre);                                                                 // K starts at no change
     assert(adjustField(c, Field::Value, 100) && c.value == 2 * PitchCentre);                        // +24 at most
     assert(adjustField(c, Field::Effect, -1) && c.effect == Colour && c.value == 0);                 // leaving K resets

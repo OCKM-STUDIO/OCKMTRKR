@@ -3,7 +3,19 @@
 #include <cmath>
 #include <vector>
 namespace tracker {
-struct InstrumentFX { int filter=0, cutoff=70, send=0, level=0; };   // level: dB, -24..+12, on every note
+// Each instrument's effects, applied to every note it plays: filter, then drive, then EQ.
+// level: dB, -24..+12. drive: 0..100 (0 is off), driveType a DriveType. EQ gains in dB,
+// -12..+12; eqFreq 0..100 is the middle band's centre, 200 Hz to 8 kHz. reverb: its send.
+struct InstrumentFX {
+    int filter=0, cutoff=70, send=0, level=0;
+    int drive=0, driveType=0, reverb=0;
+    int eqLow=0, eqMid=0, eqFreq=50, eqHigh=0;
+};
+enum DriveType { DriveSoft, DriveHard, DriveFold, DriveCrush, DriveTypes };
+constexpr int MaxEqGain=12;
+inline const char* driveTypeName(int t){static const char* n[]={"SOFT","HARD","FOLD","CRUSH"};return n[std::clamp(t,0,DriveTypes-1)];}
+inline const char* driveTypeKey(int t){static const char* n[]={"soft","hard","fold","crush"};return n[std::clamp(t,0,DriveTypes-1)];}
+inline double eqMidHz(int value){return 200.*std::pow(40.,std::clamp(value,0,100)/100.);}
 struct DelaySettings { int division=1, feedback=35, mix=40; };
 inline double cutoffHz(int value){return 30.*std::pow(600.,std::clamp(value,0,100)/100.);}
 inline float filterCoefficient(int value){return float(1.-std::exp(-2.*3.141592653589793*cutoffHz(value)/48000.));}
@@ -24,6 +36,60 @@ struct VoiceFilter {
         l=values[0];r=values[1];
     }
 };
+// Drive, per note. Soft is tape-like (tanh), hard clips, fold wraps loud peaks back down
+// (a wavefolder), crush lowers the bit depth and the sample rate. Soft, hard and fold keep a
+// half-scale signal at about the same level as the drive goes up, so it gets dirtier, not louder.
+struct DriveState { float held[2]{}; int count=0; };
+struct DriveShape {
+    int type=DriveSoft; float pre=1,post=1,levels=65536; int hold=1; bool on=false;
+    void prepare(int drive,int kind){
+        on=drive>0;type=std::clamp(kind,0,DriveTypes-1);const float d=std::clamp(drive,0,100)/100.f;
+        pre=1+d*d*30;
+        auto shape=[&](float x){return type==DriveSoft?std::tanh(x):type==DriveHard?std::clamp(x,-1.f,1.f):std::sin(x);};
+        post=type==DriveCrush?1.f:type==DriveFold?.6f:.5f/std::max(.05f,std::abs(shape(pre*.5f)));   // a fold's peaks wander, so a fixed trim
+        levels=std::pow(2.f,16-d*13);hold=1+int(d*d*23);   // 16 bits down to 3; 48 kHz down to 2 kHz
+    }
+    void process(float& l,float& r,DriveState& s)const{
+        if(!on)return;
+        if(type==DriveCrush){
+            if(s.count--<=0){s.count=hold-1;s.held[0]=std::round(l*levels)/levels;s.held[1]=std::round(r*levels)/levels;}
+            l=s.held[0];r=s.held[1];return;
+        }
+        auto shape=[&](float x){return type==DriveSoft?std::tanh(x):type==DriveHard?std::clamp(x,-1.f,1.f):std::sin(x);};
+        l=shape(l*pre)*post;r=shape(r*pre)*post;
+    }
+};
+// The three-band EQ: a low shelf at 120 Hz, a bell at eqFreq (an octave and a half wide) and
+// a high shelf at 8 kHz, as biquads (RBJ cookbook). Coefficients per instrument, state per note.
+struct Biquad { float b0=1,b1=0,b2=0,a1=0,a2=0; };
+struct EqShape {
+    Biquad band[3]; bool on=false;
+    void prepare(int low,int mid,int freq,int high){
+        on=low||mid||high;
+        constexpr double pi=3.141592653589793,rate=48000;
+        auto shelf=[&](double hz,double dB,bool isHigh){
+            const double A=std::pow(10.,dB/40.),w=2*pi*hz/rate,c=std::cos(w),al=std::sin(w)/2*std::sqrt(2.),sq=2*std::sqrt(A)*al;
+            double b0,b1,b2,a0,a1,a2;
+            if(isHigh){b0=A*((A+1)+(A-1)*c+sq);b1=-2*A*((A-1)+(A+1)*c);b2=A*((A+1)+(A-1)*c-sq);a0=(A+1)-(A-1)*c+sq;a1=2*((A-1)-(A+1)*c);a2=(A+1)-(A-1)*c-sq;}
+            else{b0=A*((A+1)-(A-1)*c+sq);b1=2*A*((A-1)-(A+1)*c);b2=A*((A+1)-(A-1)*c-sq);a0=(A+1)+(A-1)*c+sq;a1=-2*((A-1)+(A+1)*c);a2=(A+1)+(A-1)*c-sq;}
+            return Biquad{float(b0/a0),float(b1/a0),float(b2/a0),float(a1/a0),float(a2/a0)};
+        };
+        auto bell=[&](double hz,double dB){
+            const double A=std::pow(10.,dB/40.),w=2*pi*hz/rate,al=std::sin(w)/(2*.9),c=std::cos(w),a0=1+al/A;
+            return Biquad{float((1+al*A)/a0),float(-2*c/a0),float((1-al*A)/a0),float(-2*c/a0),float((1-al/A)/a0)};
+        };
+        band[0]=shelf(120,std::clamp(low,-MaxEqGain,MaxEqGain),false);
+        band[1]=bell(eqMidHz(freq),std::clamp(mid,-MaxEqGain,MaxEqGain));
+        band[2]=shelf(8000,std::clamp(high,-MaxEqGain,MaxEqGain),true);
+    }
+};
+struct EqState { float z[3][2][2]{}; };
+inline void processEq(const EqShape& eq,EqState& s,float& l,float& r){
+    if(!eq.on)return;
+    float* ch[2]={&l,&r};
+    for(int b=0;b<3;b++){const Biquad& q=eq.band[b];
+        for(int c=0;c<2;c++){float x=*ch[c],y=q.b0*x+s.z[b][c][0];s.z[b][c][0]=q.b1*x-q.a1*y+s.z[b][c][1];s.z[b][c][1]=q.b2*x-q.a2*y;*ch[c]=y;}}
+}
 // Allocated once before audio starts. Read taps crossfade when tempo/division changes.
 class StereoDelay {
     static constexpr int Capacity=192004;
