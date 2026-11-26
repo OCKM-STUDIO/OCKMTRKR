@@ -17,7 +17,7 @@ This document describes how one codebase will serve two front ends: the existing
 OCKMTRKR/
   core/                   plain C++17; no Cocoa, Foundation, SDL or ALSA
     engine/               Engine, AudioEffects, Automation, SampleEditing
-    synth/                BraidsSynth, PlaitsSynth, model info tables
+    synth/                BraidsSynth, PlaitsSynth, RingsSynth, model info tables, built-in presets
     project/              Project model, JSON load/save, sample path resolution, WAV/AIFF loader
     edit/                 pattern operations: copy/paste, fill, transpose, clear, duplicate
     tests/                plain C++ tests; run on macOS and Linux
@@ -27,7 +27,7 @@ OCKMTRKR/
     handheld/             SDL2 front end: 640×480, button-driven, no mouse or typing
       knulli/             launcher script, port folder layout, packaging script
   vendor/
-    braids/  plaits/      pinned Mutable Instruments DSP (MIT)
+    braids/  plaits/  rings/   pinned Mutable Instruments DSP (MIT)
     dr_wav/  json/        small permissive single-header libraries (to be chosen)
     tracker-ce/           Polyend reference only; git-ignored, never linked or copied
   tests/fixtures/         .trkr projects saved by both platforms

@@ -18,6 +18,7 @@
 #include <unistd.h>
 #endif
 #include "synth/PlaitsModelInfo.hpp"
+#include "synth/RingsModelInfo.hpp"
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -35,7 +36,7 @@ unsigned bufferFrames = 256;
 double measureSeconds = 1.0, warmSeconds = 0.25;
 constexpr double Target = 70;   // highest sustained load we'd ship with, in %
 
-enum Kind { SampleVoice, BraidsVoiceKind, PlaitsVoiceKind };
+enum Kind { SampleVoice, BraidsVoiceKind, PlaitsVoiceKind, RingsVoiceKind };
 
 struct Setup {
     Kind kind = SampleVoice;
@@ -74,7 +75,7 @@ std::unique_ptr<Engine> makeEngine(const Setup& setup) {
     } else {
         e->samples[0].synth = true;
         Command c{Command::SynthParameters, 0};
-        c.patch.engine = setup.kind == PlaitsVoiceKind ? PlaitsEngine : BraidsEngine;
+        c.patch.engine = setup.kind == PlaitsVoiceKind ? PlaitsEngine : setup.kind == RingsVoiceKind ? RingsEngine : BraidsEngine;
         c.patch.model = setup.model;
         c.patch.timbre = 50; c.patch.colour = 50; c.patch.harmonics = 50;
         c.patch.attack = 0; c.patch.sustain = 100; c.patch.release = 20;
@@ -125,7 +126,7 @@ int maxVoices(const Setup& setup, double base, Load* atLimit) {
 }
 
 const char* kindName(Kind k) {
-    return k == SampleVoice ? "Sample" : k == BraidsVoiceKind ? "Braids" : "Plaits";
+    return k == SampleVoice ? "Sample" : k == BraidsVoiceKind ? "Braids" : k == RingsVoiceKind ? "Rings" : "Plaits";
 }
 
 struct ModelCost { int model; double perVoice; };
@@ -138,7 +139,7 @@ std::vector<ModelCost> modelCosts(Kind kind, int count, const std::vector<int>& 
         Load l = measure({kind, model, false}, voices);
         double perVoice = std::max(0.0, (l.average - base) / voices);
         costs.push_back({model, perVoice});
-        const char* name = kind == PlaitsVoiceKind ? plaitsModelNames[model] : synthModelNames[model];
+        const char* name = kind == PlaitsVoiceKind ? plaitsModelNames[model] : kind == RingsVoiceKind ? ringsModelNames[model] : synthModelNames[model];
         printf("  %-7s %2d %-28s %6.2f%% per voice  -> about %2d voices\n", kindName(kind), model, name, perVoice,
                std::min(Voices, int((Target - base) / std::max(1e-6, perVoice))));
         fflush(stdout);
@@ -219,10 +220,13 @@ int main(int argc, char** argv) {
         printf("Cost of each synth model (8 voices held, no effects):\n");
         auto braids = modelCosts(BraidsVoiceKind, SynthModels, braidsOnly, base);
         auto plaits = modelCosts(PlaitsVoiceKind, PlaitsModels, plaitsOnly, base);
+        auto rings = modelCosts(RingsVoiceKind, RingsModels, quick ? std::vector<int>{0, 2} : std::vector<int>{}, base);
         heavyBraids = heaviest(braids);
         heavyPlaits = heaviest(plaits);
         printf("\nBraids: average %.2f%% per voice, heaviest %s at %.2f%%\n", averageCost(braids), synthModelNames[heavyBraids.model], heavyBraids.perVoice);
-        printf("Plaits: average %.2f%% per voice, heaviest %s at %.2f%%\n\n", averageCost(plaits), plaitsModelNames[heavyPlaits.model], heavyPlaits.perVoice);
+        printf("Plaits: average %.2f%% per voice, heaviest %s at %.2f%%\n", averageCost(plaits), plaitsModelNames[heavyPlaits.model], heavyPlaits.perVoice);
+        auto heavyRings = heaviest(rings);
+        printf("Rings: average %.2f%% per voice, heaviest %s at %.2f%%\n\n", averageCost(rings), ringsModelNames[heavyRings.model], heavyRings.perVoice);
     }
     // Spikes are rare, so measure the limits over longer runs.
     if (!quick) measureSeconds = 5;

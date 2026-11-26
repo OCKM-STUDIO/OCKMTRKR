@@ -1,6 +1,6 @@
 # Third-party notices
 
-OCKM TRKR includes the Braids macro oscillator by Emilie Gillet. This is an independent desktop instrument; it is not an official Mutable Instruments, Polyend or Dirtywave product, and does not claim M8 project compatibility.
+OCKM TRKR includes the Braids macro oscillator, the Plaits macro oscillator and the Rings resonator by Emilie Gillet. This is an independent desktop instrument; it is not an official Mutable Instruments, Polyend or Dirtywave product, and does not claim M8 project compatibility.
 
 ## Braids and stmlib
 
@@ -47,6 +47,17 @@ THE SOFTWARE.
 - Local change: `plaits/user_data.h` includes `<cstdio>` in its `TEST` block. Its mock flash functions call `printf`, which macOS headers happen to declare already but GCC on Linux does not. Behaviour is unchanged.
 - Model numbers are Plaits' own engine registration order (24 engines). They are not remapped onto Braids model numbers.
 - The adapter renders Plaits at 48 kHz and shapes amplitude with OCKM TRKR's ADSR. `vendor/plaits/stmlib/utils/random.cc` is not compiled; the Braids copy provides the one `stmlib::Random` state.
+
+## Rings
+
+- Rings source: https://github.com/pichenettes/eurorack/tree/f4cfa7697095a28d292bff758beb51deb49b5a86/rings
+- Pinned revision: `f4cfa7697095a28d292bff758beb51deb49b5a86` (the same eurorack commit as Braids and Plaits)
+- Licence: MIT, the same terms as the Braids section above (the eurorack repository's README: "Code (STM32F projects): MIT license"). Individual copyright notices are preserved in every vendored source file.
+- Only the DSP (`rings/dsp/`, without the string-synth "Disastrous Peace" part) and the generated lookup tables (`rings/resources.*`) are included, unchanged; hardware, bootloader, drivers, firmware UI, settings and the test harness are not.
+- stmlib is not copied again: Rings compiles against the Plaits copy (the same revision), and links the stmlib units and `stmlib::Random` already built for Plaits and Braids.
+- The adapter plays each note on its own Rings Part at polyphony 1, struck by Rings' internal exciter, at 48 kHz in 24-sample blocks. It sums the two outputs to mono, raises the level about 10 dB with a soft knee, and shapes amplitude with OCKM TRKR's ADSR.
+- Model numbers are Rings' own order: modal, sympathetic strings, string, then the bonus FM voice, quantised sympathetic strings and string with reverb.
+- Not an official Mutable Instruments product.
 
 ## Other materials
 

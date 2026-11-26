@@ -38,10 +38,22 @@ target_include_directories(ockm_plaits PRIVATE ${VENDOR}/plaits ${CMAKE_CURRENT_
 target_compile_definitions(ockm_plaits PRIVATE TEST)
 target_compile_options(ockm_plaits PRIVATE -fwrapv ${OCKM_DSP_WARNINGS} ${OCKM_DSP_SANITIZE})
 
+# Rings and its adapter. Rings' own DSP only; the shared stmlib (same eurorack revision) comes from
+# the Plaits copy, and its compiled parts (units, random) from ockm_plaits and ockm_braids.
+file(GLOB OCKM_RINGS_SOURCES CONFIGURE_DEPENDS ${VENDOR}/rings/rings/dsp/*.cc)
+add_library(ockm_rings STATIC
+    ${OCKM_RINGS_SOURCES}
+    ${VENDOR}/rings/rings/resources.cc
+    synth/RingsSynth.cpp)
+target_include_directories(ockm_rings PRIVATE ${VENDOR}/rings ${VENDOR}/plaits ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(ockm_rings PRIVATE TEST)
+target_compile_options(ockm_rings PRIVATE -fwrapv ${OCKM_DSP_WARNINGS} ${OCKM_DSP_SANITIZE})
+target_link_libraries(ockm_rings PRIVATE ockm_plaits $<LINK_ONLY:ockm_braids>)
+
 # Header-only core. Include as "engine/Engine.hpp", "synth/BraidsSynth.hpp" and so on.
 add_library(ockm_core INTERFACE)
 target_include_directories(ockm_core INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(ockm_core INTERFACE ockm_braids ockm_plaits)
+target_link_libraries(ockm_core INTERFACE ockm_braids ockm_plaits ockm_rings)
 target_compile_features(ockm_core INTERFACE cxx_std_17)
 
 # Voice benchmark: how many voices a machine can render in real time (see bench/voice_bench.cpp).

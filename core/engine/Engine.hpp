@@ -32,6 +32,7 @@ class Engine {
     std::array<Voice,Voices> voices{};
     std::unique_ptr<BraidsVoice[]> synthVoices{new BraidsVoice[Voices]};
     std::unique_ptr<PlaitsVoice[]> plaitsVoices{new PlaitsVoice[Voices]};
+    std::unique_ptr<RingsVoice[]> ringsVoices{new RingsVoice[Voices]};
     std::array<SynthPatch,Instruments> patches{};
     std::array<float,Instruments> attackRates{},decayRates{},releaseRates{};
     // Four-column pattern edits can enqueue 2048 cells at once. Keep headroom for undo/redo bursts.
@@ -56,7 +57,7 @@ class Engine {
         if(it==voices.end()) it=std::min_element(voices.begin(),voices.end(),[](auto&a,auto&b){return a.age<b.age;});
         *it={track,note,instrument,0,std::pow(2.,(note-samples[instrument].root)/12.),velocity/127.f,0,float(1./(.035*Rate)),true,false,false,sequence,++age};
         it->column=column;it->synth=samples[instrument].synth;it->cost=cost;
-        if(it->synth){auto slot=it-voices.begin();if(patches[instrument].engine==PlaitsEngine)plaitsVoices[slot].start(patches[instrument].model);else synthVoices[slot].start(patches[instrument].model);}
+        if(it->synth){auto slot=it-voices.begin();const int kind=patches[instrument].engine;if(kind==PlaitsEngine)plaitsVoices[slot].start(patches[instrument].model);else if(kind==RingsEngine)ringsVoices[slot].start(patches[instrument].model);else synthVoices[slot].start(patches[instrument].model);}
         if(effect==Timbre)it->timbreOverride=value;
         if(effect==Colour)it->colourOverride=value;
         if(effect==Offset&&!it->synth)it->pos=(samples[instrument].pcm.size()/2)*std::clamp(value,0,99)/100.;
@@ -77,6 +78,7 @@ class Engine {
         if(!budget.limited())return 0;
         if(!samples[instrument].synth)return budget.sample;
         const auto& p=patches[instrument];
+        if(p.engine==RingsEngine)return budget.rings[std::clamp(p.model,0,RingsModels-1)];
         return p.engine==PlaitsEngine?budget.plaits[std::clamp(p.model,0,PlaitsModels-1)]:budget.braids[std::clamp(p.model,0,SynthModels-1)];
     }
     // Free voices until `cost` fits in the budget: fading voices first, then the oldest.
@@ -168,8 +170,9 @@ public:
                     const Cell& cell=patterns[activePattern][cursor][t][col];
                     if(cell.note==-1){automate(t,cell.effect,cell.value,col);continue;}
                     if(cell.note>=0&&cell.effect==Chance){random=random*1664525+1013904223;if(int(random%100)>=cell.value)continue;}
-                    // New notes choke only this sequencer lane, with a 2ms anti-click tail.
-                    for(auto& v:voices) if(v.active&&v.sequence&&v.track==t&&v.column==col){v.releasing=true;v.releaseStarted=false;v.releaseRate=cell.note==-2?(v.synth?releaseRates[v.instrument]:float(1./(.035*Rate))):float(1./(.002*Rate));}
+                    // New notes choke only this sequencer lane, with a 2ms anti-click tail. A Rings
+                    // resonator rings out over its own release instead: the ring is the sound.
+                    for(auto& v:voices) if(v.active&&v.sequence&&v.track==t&&v.column==col){v.releasing=true;v.releaseStarted=false;const bool ringOut=v.synth&&patches[v.instrument].engine==RingsEngine;v.releaseRate=cell.note==-2||ringOut?(v.synth?releaseRates[v.instrument]:float(1./(.035*Rate))):float(1./(.002*Rate));}
                     if(cell.note>=0)on(t,cell.note,cell.velocity,cell.instrument,true,cell.effect,cell.value,col);
                 }
                 untilRow+=Rate*60./bpm.load()/4.*(swingOdd?(100-swing)/50.:swing/50.);swingOdd=!swingOdd;cursor=(cursor+1)%patternLengths[activePattern];if(cursor==0)advancePattern=true;
@@ -196,7 +199,10 @@ public:
                 if(v.synth){
                     const auto& patch=patches[v.instrument];
                     int timbre=v.timbreOverride>=0?v.timbreOverride:patch.timbre,colour=v.colourOverride>=0?v.colourOverride:patch.colour;
-                    float sample=patch.engine==PlaitsEngine?plaitsVoices[&v-voices.data()].next(v.note,patch.model,patch.harmonics,timbre,colour):synthVoices[&v-voices.data()].next(v.note,patch.model,timbre,colour);
+                    const auto slot=&v-voices.data();
+                    float sample=patch.engine==PlaitsEngine?plaitsVoices[slot].next(v.note,patch.model,patch.harmonics,timbre,colour)
+                        :patch.engine==RingsEngine?ringsVoices[slot].next(v.note,patch.model,patch.harmonics,timbre,colour,patch.position)
+                        :synthVoices[slot].next(v.note,patch.model,timbre,colour);
                     vl=sample*v.gain*v.env*v.left;vr=sample*v.gain*v.env*v.right;
                 }else if(v.sliced){
                     const auto& source=sampleSource(sound);

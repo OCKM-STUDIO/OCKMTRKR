@@ -7,6 +7,7 @@
 #include <new>
 #include "braids/macro_oscillator.h"
 #include "synth/PlaitsSynth.hpp"
+#include "synth/RingsSynth.hpp"
 
 namespace tracker {
 // Stable model numbers are the upstream Braids enum, excluding its hidden Easter egg.
@@ -20,14 +21,24 @@ inline constexpr const char* synthModelNames[]={
 };
 static_assert(std::size(synthModelNames)==SynthModels);
 struct SynthPatch {
-    int model=1,timbre=40,colour=50,attack=2,decay=25,sustain=75,release=20,engine=BraidsEngine,harmonics=50;
+    // Braids: timbre, colour. Plaits: harmonics, timbre, morph (in colour).
+    // Rings: structure (in harmonics), brightness (timbre), damping (colour), position.
+    int model=1,timbre=40,colour=50,attack=2,decay=25,sustain=75,release=20,engine=BraidsEngine,harmonics=50,position=50;
 };
 inline SynthPatch clampPatch(SynthPatch p){
-    p.engine=p.engine==PlaitsEngine?PlaitsEngine:BraidsEngine;
-    p.model=std::clamp(p.model,0,(p.engine==PlaitsEngine?PlaitsModels:SynthModels)-1);
+    p.engine=p.engine==PlaitsEngine||p.engine==RingsEngine?p.engine:BraidsEngine;
+    p.model=std::clamp(p.model,0,(p.engine==PlaitsEngine?PlaitsModels:p.engine==RingsEngine?RingsModels:SynthModels)-1);p.position=std::clamp(p.position,0,100);
     p.timbre=std::clamp(p.timbre,0,100);p.colour=std::clamp(p.colour,0,100);p.harmonics=std::clamp(p.harmonics,0,100);
     p.attack=std::clamp(p.attack,0,100);p.decay=std::clamp(p.decay,0,100);
     p.sustain=std::clamp(p.sustain,0,100);p.release=std::clamp(p.release,0,100);return p;
+}
+// What a new synth of each engine starts as. Rings holds at full and releases
+// slowly, so the resonator's own ring isn't cut short.
+inline SynthPatch newSynthPatch(int engine){
+    SynthPatch p;p.engine=engine==PlaitsEngine||engine==RingsEngine?engine:BraidsEngine;
+    if(p.engine==PlaitsEngine){p.model=0;p.timbre=50;}
+    if(p.engine==RingsEngine){p.model=0;p.harmonics=40;p.timbre=50;p.colour=55;p.position=30;p.attack=0;p.decay=50;p.sustain=100;p.release=75;}
+    return p;
 }
 inline float envelopeSeconds(int value){return .002f*std::pow(2500.f,value/100.f);}
 
