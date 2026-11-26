@@ -1497,15 +1497,18 @@ public:
         drawHints(d, {{"A+\x03\x01", "change"}, {"B+A", "clear"}, {"X", "hear"}, {"L1/R1", "instrument"}, {"B", "back"}});
     }
 
-    // ---- live: effects held on the D-pad, on the chosen tracks; the pattern is never changed ----
+    // ---- live: effects held on the shoulder buttons and Y, on the chosen tracks; the pattern is never changed ----
     int liveTracks = 0xFFFF, liveCursor = 0, liveHeld = 0, liveSent = -1;
     void liveButton(Btn b) {
         switch (b) {
-        case L1: liveCursor = (liveCursor + Tracks - 1) % Tracks; break;
-        case R1: liveCursor = (liveCursor + 1) % Tracks; break;
-        case X: liveTracks ^= 1 << liveCursor; break;
-        case A: aUsed = true; liveTracks = 1 << liveCursor; say("Only track " + two(liveCursor + 1)); break;
-        case Y: liveTracks = liveTracks == 0xFFFF ? 0 : 0xFFFF; say(liveTracks ? "All tracks" : "No tracks"); break;
+        case Left: liveCursor = (liveCursor + Tracks - 1) % Tracks; break;
+        case Right: liveCursor = (liveCursor + 1) % Tracks; break;
+        case Up: case Down: liveCursor = (liveCursor + 8) % Tracks; break;   // two rows of eight
+        case A: aUsed = true; liveTracks ^= 1 << liveCursor; break;
+        case X:   // only this track; again for all of them
+            liveTracks = liveTracks == (1 << liveCursor) ? 0xFFFF : 1 << liveCursor;
+            say(liveTracks == 0xFFFF ? "All tracks" : "Only track " + two(liveCursor + 1));
+            break;
         default: break;
         }
     }
@@ -1513,15 +1516,16 @@ public:
     void updateLive(Input& in) {
         int held = 0;
         if (screen == ScrLive && !in.held(Select) && !menuOpen && !helpOpen)
-            held = (in.held(Up) ? LiveFilter : 0) | (in.held(Right) ? LiveRepeat : 0) | (in.held(Down) ? LiveTapeStop : 0) | (in.held(Left) ? LiveReverb : 0);
+            held = (in.held(L1) ? LiveFilter : 0) | (in.held(R1) ? LiveHighPass : 0) | (in.held(L2) ? LiveRepeat : 0) |
+                   (in.held(R2) ? LiveTapeStop : 0) | (in.held(Y) ? LiveReverb : 0);
         liveHeld = held;
         const int key = held << 16 | liveTracks;
         if (key != liveSent) { engine->push({Command::Live, held, liveTracks}); liveSent = key; }
     }
     void drawLive(Draw& d) {
         const int top = CellH * 2 + 10;
-        d.textAt(16, top, "LIVE \x06 hold the D-pad; let go and it's back", pal::amber);
-        // The tracks the effects act on.
+        d.textAt(16, top, "Hold a button below; let go and it's back", pal::amber);
+        // The tracks the effects act on: the D-pad moves, A turns one on or off.
         for (int t = 0; t < Tracks; t++) {
             const int x = 16 + (t % 8) * 76, y = top + CellH + 14 + (t / 8) * 34, w = 68, h = 28;
             const bool on = liveTracks >> t & 1, cur = t == liveCursor;
@@ -1530,21 +1534,21 @@ public:
             const bool muted = project.mixer[size_t(t)].mute;
             d.textAt(x + (w - 2 * CellW) / 2, y + 5, two(t + 1), on ? pal::text : muted ? pal::faint : pal::dim);
         }
-        // The four pads.
-        const int cx = ScreenW / 2, cy = 300;
-        struct Pad { int effect, x, y; const char* name; } pads[] = {
-            {LiveFilter, cx, cy - 62, "FILTER SWEEP"}, {LiveRepeat, cx + 150, cy, "REPEAT 1/16"},
-            {LiveTapeStop, cx, cy + 62, "TAPE STOP"}, {LiveReverb, cx - 150, cy, "REVERB THROW"}};
+        // The effects, laid out like the buttons: L1/L2 on the left, R1/R2 on the right, Y below.
+        struct Pad { int effect, x, y; const char* button; const char* name; } pads[] = {
+            {LiveFilter, 170, 236, "L1", "LOW-PASS SWEEP"}, {LiveHighPass, 470, 236, "R1", "HIGH-PASS SWEEP"},
+            {LiveRepeat, 170, 292, "L2", "REPEAT 1/16"}, {LiveTapeStop, 470, 292, "R2", "TAPE STOP"},
+            {LiveReverb, 320, 352, "Y", "REVERB THROW"}};
         for (const Pad& p : pads) {
             const bool lit = liveHeld & p.effect;
-            const int w = 168, h = 40;
+            const int w = 250, h = 40;
             d.fill(p.x - w / 2, p.y - h / 2, w, h, lit ? pal::amber : pal::panel);
-            d.textAt(p.x - int(std::strlen(p.name)) * CellW / 2, p.y - CellH / 2, p.name, lit ? pal::bg : pal::text);
+            const std::string label = std::string(p.button) + "  " + p.name;
+            d.textAt(p.x - int(label.size()) * CellW / 2, p.y - CellH / 2, label, lit ? pal::bg : pal::text);
         }
-        d.textAt(cx - 6, cy - CellH / 2, "+", pal::faint);
         const int n = __builtin_popcount(unsigned(liveTracks));
-        drawInfo(d, n == Tracks ? "On every track" : n == 0 ? "No tracks chosen: Y chooses them all" : "On " + std::to_string(n) + (n == 1 ? " track" : " tracks"));
-        drawHints(d, {{"L1/R1", "track"}, {"X", "on/off"}, {"A", "only this"}, {"Y", "all/none"}, {"START", "play"}});
+        drawInfo(d, n == Tracks ? "On every track" : n == 0 ? "No tracks chosen: X picks one" : "On " + std::to_string(n) + (n == 1 ? " track" : " tracks"));
+        drawHints(d, {{"\x03\x01\x04\x05", "track"}, {"A", "on/off"}, {"X", "only this / all"}, {"START", "play"}});
     }
 
     // ---- mixer ----

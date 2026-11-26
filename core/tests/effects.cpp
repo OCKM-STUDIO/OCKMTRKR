@@ -97,6 +97,13 @@ int main(){
         assert(crossings(fx,30000,36000)<crossings(dry,30000,36000)/4&&std::abs(rms(fx,33000,36000,1)-rms(dry,33000,36000,1))<1e-6);   // slowed right down
         assert(rms(fx,44000,48000,0)>rms(dry,44000,48000,0)*.9);
         run(LiveRepeat,1,300,fx);double diff=0;for(int i=20000;i<26000;i++)diff+=std::abs(fx[size_t(i)*2]-fx[size_t(i+6000)*2]);assert(diff/6000<.01);
+        // High-pass sweep: track 1's lows go while held, and come back after.
+        run(LiveHighPass,1,50,fx);run(0,1,50,dry);
+        assert(rms(fx,30000,36000,0)<rms(dry,30000,36000,0)*.2&&std::abs(rms(fx,30000,36000,1)-rms(dry,30000,36000,1))<1e-6);
+        assert(rms(fx,44000,48000,0)>rms(dry,44000,48000,0)*.9);
+        // A throw is heard even when the project's reverb level is 0 (older projects), and rings on after.
+        {Engine e;e.samples[0].pcm.assign(4800*2,.4f);e.push({Command::ReverbEffects,70,60,0});e.push({Command::Live,LiveReverb,1});e.push({Command::On,0,60,127,0});
+         std::vector<float> b(24000*2);e.render(b.data(),12000);e.push({Command::Live,0,1});e.render(b.data()+24000,12000);assert(rms(b,14000,22000)>.01);}
         // Reverb throw: a tail after letting go, with no reverb send set on the instrument.
         {Engine e;e.samples[0].pcm.assign(4800*2,.4f);e.push({Command::ReverbEffects,70,60,100});e.push({Command::Live,LiveReverb,1});e.push({Command::On,0,60,127,0});
          std::vector<float> b(24000*2);e.render(b.data(),24000);assert(rms(b,8000,20000)>.002);

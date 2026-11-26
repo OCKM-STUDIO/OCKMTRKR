@@ -102,9 +102,10 @@ inline void processEq(const EqShape& eq,EqState& s,float& l,float& r){
 }
 // Live effects (the handheld's LIVE screen): the chosen tracks, after their faders, go through
 // this bus while an effect is held, and come back unchanged when it's let go. The pattern is
-// never touched. Filter sweeps a low-pass down while held; Repeat loops the last 1/16 note;
-// Tape stop slows the tracks to a halt; Reverb throw (in the engine) sends them all to the reverb.
-enum LiveEffect { LiveFilter=1, LiveRepeat=2, LiveTapeStop=4, LiveReverb=8 };
+// never touched. Low-pass sweeps a low-pass down while held, high-pass sweeps a high-pass up;
+// Repeat loops the last 1/16 note; Tape stop slows the tracks to a halt; Reverb throw (in the
+// engine) throws them into the reverb.
+enum LiveEffect { LiveFilter=1, LiveRepeat=2, LiveTapeStop=4, LiveReverb=8, LiveHighPass=16, LiveAll=31 };
 class LiveBus {
     static constexpr int Capacity=96000;   // two seconds
     std::vector<float> left=std::vector<float>(Capacity),right=std::vector<float>(Capacity);
@@ -112,6 +113,7 @@ class LiveBus {
     double repeatPhase=0,tapeRead=0,tapeRate=1;
     float wet=0,filterMix=0,sweep=1;   // wet: how much of the effect's output is heard (crossfades in and out)
     float low1[2]{},low2[2]{};
+    float highMix=0,rise=0,hl1[2]{},hl2[2]{};   // the high-pass sweep: rise 0 is open, 1 is about 3.6 kHz
     float read(const std::vector<float>& b,double at)const{
         int i=int(std::floor(at));const float f=float(at-i);
         const float x=b[size_t((i%Capacity+Capacity)%Capacity)],y=b[size_t(((i+1)%Capacity+Capacity)%Capacity)];
@@ -126,7 +128,7 @@ public:
         if((held&LiveTapeStop)&&!(was&LiveTapeStop)){tapeRead=write-1;tapeRate=1;}
     }
     int effects()const{return held;}
-    void clear(){std::fill(left.begin(),left.end(),0.f);std::fill(right.begin(),right.end(),0.f);held=0;wet=0;filterMix=0;sweep=1;low1[0]=low1[1]=low2[0]=low2[1]=0;}
+    void clear(){std::fill(left.begin(),left.end(),0.f);std::fill(right.begin(),right.end(),0.f);held=0;wet=0;filterMix=0;sweep=1;low1[0]=low1[1]=low2[0]=low2[1]=0;highMix=0;rise=0;hl1[0]=hl1[1]=hl2[0]=hl2[1]=0;}
     // One frame of the chosen tracks in; what to play for them out.
     void process(float& l,float& r){
         left[size_t(write)]=l;right[size_t(write)]=r;
@@ -157,6 +159,16 @@ public:
             for(int c=0;c<2;c++){low1[c]+=a*(v[c]-low1[c]);low2[c]+=a*(low1[c]-low2[c]);v[c]=v[c]+(low2[c]-v[c])*filterMix;}
             l=v[0];r=v[1];
         }else{low1[0]=low2[0]=l;low1[1]=low2[1]=r;}
+        // The high-pass sweep: up over 1.5 s while held, back down in 0.2 s.
+        if(held&LiveHighPass)rise=std::min(1.f,rise+1.f/(48000*1.5f));else rise=std::max(0.f,rise-1.f/(48000*.2f));
+        const float highTarget=(held&LiveHighPass)||rise>0?1.f:0.f;
+        highMix=std::clamp(highMix+(highTarget>highMix?.002f:-.002f),0.f,1.f);
+        if(highMix>0){
+            const float a=filterCoefficient(int(rise*75));
+            float v[2]={l,r};
+            for(int c=0;c<2;c++){hl1[c]+=a*(v[c]-hl1[c]);const float h=v[c]-hl1[c];hl2[c]+=a*(h-hl2[c]);v[c]=v[c]+((h-hl2[c])-v[c])*highMix;}
+            l=v[0];r=v[1];
+        }else{hl1[0]=hl1[1]=hl2[0]=hl2[1]=0;}
     }
 };
 // Allocated once before audio starts. Read taps crossfade when tempo/division changes.

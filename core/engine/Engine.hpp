@@ -62,7 +62,7 @@ class Engine {
     std::array<DriveShape,Instruments> drives{};
     std::array<EqShape,Instruments> eqs{};
     ReverbSettings reverbSettings;SharedReverb reverb;
-    LiveBus live;int liveTracks=0xFFFF;
+    LiveBus live;int liveTracks=0xFFFF;float throwLevel=0;   // throwLevel: the reverb's return floor while a throw rings out
     std::array<InstrumentTable,Instruments> tables{};
     std::array<float,Instruments> levelGains=[]{std::array<float,Instruments> g;g.fill(1.f);return g;}();   // each instrument's LEVEL as a gain
     DelaySettings delaySettings;StereoDelay delay;
@@ -193,7 +193,7 @@ class Engine {
         case Command::TableRowEdit: if(c.a>=0&&c.a<Instruments&&c.b>=0&&c.b<TableRows){
             const int f1=std::clamp(c.e,0,LastEffect),f2=std::clamp(c.g,0,LastEffect);
             tables[c.a].rows[c.b]={std::clamp(c.c,-MaxTableTranspose,MaxTableTranspose),std::clamp(c.d,0,100),f1,std::clamp(c.f,0,effectMaxValue(f1)),f2,std::clamp(c.column,0,effectMaxValue(f2))};}break;
-        case Command::Live: liveTracks=c.b&0xFFFF;live.set(c.a&(LiveFilter|LiveRepeat|LiveTapeStop|LiveReverb),bpm.load());break;
+        case Command::Live: liveTracks=c.b&0xFFFF;live.set(c.a&LiveAll,bpm.load());break;
         case Command::ReverbEffects: reverbSettings={std::clamp(c.a,0,100),std::clamp(c.b,0,100),std::clamp(c.c,0,100)};reverb.configure(reverbSettings);break;
         case Command::DelayEffects: delaySettings={std::clamp(c.a,0,4),std::clamp(c.b,0,85),std::clamp(c.c,0,100)};delay.configure(delaySettings,bpm.load());break;
         case Command::Sustain: sustain=c.a; if(!sustain) for(auto& v:voices) if(v.held&&!v.releasing){v.held=false;v.releasing=true;v.releaseRate=v.synth?releaseRates[v.instrument]:float(1./(.035*Rate));} break;
@@ -226,7 +226,7 @@ public:
         if(next==read.load(std::memory_order_acquire)){overflow=true; return false;}
         (*queue)[w]=c;write.store(next,std::memory_order_release);return true;
     }
-    void resetVoices() {for(auto& v:voices)v.active=false;delay.clear();reverb.clear();live.clear();for(auto& meter:trackPeaks)meter.store(0);}
+    void resetVoices() {for(auto& v:voices)v.active=false;delay.clear();reverb.clear();live.clear();throwLevel=0;for(auto& meter:trackPeaks)meter.store(0);}
     void render(float* out,unsigned frames) {
         if(overflow.exchange(false)){resetVoices();playing=false;read.store(write.load(std::memory_order_acquire));}
         auto r=read.load(std::memory_order_relaxed),w=write.load(std::memory_order_acquire);
@@ -312,10 +312,13 @@ public:
                 meterPeaks[t]=std::max({meterPeaks[t],std::abs(tl),std::abs(tr)});
             }
             // The live bus: the chosen tracks through the held effects; a reverb throw sends them all.
-            if(live.effects()&LiveReverb){roomL+=liveL;roomR+=liveR;}
+            // A throw sends the tracks in hard and lifts the reverb's return; after letting go the
+            // return eases back over four seconds, so the tail rings out rather than stopping.
+            if(live.effects()&LiveReverb){roomL+=liveL*3;roomR+=liveR*3;throwLevel=std::min(1.2f,throwLevel+.001f);}
+            else throwLevel=std::max(0.f,throwLevel-1.2f/(48000*4));
             live.process(liveL,liveR);l+=liveL;rch+=liveR;
             float wetL,wetR;delay.process(sendL,sendR,wetL,wetR);l+=wetL;rch+=wetR;
-            reverb.process(roomL,roomR,wetL,wetR);l+=wetL;rch+=wetR;
+            reverb.process(roomL,roomR,wetL,wetR,throwLevel);l+=wetL;rch+=wetR;
             out[2*i]=std::tanh(l*volume);out[2*i+1]=std::tanh(rch*volume);
             p=std::max({p,std::abs(out[2*i]),std::abs(out[2*i+1])});
         }

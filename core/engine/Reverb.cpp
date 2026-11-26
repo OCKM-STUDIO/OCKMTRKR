@@ -33,10 +33,11 @@ void SharedReverb::configure(ReverbSettings s){
     impl->targetMix=std::clamp(s.mix,0,100)/100.f*2.f;   // the wet signal is quiet: 100% is +6 dB
 }
 void SharedReverb::clear(){restart(impl->reverb,impl->buffer.data(),impl->settings);}
-void SharedReverb::process(float sendL,float sendR,float& wetL,float& wetR){
+void SharedReverb::process(float sendL,float sendR,float& wetL,float& wetR,float floor){
     impl->mix+=(impl->targetMix-impl->mix)*.002f;
     float l=sendL,r=sendR;
     impl->reverb.Process(&l,&r,1);
-    wetL=l*impl->mix;wetR=r*impl->mix;
+    const float mix=std::max(impl->mix,floor);
+    wetL=l*mix;wetR=r*mix;
 }
 }

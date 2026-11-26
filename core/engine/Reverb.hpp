@@ -16,7 +16,8 @@ public:
     SharedReverb& operator=(const SharedReverb&)=delete;
     void configure(ReverbSettings settings);
     void clear();
-    // The send in, the reverb out (wet only, scaled by the level).
-    void process(float sendL,float sendR,float& wetL,float& wetR);
+    // The send in, the reverb out (wet only, scaled by the level). `floor` is the least return
+    // level to use (0..2), so a live throw is heard even when the project's reverb is low.
+    void process(float sendL,float sendR,float& wetL,float& wetR,float floor=0);
 };
 }
