@@ -102,7 +102,7 @@ const char* modelName(int engine, int model) {
 }
 std::string upper(std::string s) { for (auto& c : s) c = char(toupper(static_cast<unsigned char>(c))); return s; }
 
-enum Screen { ScrSong, ScrPattern, ScrInstrument, ScrSound, ScrMixer, ScrProject, ScrLive };
+enum Screen { ScrSong, ScrPattern, ScrInstrument, ScrSound, ScrMixer, ScrProject, ScrLive, ScrTable };   // the table is opened from the Instrument screen
 
 struct Audio {
     Engine* engine = nullptr;
@@ -183,7 +183,7 @@ public:
     std::string samplesRoot, projectDir;   // the browser's top folder; the open project's folder
 
     // Instrument screen
-    enum InstField { IType, ISound, ILevel, IKeys, IRoot, ITune, IFine, IOneShot, IFilter, ICutoff, IDrive, IDriveType, IEqLow, IEqMid, IEqFreq, IEqHigh, ISend, IReverb };
+    enum InstField { IType, ISound, ILevel, ITable, IKeys, IRoot, ITune, IFine, IOneShot, IFilter, ICutoff, IDrive, IDriveType, IEqLow, IEqMid, IEqFreq, IEqHigh, ISend, IReverb };
     int inst = 0, instTop = 0, instRow = 0, instFieldTop = 0;
     static constexpr int VisibleFields = 11;
     bool instList = false;   // cursor on the slot list (left) or the settings (right)
@@ -486,8 +486,8 @@ public:
     InstrumentSpec& spec() { return project.instruments[size_t(inst)]; }
     std::vector<InstField> instFields() const {
         static const std::vector<InstField> effects = {IFilter, ICutoff, IDrive, IDriveType, IEqLow, IEqMid, IEqFreq, IEqHigh, ISend, IReverb};
-        std::vector<InstField> f = project.instruments[size_t(inst)].isSynth() ? std::vector<InstField>{IType, ISound, ILevel}
-                                                                                : std::vector<InstField>{IType, ISound, ILevel, IKeys, IRoot, ITune, IFine, IOneShot};
+        std::vector<InstField> f = project.instruments[size_t(inst)].isSynth() ? std::vector<InstField>{IType, ISound, ILevel, ITable}
+                                                                                : std::vector<InstField>{IType, ISound, ILevel, ITable, IKeys, IRoot, ITune, IFine, IOneShot};
         f.insert(f.end(), effects.begin(), effects.end());
         return f;
     }
@@ -501,6 +501,7 @@ public:
         engine->push({Command::InstrumentEffects, i, fx.filter, fx.cutoff, fx.send});
         engine->push({Command::InstrumentDrive, i, fx.drive, fx.driveType, fx.reverb});
         engine->push({Command::InstrumentEQ, i, fx.eqLow, fx.eqMid, fx.eqFreq, fx.eqHigh});
+        sendTable(*engine, i, project.instruments[size_t(i)].table);
     }
     void sendSynth(int i) { Command c{Command::SynthParameters, i}; c.patch = project.instruments[size_t(i)].synth; engine->push(c); }
     int usedSteps(int i) const {
@@ -528,8 +529,9 @@ public:
     void emptySlot() {
         InstrumentSpec& s = spec();
         InstrumentFX fx = s.fx;
+        InstrumentTable table = s.table;   // effects and the table stay with the slot
         s = InstrumentSpec{};
-        s.fx = fx;
+        s.fx = fx; s.table = table;
         presetOf[size_t(inst)] = -1;
         withAudioPaused([&] { engine->resetVoices(); engine->samples[size_t(inst)] = Sample{}; });
     }
@@ -562,6 +564,7 @@ public:
             levelMatched[size_t(inst)] = false;
             engine->push({Command::InstrumentLevel, inst, s.fx.level});
             break;
+        case ITable: s.table.on = !s.table.on; sendEffects(inst); say(s.table.on ? "Table on" : "Table off"); break;
         case IKeys:
             s.sliceKeys = !s.sliceKeys;
             withAudioPaused([&] { engine->samples[size_t(inst)].sliceKeys = s.sliceKeys; });
@@ -607,6 +610,7 @@ public:
             if (in.held(B)) { bUsed = true; emptySlot(); say("Instrument " + two(inst + 1) + " is empty"); break; }
             if (instList) { openChooser(); break; }
             if (fields[size_t(instRow)] == ISound) { if (spec().isSynth()) { screen = ScrSound; synthRow = 0; } else openBrowser(); }
+            else if (fields[size_t(instRow)] == ITable) { screen = ScrTable; aUsed = true; }
             else if (fields[size_t(instRow)] == IOneShot || fields[size_t(instRow)] == IKeys) editInstrument(fields[size_t(instRow)], 1, 0);
             else if (fields[size_t(instRow)] == ILevel) { matchLevel(inst); say("Level matched: " + std::string(spec().fx.level > 0 ? "+" : "") + std::to_string(spec().fx.level) + " dB"); }
             else if (fields[size_t(instRow)] == IRoot) { detectRoot(inst); say(rootFrom[size_t(inst)] == RootDetected ? "It's " + noteName(spec().root) : "No clear pitch: C-4 plays it as recorded"); }
@@ -1367,6 +1371,121 @@ public:
         drawHints(d, {{"\x04\x05", "choose"}, {"A+\x03\x01", "by 1"}, {"A+\x04\x05", "by 10"}, {"START", "play"}, {"SEL+\x05", "pattern"}});
     }
 
+    // ---- the table editor: the instrument's rows, like a small pattern ----
+    int tableRow = 0, tableCol = 0;   // tableRow -1 is the settings line: ON, SPEED, LENGTH, LOOP
+    enum TableCol { TTsp, TVol, TFx1, TVal1, TFx2, TVal2, TableCols };
+    void tableButton(Btn b, Input& in) {
+        InstrumentTable& t = spec().table;
+        const int dx = b == Left ? -1 : b == Right ? 1 : 0, dy = b == Up ? -1 : b == Down ? 1 : 0;
+        const int cols = tableRow < 0 ? 4 : TableCols;
+        if ((dx || dy) && in.held(A)) { aUsed = true; editTable(t, dx, dy); sendEffects(inst); return; }
+        if (dx || dy) {
+            if (dy) { tableRow = std::clamp(tableRow + dy, -1, TableRows - 1); if (tableRow < 0) tableCol = std::min(tableCol, 3); }
+            else tableCol = (tableCol + dx + cols) % cols;
+            return;
+        }
+        switch (b) {
+        case A:
+            if (in.held(B)) { bUsed = true; clearTableField(t); sendEffects(inst); break; }
+            if (tableRow < 0 && tableCol == 0) { t.on = !t.on; sendEffects(inst); aUsed = true; }
+            break;
+        case X: hearInstrument(); break;
+        case L1: inst = std::max(0, inst - 1); break;
+        case R1: inst = std::min(Instruments - 1, inst + 1); break;
+        default: break;
+        }
+    }
+    void editTable(InstrumentTable& t, int dx, int dy) {
+        if (tableRow < 0) {
+            switch (tableCol) {
+            case 0: t.on = !t.on; break;
+            case 1: t.speed = std::clamp(t.speed + (dx ? dx : -dy), 0, TableSpeeds - 1); break;
+            case 2: t.length = std::clamp(t.length + (dx ? dx : -dy * 4), 1, TableRows); if (t.loop >= t.length) t.loop = t.length - 1; break;
+            case 3: t.loop = std::clamp(t.loop + (dx ? dx : -dy * 4), -1, t.length - 1); break;
+            }
+            return;
+        }
+        TableRow& r = t.rows[size_t(tableRow)];
+        auto effect = [&](int& fx, int& value) {
+            const int step = dx ? dx : -dy, n = LastEffect + 1;
+            fx = (fx + step + n) % n;
+            if (fx == Chance) fx = (fx + step + n) % n;   // chance means nothing to a note already playing
+            value = defaultEffectValue(fx);
+        };
+        auto amount = [&](int& fx, int& value) { if (fx) value = std::clamp(value + (dx ? dx : -dy * 10), 0, effectMaxValue(fx)); };
+        switch (tableCol) {
+        case TTsp: r.transpose = std::clamp(r.transpose + (dx ? dx : -dy * 12), -MaxTableTranspose, MaxTableTranspose); break;
+        case TVol: r.volume = std::clamp(r.volume + (dx ? dx : -dy * 10), 0, 100); break;
+        case TFx1: effect(r.fx1, r.value1); break;
+        case TVal1: amount(r.fx1, r.value1); break;
+        case TFx2: effect(r.fx2, r.value2); break;
+        case TVal2: amount(r.fx2, r.value2); break;
+        }
+    }
+    void clearTableField(InstrumentTable& t) {
+        if (tableRow < 0) return;
+        TableRow& r = t.rows[size_t(tableRow)];
+        switch (tableCol) {
+        case TTsp: r.transpose = 0; break;
+        case TVol: r.volume = 100; break;
+        case TFx1: case TVal1: r.fx1 = 0; r.value1 = 0; break;
+        default: r.fx2 = 0; r.value2 = 0; break;
+        }
+    }
+    static std::string tableValue(int fx, int value) {
+        if (!fx) return "---";
+        if (fx == Pitch) return signedTwo(value - PitchCentre);
+        return three(value);
+    }
+    void drawTable(Draw& d) {
+        const InstrumentTable& t = spec().table;
+        const int top = CellH * 2 + 6;
+        d.textAt(16, top, fit(two(inst + 1) + " \x06 " + instrumentName(inst) + " \x06 TABLE", 50), pal::amber);
+        // The settings line.
+        const std::string settings[] = {t.on ? "ON" : "OFF", std::string("SPEED ") + tableSpeedName(t.speed), "LENGTH " + two(t.length), t.loop < 0 ? "LOOP OFF" : "LOOP FROM " + two(t.loop + 1)};
+        int x = 16;
+        const int y0 = top + CellH + 8;
+        for (int c = 0; c < 4; c++) {
+            const bool cur = tableRow < 0 && tableCol == c;
+            if (cur) d.textOn(x, y0, settings[c], pal::bg, pal::amber); else d.textAt(x, y0, settings[c], c == 0 && !t.on ? pal::dim : pal::text);
+            x += int(settings[c].size() + 2) * CellW;
+        }
+        // The rows.
+        const int colX[] = {64, 124, 184, 220, 290, 326};
+        const int gy = y0 + CellH + 10;
+        d.textAt(16, gy, "ROW", pal::faint);
+        const char* heads[] = {"TSP", "VOL", "FX", "VAL", "FX", "VAL"};
+        for (int c = 0; c < TableCols; c++) d.textAt(colX[c], gy, heads[c], pal::faint);
+        for (int r = 0; r < TableRows; r++) {
+            const TableRow& row = t.rows[size_t(r)];
+            const int y = gy + CellH + 2 + r * (CellH - 1);
+            const bool used = r < t.length;
+            const ui::Colour fg = !t.on || !used ? pal::faint : pal::text;
+            d.textAt(16, y, (r == t.loop ? ">" : " ") + two(r + 1), r == t.loop && used ? pal::amber : pal::dim);
+            const std::string cells[] = {signedTwo(row.transpose), three(row.volume), std::string(1, row.fx1 ? effectLetter(row.fx1) : '-'), tableValue(row.fx1, row.value1),
+                                         std::string(1, row.fx2 ? effectLetter(row.fx2) : '-'), tableValue(row.fx2, row.value2)};
+            for (int c = 0; c < TableCols; c++) {
+                const bool cur = r == tableRow && c == tableCol;
+                if (cur) d.textOn(colX[c], y, cells[c], pal::bg, pal::amber); else d.textAt(colX[c], y, cells[c], fg);
+            }
+        }
+        std::string help;
+        if (tableRow < 0) {
+            const char* h[] = {"A turns the table on or off", "How fast it moves through its rows, in time with the tempo", "How many rows it uses", "Where it goes back to after its last row; OFF stays on the last row"};
+            help = h[tableCol];
+        } else {
+            const TableRow& row = t.rows[size_t(tableRow)];
+            switch (tableCol) {
+            case TTsp: help = "Semitones from the note \x06 A+\x04\x05 an octave"; break;
+            case TVol: help = "Volume, 0 to 100"; break;
+            case TFx1: case TFx2: help = "A+\x03\x01 chooses a step effect"; break;
+            default: { const int fx = tableCol == TVal1 ? row.fx1 : row.fx2; help = fx ? std::string(effectName(fx)) + " \x06 A+\x04\x05 by 10" : "Choose an effect first"; }
+            }
+        }
+        drawInfo(d, help);
+        drawHints(d, {{"A+\x03\x01", "change"}, {"B+A", "clear"}, {"X", "hear"}, {"L1/R1", "instrument"}, {"B", "back"}});
+    }
+
     // ---- live: effects held on the D-pad, on the chosen tracks; the pattern is never changed ----
     int liveTracks = 0xFFFF, liveCursor = 0, liveHeld = 0, liveSent = -1;
     void liveButton(Btn b) {
@@ -1635,6 +1754,7 @@ public:
         if (screen == ScrProject) { if (b == Down) screen = ScrPattern; return; }
         if (screen == ScrMixer) { if (b == Up) screen = ScrPattern; else if (b == Down) screen = ScrLive; return; }
         if (screen == ScrLive) { if (b == Up) screen = ScrMixer; return; }
+        if (screen == ScrTable) screen = ScrInstrument;   // moves on from the Instrument screen
         if (b == Up && screen == ScrPattern) screen = ScrProject;
         else if (b == Down && screen == ScrPattern) screen = ScrMixer;
         else if (b == Left && screen > ScrSong) screen = static_cast<Screen>(screen - 1);
@@ -1704,6 +1824,7 @@ public:
         else if (screen == ScrSound) synthButton(b, in);
         else if (screen == ScrMixer) mixerButton(b, in);
         else if (screen == ScrLive) liveButton(b);
+        else if (screen == ScrTable) tableButton(b, in);
         else if (screen == ScrProject) projectButton(b, in);
         else if (screen == ScrSong) songButton(b, in);
     }
@@ -1722,6 +1843,7 @@ public:
             else if (!instList) instList = true;
             return;
         }
+        if (screen == ScrTable) { screen = ScrInstrument; return; }
         if (screen == ScrSound) {
             if (presetOpen) { closePresets(true); return; }
             stopHeld(); stopPlaying(); if (editPending) applyEdit();
@@ -2055,7 +2177,7 @@ public:
         const char* tabs[] = {"SONG", "PATTERN", "INSTR", soundIsSynth ? "SYNTH" : "SAMPLE", "MIXER", "PROJECT", "LIVE"};
         int w = ScreenW / 7;
         for (int i = 0; i < 7; i++) {
-            bool on = i == int(screen);
+            bool on = i == int(screen == ScrTable ? ScrInstrument : screen);
             d.fill(i * w, CellH, w, CellH, on ? pal::amber : pal::bg);
             if (!on) d.fill(i * w, CellH * 2 - 2, w, 2, pal::line);
             std::string t = tabs[i];
@@ -2223,6 +2345,11 @@ public:
                 else { label = "SAMPLE"; value = s.path.empty() ? (s.demo >= 0 ? instrumentName(inst) : "none") : s.path.substr(s.path.find_last_of('/') + 1); help = "A browses " + samplesRoot; }
                 break;
             case ILevel: label = "LEVEL"; value = (s.fx.level > 0 ? "+" : "") + std::to_string(s.fx.level) + " dB" + (levelMatched[size_t(inst)] ? " \x06 MATCHED" : ""); help = "Its loudness \x06 A matches it to the others \x06 A+\x04\x05 6 dB"; break;
+            case ITable: {
+                const InstrumentTable& t = s.table;
+                label = "TABLE"; value = t.on ? "ON \x06 " + std::to_string(t.length) + (t.length == 1 ? " ROW" : " ROWS") + " \x06 " + tableSpeedName(t.speed) : "OFF";
+                help = "Rows that run on every note \x06 A edits \x06 A+\x03\x01 on/off"; break;
+            }
             case IKeys: label = "KEYS"; value = s.sliceKeys ? "SLICES" : "PITCH"; help = s.sliceKeys ? "Notes choose slices: C-4 is slice 1 (#01)" : "Notes play the sample higher or lower"; break;
             case IRoot: label = "ROOT"; value = rootText(inst); help = s.sliceKeys ? "Not used while notes choose slices" : "The note it really is \x06 A detects \x06 A+\x04\x05 an octave"; break;
             case ITune: label = "PITCH"; value = s.tune ? signedTwo(s.tune) + " semitones" : "0"; help = s.stretch ? "The whole sample, tempo unchanged (STRETCH on)" : "The whole sample, turntable style \x06 A+\x04\x05 an octave"; break;
@@ -2271,7 +2398,7 @@ public:
 
         drawInfo(d, instList ? "INSTRUMENT " + two(inst + 1) + " \x06 " + instrumentName(inst) : helpText);
         if (instList) drawHints(d, {{"\x04\x05", "choose"}, {"A", "sound"}, {"\x01", "settings"}, {"X", "hear"}, {"B+A", "empty"}});
-        else drawHints(d, {{"A+\x03\x01", "change"}, {"A", fields[size_t(instRow)] == ISound ? (s.isSynth() ? "edit" : "browse") : fields[size_t(instRow)] == IRoot ? "detect" : fields[size_t(instRow)] == ILevel ? "match" : "toggle"}, {"X", "hear"}, {"L1/R1", "instrument"}, {"\x03", "list"}});
+        else drawHints(d, {{"A+\x03\x01", "change"}, {"A", fields[size_t(instRow)] == ISound ? (s.isSynth() ? "edit" : "browse") : fields[size_t(instRow)] == ITable ? "edit" : fields[size_t(instRow)] == IRoot ? "detect" : fields[size_t(instRow)] == ILevel ? "match" : "toggle"}, {"X", "hear"}, {"L1/R1", "instrument"}, {"\x03", "list"}});
     }
     std::string helpText;
 
@@ -2672,7 +2799,7 @@ public:
     }
 
     void draw(Draw& d) {
-        int shown = screen == ScrInstrument || screen == ScrSound ? inst : std::max(0, cell().instrument);
+        int shown = screen == ScrInstrument || screen == ScrSound || screen == ScrTable ? inst : std::max(0, cell().instrument);
         drawChrome(d, project.instruments[size_t(shown)].isSynth());
         switch (screen) {
         case ScrPattern: drawPattern(d); break;
@@ -2681,6 +2808,7 @@ public:
         case ScrSound: if (presetOpen) drawPresets(d); else if (spec().isSynth()) drawSynth(d); else drawSampleEditor(d); break;
         case ScrMixer: drawMixer(d); break;
         case ScrLive: drawLive(d); break;
+        case ScrTable: drawTable(d); break;
         case ScrProject: drawProject(d); break;
         }
         if (helpOpen) drawHelp(d);
