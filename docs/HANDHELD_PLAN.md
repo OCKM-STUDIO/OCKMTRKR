@@ -144,6 +144,7 @@ SDL maps the RG40XXV as a game controller. Raw joystick buttons seen so far: L1 
    | Sample voice | about 1.1% each | under 0.1% each |
    | Braids voice | 2.4–3.2% each (heaviest: Struck bell) | about 0.3% each |
    | Plaits voice | 1.7–5.1% each (heaviest: Harmonic oscillator) | about 0.15% each |
+   | Rings voice (26 Nov) | 2.8–12.2% each (heaviest: Modal resonator, about 4 voices; String about 18) | about 0.28% each |
    | Voices under 70% average load | samples 57, Braids 18, Plaits 12 (heaviest models) | 64 of everything |
 
    At those counts the worst single buffer reached 114–134% of real time, which would click. So the safe limits are lower than the averages suggest, until we know where the spikes come from: the menu running in the background, the CPU's clock changing, or the engine itself. The fixed cost of 9% with no voices is also worth cutting. The engine uses one of the four cores.

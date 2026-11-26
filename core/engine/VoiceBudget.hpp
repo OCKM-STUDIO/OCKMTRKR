@@ -35,9 +35,9 @@ inline VoiceBudget rg40xxvBudget() {
     b.plaits = {3.32f, 3.35f, 2.61f, 2.57f, 2.58f, 3.34f, 3.05f, 1.66f, 2.91f, 2.50f,
                 3.28f, 3.66f, 5.02f, 2.71f, 3.26f, 1.75f, 3.55f, 3.08f, 4.02f, 3.52f,
                 3.13f, 3.03f, 3.51f, 3.07f};
-    // Rings: not yet measured on the device. Estimated as 20x the Mac's cost (Plaits'
-    // average ratio between the two); run `voice_bench` on the RG40XXV to replace these.
-    b.rings = {6.8f, 7.4f, 4.4f, 2.4f, 7.6f, 5.4f};
+    // Rings, measured the same way on 26 November 2026. Modal resonator is the heaviest
+    // model of any engine (60 modes at polyphony 1): about 4 voices.
+    b.rings = {12.17f, 8.08f, 3.30f, 2.75f, 8.09f, 4.67f};
     return b;
 }
 
