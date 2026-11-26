@@ -233,6 +233,10 @@ public:
     bool tuningPending = false;    // pitch changed: stretch once the buttons rest
     Uint32 tuningChangedAt = 0;
 
+    // Mixer: strips 0-15 are the tracks, 16 the master. Meters fall back slowly, as meters do.
+    int mixStrip = 0;
+    std::array<float, Tracks + 1> meterShown{};
+
     // Sample browser, opened from the Instrument screen
     struct Entry { std::string name, path; bool dir = false, wav = false; std::string meta; };
     bool browsing = false;
@@ -1167,6 +1171,45 @@ public:
         }
     }
 
+    // ---- mixer ----
+    static constexpr int MasterStrip = Tracks;
+    void sendMix(int t) { const TrackMix& m = project.mixer[size_t(t)]; engine->push({Command::TrackMixer, t, m.level, m.pan, m.mute ? 1 : 0, m.solo ? 1 : 0}); }
+    static std::string levelDb(int percent) {
+        if (percent <= 0) return "-INF dB";
+        char b[16]; snprintf(b, sizeof b, "%+.1f dB", 20 * std::log10(percent / 100.0)); return b;
+    }
+    static std::string panText(int pan) {
+        if (pan == 50) return "CENTRE";
+        return pan < 50 ? "LEFT " + std::to_string((50 - pan) * 2) : "RIGHT " + std::to_string((pan - 50) * 2);
+    }
+    void mixerButton(Btn b, Input& in) {
+        const int dx = b == Left ? -1 : b == Right ? 1 : 0, dy = b == Up ? -1 : b == Down ? 1 : 0;
+        const bool master = mixStrip == MasterStrip;
+        if (dx || dy) {
+            if (in.held(A)) {
+                if (master) { if (dy) { project.volume = std::clamp(project.volume - dy * 5, 0, 100); engine->push({Command::Volume, project.volume}); } return; }
+                TrackMix& m = project.mixer[size_t(mixStrip)];
+                if (dy) m.level = std::clamp(m.level - dy * 5, 0, MaxTrackLevel);   // ▲ louder, 5% steps
+                else m.pan = std::clamp(m.pan + dx * 5, 0, 100);
+                sendMix(mixStrip);
+            } else if (dx) mixStrip = std::clamp(mixStrip + dx, 0, MasterStrip);
+            return;
+        }
+        if (master) {
+            if (b == A && in.held(B)) { bUsed = true; project.volume = 70; engine->push({Command::Volume, 70}); }
+            return;
+        }
+        TrackMix& m = project.mixer[size_t(mixStrip)];
+        switch (b) {
+        case X: m.mute = !m.mute; sendMix(mixStrip); break;
+        case Y: m.solo = !m.solo; sendMix(mixStrip); break;
+        case A: if (in.held(B)) { bUsed = true; m = TrackMix{}; sendMix(mixStrip); say("Track " + two(mixStrip + 1) + " reset"); } break;
+        case L1: mixStrip = std::max(0, mixStrip - 4); break;
+        case R1: mixStrip = std::min(MasterStrip, mixStrip + 4); break;
+        default: break;
+        }
+    }
+
     // ---- sample browser ----
     static bool isAudio(const std::string& ext) {
         std::string e = ext;
@@ -1400,6 +1443,7 @@ public:
         if (screen == ScrPattern) patternButton(b, in);
         else if (screen == ScrInstrument) instrumentButton(b, in);
         else if (screen == ScrSound) synthButton(b, in);
+        else if (screen == ScrMixer) mixerButton(b, in);
     }
     bool onPresetRow() {
         if (screen != ScrSound || presetOpen || menuOpen || helpOpen || !spec().isSynth()) return false;
@@ -2026,6 +2070,60 @@ public:
         d.textAt(x + 16, y + h - 26, std::string("A choose \x06 B close") + (slotUsed() ? " \x06 X hears " + (sliced(inst) ? std::string("#01") : noteName(hearNote())) : ""), pal::faint);
     }
 
+    // Faders are drawn in dB: -40 at the bottom, +12 (400%) at the top, 0 dB (100%) marked.
+    static int faderY(int percent, int top, int height) {
+        const double db = percent <= 0 ? -40 : std::clamp(20 * std::log10(percent / 100.0), -40.0, 12.0);
+        return top + height - int((db + 40) / 52 * height);
+    }
+    void drawMixer(Draw& d) {
+        const int top = CellH * 2 + 6, stripW = 36, x0 = (ScreenW - (Tracks + 1) * stripW) / 2;
+        const int faderTop = top + CellH + 10, faderH = 220;
+        bool anySolo = false;
+        for (const auto& m : project.mixer) anySolo = anySolo || m.solo;
+        for (int i = 0; i <= Tracks; i++) {
+            const bool master = i == MasterStrip, cur = i == mixStrip;
+            const int sx = x0 + i * stripW + (master ? 6 : 0);
+            if (cur) d.fill(sx, top - 2, stripW - 2, faderH + 6 * CellH, pal::select);
+            if (master) d.fill(sx - 4, top, 1, faderH + 5 * CellH, pal::line);
+            d.textAt(sx + 5, top, master ? "MS" : two(i + 1), cur ? pal::amber : pal::dim);
+            // Fader: a bar up to its level, the 0 dB line marked.
+            const int level = master ? project.volume : project.mixer[size_t(i)].level;
+            const bool silent = !master && (project.mixer[size_t(i)].mute || (anySolo && !project.mixer[size_t(i)].solo));
+            const int fx = sx + 6, y = faderY(level, faderTop, faderH);
+            d.fill(fx, faderTop, 8, faderH, pal::key);
+            if (!master) d.fill(fx - 2, faderY(100, faderTop, faderH), 12, 1, pal::dim);
+            d.fill(fx, y, 8, faderTop + faderH - y, silent ? pal::faint : cur ? pal::amber : pal::blue);
+            // Meter: the loudest sample lately, falling back slowly.
+            const float now = master ? engine->peak.load() : engine->trackPeaks[size_t(i)].load();
+            meterShown[size_t(i)] = std::max(now, meterShown[size_t(i)] * .92f);
+            const float level01 = meterShown[size_t(i)];
+            const double mdb = level01 > 1e-5f ? std::clamp(20 * std::log10(double(level01)), -48.0, 0.0) : -48;
+            const int mh = int((mdb + 48) / 48 * faderH);
+            d.fill(sx + 18, faderTop, 6, faderH, pal::panel);
+            if (mh > 0) d.fill(sx + 18, faderTop + faderH - mh, 6, mh, level01 > .98f ? pal::red : level01 > .5f ? pal::amber : pal::green);
+            // Pan, mute and solo under the fader.
+            const int py = faderTop + faderH + 8;
+            if (!master) {
+                const TrackMix& m = project.mixer[size_t(i)];
+                // Pan: a bar from the centre out to its side.
+                const int cx = sx + 16, px = sx + 3 + m.pan * 26 / 100;
+                d.fill(sx + 3, py + 4, 26, 1, pal::line);
+                d.fill(cx, py, 1, 9, pal::dim);
+                if (px != cx) d.fill(std::min(cx, px), py + 2, std::abs(px - cx) + 1, 5, cur ? pal::amber : pal::soft);
+                d.textAt(sx + 9, py + 14, "M", m.mute ? pal::red : pal::faint);
+                d.textAt(sx + 9, py + 14 + CellH, "S", m.solo ? pal::amber : pal::faint);
+            }
+        }
+        std::string info;
+        if (mixStrip == MasterStrip) info = "MASTER " + std::to_string(project.volume) + "% \x06 A+\x04\x05 changes";
+        else {
+            const TrackMix& m = project.mixer[size_t(mixStrip)];
+            info = "TRACK " + two(mixStrip + 1) + " \x06 " + std::to_string(m.level) + "% (" + levelDb(m.level) + ") \x06 " + panText(m.pan) + (m.mute ? " \x06 MUTED" : "") + (m.solo ? " \x06 SOLO" : "");
+        }
+        drawInfo(d, info);
+        drawHints(d, {{"\x03\x01", "track"}, {"A+\x04\x05", "level"}, {"A+\x03\x01", "pan"}, {"X", "mute"}, {"Y", "solo"}});
+    }
+
     void drawPlaceholder(Draw& d, const char* title, const char* what) {
         d.textAt(40, 150, title, pal::amber);
         d.textAt(40, 186, what, pal::soft);
@@ -2077,7 +2175,7 @@ public:
         case ScrSong: drawPlaceholder(d, "SONG", "The order of patterns, up to 128 entries."); break;
         case ScrInstrument: drawInstrument(d); if (chooserOpen) drawChooser(d); break;
         case ScrSound: if (presetOpen) drawPresets(d); else if (spec().isSynth()) drawSynth(d); else drawSampleEditor(d); break;
-        case ScrMixer: drawPlaceholder(d, "MIXER", "16 tracks: level, pan, mute, solo."); break;
+        case ScrMixer: drawMixer(d); break;
         case ScrProject: drawPlaceholder(d, "PROJECT", "Tempo, swing, delay, files."); break;
         }
         if (helpOpen) drawHelp(d);
