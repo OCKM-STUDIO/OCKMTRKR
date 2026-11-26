@@ -5,6 +5,8 @@
 using namespace tracker;
 @protocol SampleEditTarget <NSObject>
 -(BOOL)applySampleEdit:(SampleEdit)edit slot:(NSInteger)slot generation:(uint64_t)generation;
+// The whole sample's pitch: semitones and cents.
+-(void)setSampleTune:(int)tune fine:(int)fine slot:(NSInteger)slot;
 @end
 @class SampleEditor;
 @interface SampleEditWindow : NSWindow
@@ -58,6 +60,7 @@ using namespace tracker;
     NSButton* reverseButton;NSButton* normalizeButton;NSButton* applyButton;NSButton* undoButton;NSButton* redoButton;NSButton* previewButton;
     NSArray<SampleTrimHandle*>* handles;
     NSTextField* titleLabel;NSTextField* summary;NSTextField* zoomLabel;SampleWaveform* waveform;
+    int draftTune,draftFine;NSStepper* tuneStepper;NSStepper* fineStepper;NSTextField* tuneValue;NSTextField* fineValue;
     AVAudioEngine* previewEngine;AVAudioPlayerNode* player;uint64_t previewGeneration;BOOL auditioning;
 }
 -(id)initWithTarget:(id<SampleEditTarget>)owner;
@@ -293,6 +296,12 @@ static int chopFromNumberKey(unsigned short keyCode, BOOL shift) {
         if(i>=2){SampleEditSlider* slider=[[SampleEditSlider alloc]initWithFrame:NSMakeRect(145,y,465,26)];slider.tag=i;slider.minValue=0;slider.maxValue=1;slider.continuous=NO;slider.target=self;slider.action=@selector(sliderChanged:);[slider setAccessibilityLabel:[title stringByAppendingString:@" (arrows: 1 ms, Shift: 10 ms, Option: one frame)"]];[content addSubview:slider];[allSliders addObject:slider];[controls addObject:slider];}
         NSTextField* field=[[NSTextField alloc]initWithFrame:NSMakeRect(i<2?x+110:630,y,145,26)];field.tag=i;field.delegate=self;field.target=self;field.action=@selector(fieldReturn:);[field setAccessibilityLabel:[title stringByAppendingString:@" milliseconds"]];[content addSubview:field];[allFields addObject:field];[controls addObject:field];label(@"ms",NSMakeRect(i<2?x+265:790,y,40,26));
     }sliders=allSliders;fields=allFields;
+    // TUNE and FINE: the whole sample's pitch, for every note and slice. Applied with Apply.
+    label(@"Tune",NSMakeRect(20,194,60,22));tuneValue=label(@"",NSMakeRect(85,194,130,22));
+    tuneStepper=[[NSStepper alloc]initWithFrame:NSMakeRect(215,191,19,28)];tuneStepper.minValue=-MaxTune;tuneStepper.maxValue=MaxTune;tuneStepper.increment=1;tuneStepper.valueWraps=NO;tuneStepper.target=self;tuneStepper.action=@selector(tuningChanged:);[tuneStepper setAccessibilityLabel:@"Tune, semitones"];[content addSubview:tuneStepper];
+    label(@"Fine",NSMakeRect(430,194,60,22));fineValue=label(@"",NSMakeRect(495,194,130,22));
+    fineStepper=[[NSStepper alloc]initWithFrame:NSMakeRect(625,191,19,28)];fineStepper.minValue=-MaxFine;fineStepper.maxValue=MaxFine;fineStepper.increment=1;fineStepper.valueWraps=NO;fineStepper.target=self;fineStepper.action=@selector(tuningChanged:);[fineStepper setAccessibilityLabel:@"Fine tune, cents"];[content addSubview:fineStepper];
+    [controls addObjectsFromArray:@[tuneStepper,fineStepper]];
     reverseButton=[NSButton checkboxWithTitle:@"Reverse playback" target:self action:@selector(sampleFlagsChanged:)];reverseButton.frame=NSMakeRect(20,151,225,28);[content addSubview:reverseButton];[controls addObject:reverseButton];
     normalizeButton=[NSButton checkboxWithTitle:@"Normalise peak to −1 dB" target:self action:@selector(sampleFlagsChanged:)];normalizeButton.frame=NSMakeRect(265,151,280,28);[content addSubview:normalizeButton];[controls addObject:normalizeButton];
     NSButton* reset=button(@"Reset to original",NSMakeRect(650,150,190,30),@selector(reset:));[controls addObject:reset];
@@ -302,8 +311,8 @@ static int chopFromNumberKey(unsigned short keyCode, BOOL shift) {
     [controls addObjectsFromArray:@[previewButton,stop,undoButton,redoButton,cancel,applyButton]];window.controls=controls;return self;
 }
 -(void)showSlot:(NSInteger)index sample:(const Sample&)sample name:(NSString*)name uses:(int)uses generation:(uint64_t)revision parent:(NSWindow*)parent tempo:(int)tempo {
-    [self stopPreview:nil];slot=index;generation=revision;bpm=std::clamp(tempo,40,240);source=sample.original?sample.original:std::make_shared<const std::vector<float>>(sample.pcm);draft=sample.edit;zoomStart=0;zoomEnd=int(source->size()/2);selectedChop=-1;selectedSlice=-1;[undoEdits removeAllObjects];[redoEdits removeAllObjects];waveform.endMarker=NO;
-    titleLabel.stringValue=[NSString stringWithFormat:@"INSTRUMENT %02ld · %@\nApplies to all %d steps using this instrument. The original file stays untouched.",index+1,name,uses];[self refresh];[parent beginSheet:self.window completionHandler:nil];[self.window makeFirstResponder:handles[0]];
+    [self stopPreview:nil];draftTune=sample.tune;draftFine=sample.fine;slot=index;generation=revision;bpm=std::clamp(tempo,40,240);source=sample.original?sample.original:std::make_shared<const std::vector<float>>(sample.pcm);draft=sample.edit;zoomStart=0;zoomEnd=int(source->size()/2);selectedChop=-1;selectedSlice=-1;[undoEdits removeAllObjects];[redoEdits removeAllObjects];waveform.endMarker=NO;
+    titleLabel.stringValue=[NSString stringWithFormat:@"INSTRUMENT %02ld · %@\nApplies to all %d steps using this instrument. The original file stays untouched.",index+1,name,uses];[self refresh];[self showTuning];[parent beginSheet:self.window completionHandler:nil];[self.window makeFirstResponder:handles[0]];
 }
 -(void)refresh {
     int frames=int(source->size()/2),end=draft.end<0?frames:draft.end,length=end-draft.start;int values[]={draft.start,end,draft.fadeIn,draft.fadeOut};
@@ -381,7 +390,7 @@ static int chopFromNumberKey(unsigned short keyCode, BOOL shift) {
     if(![self commitFields])return;int frames=int(source->size()/2),span=zoomEnd-zoomStart,center=selectedChop>=0&&selectedChop<(NSInteger)draft.chops.size()?draft.chops[selectedChop]:waveform.endMarker?(draft.end<0?frames:draft.end):draft.start;
     if(action==3){zoomStart=0;zoomEnd=frames;}else if(action==2){zoomStart=draft.start;zoomEnd=draft.end<0?frames:draft.end;}else{span=action==0?std::max(1,span/2):std::min(frames,span*2);zoomStart=std::clamp(center-span/2,0,frames-span);zoomEnd=zoomStart+span;}[self refresh];
 }
--(void)reset:(id)sender {[self remember];draft={};selectedChop=-1;selectedSlice=-1;[self stopPreview:nil];[self refresh];}
+-(void)reset:(id)sender {[self remember];draft={};draftTune=0;draftFine=0;[self showTuning];selectedChop=-1;selectedSlice=-1;[self stopPreview:nil];[self refresh];}
 -(void)undoEdit:(id)sender {if(!undoEdits.count)return;[redoEdits addObject:sampleEditDictionary(draft)];draft=sampleEditFromDictionary(undoEdits.lastObject);[undoEdits removeLastObject];[self stopPreview:nil];[self refresh];}
 -(void)redoEdit:(id)sender {if(!redoEdits.count)return;[undoEdits addObject:sampleEditDictionary(draft)];draft=sampleEditFromDictionary(redoEdits.lastObject);[redoEdits removeLastObject];[self stopPreview:nil];[self refresh];}
 -(void)stopPreview:(id)sender {[playheadTimer invalidate];playheadTimer=nil;previewGeneration++;[player stop];[previewEngine stop];auditioning=NO;previewingSlice=NO;previewFrame=0;previewAnchorHost=0;previewAnchorFrame=0;[playhead setNeedsDisplay:YES];previewButton.title=@"Preview ⌘P";}
@@ -502,7 +511,13 @@ static int chopFromNumberKey(unsigned short keyCode, BOOL shift) {
     if(auditioning)[self stopPreview:nil];previewingSlice=YES;slicePreviewStart=a;slicePreviewEnd=b;[self startPreviewPCM:pcm];
 }
 -(void)finish {[self stopPreview:nil];NSWindow* parent=self.window.sheetParent;if(parent)[parent endSheet:self.window];[self.window orderOut:nil];[parent makeKeyAndOrderFront:nil];[parent makeFirstResponder:parent.contentView];}
--(void)apply:(id)sender {if(![self commitFields])return;if([target applySampleEdit:draft slot:slot generation:generation])[self finish];else summary.stringValue=@"The instrument changed while this editor was open. Cancel and reopen it before editing.";}
+-(void)tuningChanged:(id)sender {draftTune=tuneStepper.intValue;draftFine=fineStepper.intValue;[self showTuning];}
+-(void)showTuning {
+    tuneStepper.intValue=draftTune;fineStepper.intValue=draftFine;
+    tuneValue.stringValue=draftTune?[NSString stringWithFormat:@"%+d semitone%@",draftTune,std::abs(draftTune)==1?@"":@"s"]:@"0 (as recorded)";
+    fineValue.stringValue=draftFine?[NSString stringWithFormat:@"%+d cents",draftFine]:@"0";
+}
+-(void)apply:(id)sender {if(![self commitFields])return;if([target applySampleEdit:draft slot:slot generation:generation]){[target setSampleTune:draftTune fine:draftFine slot:slot];[self finish];}else summary.stringValue=@"The instrument changed while this editor was open. Cancel and reopen it before editing.";}
 -(void)cancel:(id)sender {[self finish];}
 -(void)close {[self stopPreview:nil];[super close];}
 @end

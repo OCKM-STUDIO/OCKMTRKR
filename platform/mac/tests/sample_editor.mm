@@ -127,5 +127,15 @@ int main(){@autoreleasepool {
     assert([endHandle hitTest:bottom]==endHandle&&[handle hitTest:bottom]==nil);
     // Draft editing has not touched the target instrument or its saved project.
     assert(tracker->engine.samples[0].edit==SampleEdit{}&&!tracker->engine.samples[0].original);[editor cancel:nil];assert(tracker->engine.samples[0].edit==SampleEdit{});
-    [editor close];[tracker shutdown];puts("PASS: sample editor handle focus, command nudging/zoom, non-crossing, mouse drag/undo, adjacent hit targets, numeric entry, trim/fade constraints, undo/redo/reset, reverse/normalise controls, zoom and cancelled drafts");
+    // Applying the first chops turns on slices on keys; Apply also sets TUNE and FINE; a newly loaded sample starts unsliced.
+    {TrackerView* t=[[TrackerView alloc]initWithFrame:NSMakeRect(0,0,1000,840)];t->engine.samples[9].pcm.assign(48000*2,.2f);t->selectedInstrument=9;
+     assert(!t->engine.samples[9].sliceKeys);SampleEdit chopped;chopped.chops={12000,24000,36000};
+     assert([t applySampleEdit:chopped slot:9 generation:t->sampleGenerations[9]]);assert(t->engine.samples[9].sliceKeys&&t->engine.samples[9].slices.size()==4&&t->sliceKeys.state==NSControlStateValueOn);
+     t->sliceKeys.state=NSControlStateValueOff;[t sliceKeys:t->sliceKeys];assert(!t->engine.samples[9].sliceKeys);
+     SampleEdit more=chopped;more.chops.push_back(40000);assert([t applySampleEdit:more slot:9 generation:t->sampleGenerations[9]]);assert(!t->engine.samples[9].sliceKeys); // only the first chops switch it on
+     SampleEditor* e=[[SampleEditor alloc]initWithTarget:t];[e showSlot:9 sample:t->engine.samples[9] name:@"Test" uses:0 generation:t->sampleGenerations[9] parent:t.window tempo:120];
+     e->tuneStepper.intValue=7;e->fineStepper.intValue=-20;[e tuningChanged:nil];assert(t->engine.samples[9].tune==0);   // nothing until Apply
+     [e apply:nil];assert(t->engine.samples[9].tune==7&&t->engine.samples[9].fine==-20);
+     assert(t->engine.samples[9].edit.chops.size()==4);[e close];[t shutdown];}
+    [editor close];[tracker shutdown];puts("PASS: first chops turn on slices on keys, TUNE and FINE apply with Apply, sample editor handle focus, command nudging/zoom, non-crossing, mouse drag/undo, adjacent hit targets, numeric entry, trim/fade constraints, undo/redo/reset, reverse/normalise controls, zoom and cancelled drafts");
 }return 0;}

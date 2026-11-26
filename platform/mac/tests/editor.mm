@@ -60,11 +60,14 @@ int main(){@autoreleasepool {
     [v->patternUndo removeAllActions];
     assert([v fillAutomation:Timbre from:0 to:100 rowStart:10 rowEnd:14 trackStart:14 trackEnd:14]);assert(v->cells[12][14][0].note==-1&&v->cells[12][14][0].value==50);[v->patternUndo undo];assert(v->cells[11][14][0].effect==Colour);
     assert([v fillAutomation:Colour from:80 to:20 rowStart:12 rowEnd:14 trackStart:14 trackEnd:14]);assert(v->cells[14][14][0].value==20);
-    v->selectedRow=11;v->selectedTrack=14;v->selectedField=3;[v keyDown:key(@"s")];assert(v->cells[11][14][0].effect==Slice&&v->cells[11][14][0].value==1);
+    v->selectedRow=11;v->selectedTrack=14;v->selectedField=3;[v keyDown:key(@"k")];assert(v->cells[11][14][0].effect==Pitch&&v->cells[11][14][0].value==PitchCentre);
     v->selectedRow=5;v->selectedTrack=3;v->selectedField=0;v->cells[5][3][0]={64,90,1,Pan,20};
     NSEvent* commandK=[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagCommand timestamp:0 windowNumber:0 context:nil characters:@"k" charactersIgnoringModifiers:@"k" isARepeat:NO keyCode:40];
-    [v keyDown:commandK];assert(v->cells[5][3][0].note==64&&v->cells[5][3][0].effect==Slice&&v->cells[5][3][0].value==1&&v->selectedField==4);
-    v->cells[5][3][0].value=4;[v keyDown:commandK];assert(v->cells[5][3][0].value==4); // choosing the slice again keeps the number already on the step
+    [v keyDown:commandK];assert(v->cells[5][3][0].note==64&&v->cells[5][3][0].effect==Pitch&&v->cells[5][3][0].value==PitchCentre&&v->selectedField==4);
+    v->cells[5][3][0].value=PitchCentre+4;[v keyDown:commandK];assert(v->cells[5][3][0].value==PitchCentre+4); // choosing K again keeps the pitch already on the step
+    // Typing K's value: semitones 00-24, and minus flips it down.
+    v->numberEntry=nil;[v enterNumber:@"0"];[v enterNumber:@"7"];assert(v->cells[5][3][0].value==PitchCentre+7);
+    [v keyDown:key(@"-")];assert(v->cells[5][3][0].value==PitchCentre-7);v->numberEntry=nil;[v enterNumber:@"1"];[v enterNumber:@"2"];assert(v->cells[5][3][0].value==PitchCentre-12);
     // Arrow keys must be consumed by the swing control, not move the pattern cursor.
     int oldField=v->selectedField;[v->swingControl keyDown:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil characters:@"" charactersIgnoringModifiers:@"" isARepeat:NO keyCode:124]];
     assert(v->swingControl.integerValue==51&&v->selectedField==oldField);

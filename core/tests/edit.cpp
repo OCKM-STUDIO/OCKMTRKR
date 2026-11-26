@@ -28,10 +28,11 @@ int main() {
     assert(!adjustField(c, Field::Value, 1));            // no effect yet
     assert(adjustField(c, Field::Effect, 1) && c.effect == Pan && effectLetter(c.effect) == 'P');
     assert(adjustField(c, Field::Effect, -1) && c.effect == NoEffect);
-    assert(adjustField(c, Field::Effect, -1) && c.effect == Slice && effectLetter(Slice) == 'S');   // wraps
-    assert(adjustField(c, Field::Value, 100) && c.value == MaxSlices);
-    assert(adjustField(c, Field::Effect, -1) && c.effect == Colour && c.value == MaxSlices);         // 64 fits Colour's 100
-    c.effect = Slice; c.value = 0;
+    assert(adjustField(c, Field::Effect, -1) && c.effect == Pitch && effectLetter(Pitch) == 'K');   // wraps
+    assert(c.value == PitchCentre);                                                                 // K starts at no change
+    assert(adjustField(c, Field::Value, 100) && c.value == 2 * PitchCentre);                        // +24 at most
+    assert(adjustField(c, Field::Effect, -1) && c.effect == Colour && c.value == 0);                 // leaving K resets
+    c.effect = Pitch; c.value = 0;
     assert(adjustField(c, Field::Effect, -1) && adjustField(c, Field::Effect, -1) && adjustField(c, Field::Effect, -1));
     assert(c.effect == DelaySend);
     c.effect = HighPass; c.value = 100; assert(adjustField(c, Field::Effect, -1) && adjustField(c, Field::Effect, -1) && c.effect == Chance && c.value == 100);

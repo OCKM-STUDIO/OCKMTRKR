@@ -1,6 +1,6 @@
 #pragma once
 // OCKM TRKR projects (.trkr; .trackermac before 26 November 2026) in plain C++: read, find samples, load into the Engine.
-// Reads versions 8 to 13, as saved by the Mac app since patterns gained a bank and
+// Reads versions 8 to 14, as saved by the Mac app since patterns gained a bank and
 // note columns. Older projects: open and save them once on the Mac.
 // The checks mirror the Mac's normalizeProject (platform/mac/src/ProjectFormat.hpp).
 #include <array>
@@ -21,6 +21,8 @@ struct InstrumentSpec {
     std::string path;              // where the Mac found the sample; empty for demos and synths
     int root = 60, demo = -1;
     bool oneShot = false;
+    bool sliceKeys = false;        // notes choose slices instead of transposing ("keys": "slices")
+    int tune = 0, fine = 0;        // the whole sample: semitones -24..24, cents -50..50
     InstrumentFX fx;
     SynthPatch synth;
     SampleEdit edit;
@@ -28,7 +30,7 @@ struct InstrumentSpec {
 };
 
 struct Project {
-    int version = 13, bpm = 120, volume = 80, swing = 50;
+    int version = 14, bpm = 120, volume = 80, swing = 50;
     DelaySettings delay;
     std::array<TrackMix, Tracks> mixer{};
     std::array<InstrumentSpec, Instruments> instruments{};
@@ -47,10 +49,10 @@ inline bool parseProject(const std::string& text, Project& out, std::string& err
     Json p;
     std::string why;
     if (!parseJson(text, p, why)) return fail(error, "That file isn't valid JSON (" + why + ").");
-    if (!p.isObject() || !p["version"].isInt(1, 13)) return fail(error, "That isn't an OCKM TRKR project (supported versions: 8 to 13).");
+    if (!p.isObject() || !p["version"].isInt(1, 14)) return fail(error, "That isn't an OCKM TRKR project (supported versions: 8 to 14).");
     const int version = p["version"].toInt();
     if (version < 8) return fail(error, "This project is from an older OCKM TRKR (version " + std::to_string(version) + "). Open it on the Mac and save it once to update it.");
-    const int maxEffect = version >= 11 ? int(Slice) : int(Colour);
+    const int maxEffect = version >= 11 ? LastEffect : int(Colour);   // 9 was SLC before version 14, K since
     Project r;
     r.version = version;
 
@@ -80,6 +82,12 @@ inline bool parseProject(const std::string& text, Project& out, std::string& err
         s.path = in["path"].string; s.root = in["root"].toInt(); s.oneShot = in["oneShot"].toInt() != 0; s.demo = in["demo"].toInt();
         if (!s.path.empty() && s.demo != -1) return fail(error, where + " has both a sample and a demo sound.");
         s.fx = {in["filter"].toInt(), in["cutoff"].toInt(), in["send"].toInt()};
+        if (version >= 14) {
+            const Json& keys = in["keys"];
+            if (!keys.isString() || (keys.string != "pitch" && keys.string != "slices")) return fail(error, where + " has an unknown keys setting.");
+            if (!in["tune"].isInt(-MaxTune, MaxTune) || !in["fine"].isInt(-MaxFine, MaxFine)) return fail(error, where + " has its tuning out of range.");
+            s.sliceKeys = keys.string == "slices"; s.tune = in["tune"].toInt(); s.fine = in["fine"].toInt();
+        }
         s.type = in["type"].string;
         const bool plaits = s.type == "plaits", braids = s.type == "braids", rings = s.type == "rings";
         if (s.type != "sample" && !braids && !(plaits && version >= 12) && !(rings && version >= 13)) return fail(error, where + " has an unknown type.");
@@ -91,7 +99,7 @@ inline bool parseProject(const std::string& text, Project& out, std::string& err
         if (plaits && !patch.has("harmonics")) return fail(error, where + " is missing Plaits harmonics.");
         if (rings && (!patch["harmonics"].isInt(0, 100) || !patch["position"].isInt(0, 100))) return fail(error, where + " is missing Rings settings.");
         if (patch.has("position") && !patch["position"].isInt(0, 100)) return fail(error, where + " has synth settings out of range.");
-        if ((braids || plaits || rings) && (!s.path.empty() || s.demo != -1 || s.oneShot || s.root != 60)) return fail(error, where + " mixes a synth with sample settings.");
+        if ((braids || plaits || rings) && (!s.path.empty() || s.demo != -1 || s.oneShot || s.root != 60 || s.sliceKeys || s.tune || s.fine)) return fail(error, where + " mixes a synth with sample settings.");
         SynthPatch& sp = s.synth;
         sp.model = patch["model"].toInt(); sp.timbre = patch["timbre"].toInt(); sp.colour = patch["colour"].toInt();
         sp.attack = patch["attack"].toInt(); sp.decay = patch["decay"].toInt(); sp.sustain = patch["sustain"].toInt(); sp.release = patch["release"].toInt();
@@ -149,10 +157,12 @@ inline bool parseProject(const std::string& text, Project& out, std::string& err
                     if (!c.isArray() || c.size() != 5 || !c[0].isInt(-2, 127) || !c[1].isInt(1, 127) || !c[2].isInt(-1, Instruments - 1) || !c[3].isInt(0, maxEffect))
                         return fail(error, "A pattern cell is out of range.");
                     int effect = c[3].toInt();
-                    if (!c[4].isInt(0, effect == Offset ? 99 : effect == Slice ? MaxSlices : 100)) return fail(error, "A pattern effect value is out of range.");
+                    // Before version 14 the tenth effect was SLC (slice), now replaced by slices on notes: dropped.
+                    const bool oldSlice = version < 14 && effect == 9;
+                    if (!c[4].isInt(0, oldSlice ? MaxSlices : effectMaxValue(effect))) return fail(error, "A pattern effect value is out of range.");
                     if (c[0].toInt() >= 0 && c[2].toInt() < 0) return fail(error, "A note has no instrument.");
                     if (col >= r.columns[size_t(t)] && (c[0].toInt() != -1 || c[2].toInt() != -1 || effect != 0)) return fail(error, "A hidden note column holds notes.");
-                    data[size_t(row)][size_t(t)][size_t(col)] = {c[0].toInt(), c[1].toInt(), c[2].toInt(), effect, c[4].toInt()};
+                    data[size_t(row)][size_t(t)][size_t(col)] = {c[0].toInt(), c[1].toInt(), c[2].toInt(), oldSlice ? int(NoEffect) : effect, oldSlice ? 0 : c[4].toInt()};
                 }
             }
         }
@@ -242,6 +252,7 @@ inline bool loadProjectSamples(const Project& p, SampleFinder& finder, std::arra
         } else if (spec.demo >= 0) s = demo(spec.demo);
         s.root = spec.root;
         s.oneShot = spec.oneShot;
+        s.sliceKeys = spec.sliceKeys; s.tune = spec.tune; s.fine = spec.fine;
         if (!s.synth && !s.pcm.empty() && spec.edit != SampleEdit{}) {
             Sample processed;
             SampleEdit edit = fitEdit(spec.edit, int(s.pcm.size() / 2));

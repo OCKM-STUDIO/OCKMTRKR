@@ -22,18 +22,27 @@ int main(){
     SampleEdit marked{0,-1,0,0,false,false};assert(setEvenChops(marked,4000,8)&&marked.chops.size()==7&&marked.chops.front()==500&&marked.chops.back()==3500);
     assert(!setEvenChops(marked,4,8));SampleEdit outside{0,4,0,0,false,false};outside.chops={0,2,2,4};assert(!validSampleEdit(outside,4));
     assert(original.pcm==unchanged);
-    // Markers stay on one source. A step's slice plays that region; trim, reverse and pitch apply to it.
+    // Markers stay on one source. With slices on keys, C-4 plays slice 1, C#4 slice 2; trim, reverse,
+    // TUNE and the K effect apply to the slice; a slice the sample doesn't have is silent.
     Engine chopped;Sample regions;regions.pcm.resize(4000*2);
     for(int f=0;f<4000;f++)regions.pcm[f*2]=regions.pcm[f*2+1]=f<500?.2f:f<1000?.9f:.4f;
     regions.edit.chops={1000};buildSampleSlices(regions);assert(regions.slices.size()==2&&regions.slices[0].start==0&&regions.slices[0].end==1000&&!regions.slices[0].reverse);
-    chopped.samples[0]=regions;
-    auto playSlice=[&](int note,int effect,int value,bool reverse){Sample shaped=regions;shaped.edit.reverse=reverse;if(reverse)shaped.edit.chops={1000};buildSampleSlices(shaped);chopped.samples[0]=shaped;chopped.push({Command::Panic});std::vector<float> idle(32*2);chopped.render(idle.data(),32);chopped.push({Command::Edit,0,0,note,127,0,effect,value});chopped.push({Command::Play});std::vector<float> audio(1600*2);chopped.render(audio.data(),1600);chopped.push({Command::Stop});chopped.render(idle.data(),32);return audio;};
-    auto forward=playSlice(60,Slice,1,false),backward=playSlice(60,Slice,1,true),second=playSlice(60,Slice,2,false),pitched=playSlice(72,Slice,1,false);
+    regions.sliceKeys=true;chopped.samples[0]=regions;
+    auto playSlice=[&](int note,int effect,int value,bool reverse,int tune=0){Sample shaped=regions;shaped.edit.reverse=reverse;shaped.tune=tune;if(reverse)shaped.edit.chops={1000};buildSampleSlices(shaped);chopped.samples[0]=shaped;chopped.push({Command::Panic});std::vector<float> idle(32*2);chopped.render(idle.data(),32);chopped.push({Command::Edit,0,0,note,127,0,effect,value});chopped.push({Command::Play});std::vector<float> audio(1600*2);chopped.render(audio.data(),1600);chopped.push({Command::Stop});chopped.render(idle.data(),32);return audio;};
+    auto silent=[](const std::vector<float>& a){for(float x:a)if(x!=0)return false;return true;};
+    auto forward=playSlice(SliceBaseNote,NoEffect,0,false),backward=playSlice(SliceBaseNote,NoEffect,0,true),second=playSlice(SliceBaseNote+1,NoEffect,0,false);
+    auto keyUp=playSlice(SliceBaseNote,Pitch,PitchCentre+12,false),tunedUp=playSlice(SliceBaseNote,NoEffect,0,false,12);
     assert(forward[200*2]>.05f&&forward[200*2]<.12f);assert(backward[200*2]>.25f);assert(second[200*2]>.12f&&second[200*2]<.2f);
-    assert(forward[600*2]>.2f&&pitched[600*2]==0); // an octave up finishes the 1000-frame slice in 500 frames
-    regions.edit.chops.clear();regions.slices.clear();chopped.samples[0]=regions;auto whole=playSlice(60,Slice,1,false);assert(whole[1200*2]>.12f&&whole[1200*2]<.2f); // no chops: SLC still plays the whole sample
+    assert(forward[600*2]>.2f&&keyUp[600*2]==0&&tunedUp[600*2]==0); // K+12 or TUNE +12 finish the 1000-frame slice in 500 frames
+    assert(silent(playSlice(SliceBaseNote+2,NoEffect,0,false))&&silent(playSlice(SliceBaseNote-1,NoEffect,0,false))); // no slice 3; below C-4
+    regions.edit.chops.clear();regions.slices.clear();chopped.samples[0]=regions;auto whole=playSlice(SliceBaseNote,NoEffect,0,false);assert(whole[1200*2]>.12f&&whole[1200*2]<.2f); // no chops: #01 is the whole sample
+    assert(silent(playSlice(SliceBaseNote+1,NoEffect,0,false)));
     regions.edit.start=1000;regions.edit.chops={2000};regions.edit.end=3000;buildSampleSlices(regions);assert(regions.slices.size()==2&&regions.slices[0].start==1000&&regions.slices[0].end==2000);
-    chopped.samples[0]=regions;auto trimmed=playSlice(60,Slice,1,false);assert(trimmed[200*2]>.12f&&trimmed[200*2]<.2f);
-    regions.edit.normalize=true;buildSampleSlices(regions);assert(regions.slices[0].gain>.8f);chopped.samples[0]=regions;auto normalised=playSlice(60,Slice,1,false);assert(normalised[200*2]>trimmed[200*2]);
-    std::cout<<"PASS: exact stereo trim/reverse/fades, linked -1 dB normalization, silence/tiny samples, idempotent edits/reset, source immutability, bounds and edited audio playback/offset, even chops, per-slice reverse/pitch/trim/normalise and unchopped slice fallback\n";
+    chopped.samples[0]=regions;auto trimmed=playSlice(SliceBaseNote,NoEffect,0,false);assert(trimmed[200*2]>.12f&&trimmed[200*2]<.2f);
+    regions.edit.normalize=true;buildSampleSlices(regions);assert(regions.slices[0].gain>.8f);chopped.samples[0]=regions;auto normalised=playSlice(SliceBaseNote,NoEffect,0,false);assert(normalised[200*2]>trimmed[200*2]);
+    // Without slices on keys, notes transpose from ROOT, and TUNE adds to it: C-5 = C-4 tuned up 12.
+    {Sample pitched;pitched.pcm.resize(4000*2);for(int f=0;f<4000;f++)pitched.pcm[f*2]=pitched.pcm[f*2+1]=f<1000?.5f:0.f;
+     auto play=[&](int note,int tune){Sample s=pitched;s.tune=tune;chopped.samples[0]=s;chopped.push({Command::Panic});std::vector<float> idle(32*2);chopped.render(idle.data(),32);chopped.push({Command::Edit,0,0,note,127,0,NoEffect,0});chopped.push({Command::Play});std::vector<float> audio(1600*2);chopped.render(audio.data(),1600);chopped.push({Command::Stop});chopped.render(idle.data(),32);return audio;};
+     auto c4=play(60,0),c5=play(72,0),tuned=play(60,12);assert(c4[700*2]>.2f&&c5[700*2]==0&&tuned[700*2]==0&&c5[300*2]>.2f);}
+    std::cout<<"PASS: exact stereo trim/reverse/fades, linked -1 dB normalization, silence/tiny samples, idempotent edits/reset, source immutability, bounds and edited audio playback/offset, even chops, slices on keys (C-4 = slice 1, missing slices silent), per-slice reverse/trim/normalise, TUNE and K, and #01 as the whole unchopped sample\n";
 }

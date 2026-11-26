@@ -6,6 +6,10 @@
 
 namespace tracker {
 constexpr int MaxSlices=64, MaxChops=MaxSlices-1;
+// With slices on keys, C-4 plays slice 1, C#4 slice 2 and so on; the note doesn't change the pitch.
+constexpr int SliceBaseNote=60;
+// TUNE and FINE: the whole sample's pitch, in semitones and cents.
+constexpr int MaxTune=24, MaxFine=50;
 // Frame positions in the decoded 48 kHz stereo source. End is exclusive; -1 means full length.
 // Chops are interior markers on that source, inside the trimmed region. They do not create instruments.
 struct SampleEdit {
@@ -20,6 +24,10 @@ struct SliceRegion { int start=0,end=0,fadeIn=0,fadeOut=0; float gain=1; bool re
 struct Sample {
     std::vector<float> pcm;
     int root=60;bool oneShot=false,synth=false;
+    bool sliceKeys=false;   // notes choose slices (C-4 = slice 1) instead of transposing
+    int tune=0,fine=0;      // semitones, cents
+    // How many slices notes can choose: the chops' regions, or the whole sample as slice 1.
+    int sliceCount() const {return slices.empty()?1:int(slices.size());}
     // Immutable decoded source is retained only when an edit is applied. Never written to disk.
     std::shared_ptr<const std::vector<float>> original;
     SampleEdit edit;
@@ -94,7 +102,7 @@ inline void buildSampleSlices(Sample& sample){
 inline bool prepareSampleEdit(const Sample& input,SampleEdit edit,Sample& output){
     if(input.synth)return false;
     std::vector<float> rendered;if(!renderSampleEdit(sampleSource(input),edit,rendered))return false;
-    Sample result;result.root=input.root;result.oneShot=input.oneShot;result.edit=edit;
+    Sample result;result.root=input.root;result.oneShot=input.oneShot;result.sliceKeys=input.sliceKeys;result.tune=input.tune;result.fine=input.fine;result.edit=edit;
     result.original=input.original?input.original:std::make_shared<const std::vector<float>>(input.pcm);
     result.pcm=std::move(rendered);buildSampleSlices(result);output=std::move(result);return true;
 }

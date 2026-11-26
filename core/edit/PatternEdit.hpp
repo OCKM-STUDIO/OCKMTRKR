@@ -22,13 +22,15 @@ inline std::vector<Lane> projectLanes(const Project& p) {
     return lanes;
 }
 
-// One letter per effect, as the Mac types them: P O C L H D T B S.
+// One letter per effect, as the Mac types them: P O C L H D T B K.
 inline char effectLetter(int effect) {
-    static const char letters[] = "-POCLHDTBS";
-    return effect >= 0 && effect <= int(Slice) ? letters[effect] : '?';
+    static const char letters[] = "-POCLHDTBK";
+    return effect >= 0 && effect <= LastEffect ? letters[effect] : '?';
 }
 
-inline int maxEffectValue(int effect) { return effect == Offset ? 99 : effect == Slice ? MaxSlices : 100; }
+inline int maxEffectValue(int effect) { return effectMaxValue(effect); }
+// What an effect starts at when chosen: K at no change.
+inline int defaultEffectValue(int effect) { return effect == Pitch ? PitchCentre : 0; }
 
 inline Cell& cellAt(PatternData& p, int row, const Lane& l) { return p[size_t(row)][size_t(l.track)][size_t(l.column)]; }
 inline const Cell& cellAt(const PatternData& p, int row, const Lane& l) { return p[size_t(row)][size_t(l.track)][size_t(l.column)]; }
@@ -57,8 +59,11 @@ inline bool adjustField(Cell& c, Field f, int delta) {
         c.velocity = std::clamp(c.velocity + delta, 1, 127);
         break;
     case Field::Effect: {
-        int n = int(Slice) + 1, step = delta > 0 ? 1 : -1;
+        int n = LastEffect + 1, step = delta > 0 ? 1 : -1;
+        const int was = c.effect;
         c.effect = ((c.effect + step) % n + n) % n;
+        // K's middle is "no change", so arriving at or leaving K resets the value.
+        if (c.effect == Pitch || was == Pitch) c.value = defaultEffectValue(c.effect);
         c.value = c.effect == NoEffect ? 0 : std::clamp(c.value, 0, maxEffectValue(c.effect));
         break;
     }

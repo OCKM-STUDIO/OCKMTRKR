@@ -58,6 +58,13 @@ std::string fit(std::string s, size_t width) {
 std::string two(int v) { char b[8]; snprintf(b, sizeof b, "%02d", v); return b; }
 std::string three(int v) { char b[8]; snprintf(b, sizeof b, "%03d", v); return b; }
 
+// K's value as semitones: +07, -12, 00.
+std::string signedTwo(int v) {
+    char b[8];
+    if (v == 0) snprintf(b, sizeof b, " 00"); else snprintf(b, sizeof b, "%+03d", v);
+    return b;
+}
+
 std::string noteName(int n) {
     if (n == -1) return "---";
     if (n == -2) return "OFF";
@@ -66,8 +73,8 @@ std::string noteName(int n) {
 }
 
 const char* effectName(int e) {
-    static const char* names[] = {"NO EFFECT", "PAN", "SAMPLE OFFSET", "CHANCE", "LOW-PASS CUTOFF", "HIGH-PASS CUTOFF", "DELAY SEND", "TIMBRE", "COLOUR / MORPH", "SLICE"};
-    return e >= 0 && e <= int(Slice) ? names[e] : "?";
+    static const char* names[] = {"NO EFFECT", "PAN", "SAMPLE OFFSET", "CHANCE", "LOW-PASS CUTOFF", "HIGH-PASS CUTOFF", "DELAY SEND", "TIMBRE", "COLOUR / MORPH", "PITCH"};
+    return e >= 0 && e <= LastEffect ? names[e] : "?";
 }
 
 // The synth engines: Braids 0, Plaits 1, Rings 2.
@@ -119,6 +126,7 @@ public:
     Screen screen = ScrPattern;
     int pat = 0, row = 0, lane = 0, field = 0, topRow = 0, firstLane = 0;
     int lastNote = 60, lastInstrument = 0;
+    std::array<int, Instruments> lastSlice{};   // per sliced instrument: the slice last written (-1: none)
     bool selecting = false;
     Region sel;
     Block clip;
@@ -137,7 +145,7 @@ public:
     std::string samplesRoot, projectDir;   // the browser's top folder; the open project's folder
 
     // Instrument screen
-    enum InstField { IType, ISound, IRoot, IOneShot, IFilter, ICutoff, ISend };
+    enum InstField { IType, ISound, IKeys, IRoot, ITune, IFine, IOneShot, IFilter, ICutoff, ISend };
     int inst = 0, instTop = 0, instRow = 0;
     bool instList = false;   // cursor on the slot list (left) or the settings (right)
 
@@ -179,7 +187,7 @@ public:
     static constexpr int VisibleRows = 16, VisibleLanes = 3, LaneW = 16, GridX = 40, GridY = 72;
 
     explicit App(Project p, std::string projectName, std::unique_ptr<Engine> e)
-        : project(std::move(p)), name(std::move(projectName)), engine(std::move(e)) { lanes = projectLanes(project); presetOf.fill(-1); }
+        : project(std::move(p)), name(std::move(projectName)), engine(std::move(e)) { lanes = projectLanes(project); presetOf.fill(-1); lastSlice.fill(-1); }
 
     int length() const { return project.patternLengths[size_t(pat)]; }
     PatternData& pattern() { return project.patterns[size_t(pat)]; }
@@ -197,14 +205,44 @@ public:
         return "Empty";
     }
 
+    // ---- slices on keys ----
+    bool sliced(int instrument) const {
+        if (instrument < 0 || instrument >= Instruments) return false;
+        const InstrumentSpec& s = project.instruments[size_t(instrument)];
+        return !s.isSynth() && s.sliceKeys;
+    }
+    int sliceCount(int instrument) const {
+        const auto& chops = project.instruments[size_t(instrument)].edit.chops;
+        return chops.empty() ? 1 : int(chops.size()) + 1;
+    }
+    // A note on a sliced instrument as its slice: #01 for C-4.
+    std::string noteText(const Cell& c) const {
+        if (c.note >= 0 && sliced(c.instrument)) return "#" + two(c.note - SliceBaseNote + 1);
+        return noteName(c.note);
+    }
+    // The slice to continue from: the nearest one above in this column, else the last written.
+    int previousSlice(int instrument) const {
+        for (int r = row - 1; r >= 0; r--) {
+            const Cell& above = cellAt(project.patterns[size_t(pat)], r, lanes[size_t(lane)]);
+            if (above.note >= 0 && above.instrument == instrument) return above.note - SliceBaseNote;
+        }
+        return lastSlice[size_t(instrument)];
+    }
+    bool sliceMissing(const Cell& c) const {
+        if (c.note < 0 || !sliced(c.instrument)) return false;
+        int slice = c.note - SliceBaseNote;
+        return slice < 0 || slice >= sliceCount(c.instrument);
+    }
+
     // ---- editing ----
     void sendCell(int r, int l) { engine->push(editCommand(pat, r, lanes[size_t(l)], cellAt(pattern(), r, lanes[size_t(l)]))); }
     void audition(const Cell& c, int track) {
         if (c.note >= 0 && c.instrument >= 0) engine->push({Command::Audition, track, c.note, 100, c.instrument});
     }
     void remember(const Cell& c) {
-        if (c.note >= 0) lastNote = c.note;
+        if (c.note >= 0 && !sliced(c.instrument)) lastNote = c.note;
         if (c.instrument >= 0) lastInstrument = c.instrument;
+        if (c.note >= 0 && sliced(c.instrument)) lastSlice[size_t(c.instrument)] = c.note - SliceBaseNote;
     }
     Field currentField() const { return static_cast<Field>(field); }
 
@@ -215,9 +253,19 @@ public:
             return;
         }
         Field f = currentField();
-        int big = f == Field::Note ? 12 : 10;
-        int delta = dx ? dx : -dy * big;
         Cell& c = cell();
+        const bool slices = f == Field::Note && c.note >= 0 && sliced(c.instrument);
+        int big = f == Field::Note && !slices ? 12 : 10;
+        int delta = dx ? dx : -dy * big;
+        if (slices) {   // slices step by 1 and 10, within the slices the sample has
+            int slice = std::clamp(c.note - SliceBaseNote + delta, 0, sliceCount(c.instrument) - 1);
+            if (slice == c.note - SliceBaseNote) return;
+            c.note = SliceBaseNote + slice;
+            sendCell(row, lane);
+            remember(c);
+            if (!engine->playing) audition(c, lanes[size_t(lane)].track);
+            return;
+        }
         if (adjustField(c, f, delta)) {
             sendCell(row, lane);
             remember(c);
@@ -228,7 +276,12 @@ public:
     void pressA() {
         Cell& c = cell();
         Field f = currentField();
-        if ((f == Field::Note || f == Field::Instrument) && insertNote(c, lastNote, lastInstrument)) {
+        // On a sliced instrument, A lays down the next slice: #01, #02, #03...
+        int note = lastNote;
+        const int instrument = c.instrument >= 0 ? c.instrument : lastInstrument;
+        if (sliced(instrument)) note = SliceBaseNote + (previousSlice(instrument) + 1) % sliceCount(instrument);
+        if ((f == Field::Note || f == Field::Instrument) && insertNote(c, note, lastInstrument)) {
+            remember(c);
             sendCell(row, lane);
             if (!engine->playing) audition(c, lanes[size_t(lane)].track);
         }
@@ -309,7 +362,7 @@ public:
     InstrumentSpec& spec() { return project.instruments[size_t(inst)]; }
     std::vector<InstField> instFields() const {
         if (project.instruments[size_t(inst)].isSynth()) return {IType, ISound, IFilter, ICutoff, ISend};
-        return {IType, ISound, IRoot, IOneShot, IFilter, ICutoff, ISend};
+        return {IType, ISound, IKeys, IRoot, ITune, IFine, IOneShot, IFilter, ICutoff, ISend};
     }
     template <class F> void withAudioPaused(F f) {
         if (device) SDL_LockAudioDevice(device);
@@ -329,6 +382,7 @@ public:
         InstrumentSpec& s = spec();
         if (s.type == type) return;
         s.type = type; s.path.clear(); s.demo = -1; s.oneShot = false; s.root = 60; s.edit = SampleEdit{};
+        s.sliceKeys = false; s.tune = 0; s.fine = 0;
         s.synth = SynthPatch{};
         presetOf[size_t(inst)] = -1;
         s.synth = newSynthPatch(engineOf(type));
@@ -370,6 +424,18 @@ public:
             s.root = std::clamp(s.root + (dx ? dx : -dy * 12), 0, 127);
             withAudioPaused([&] { engine->samples[size_t(inst)].root = s.root; });
             break;
+        case IKeys:
+            s.sliceKeys = !s.sliceKeys;
+            withAudioPaused([&] { engine->samples[size_t(inst)].sliceKeys = s.sliceKeys; });
+            break;
+        case ITune:
+            s.tune = std::clamp(s.tune + (dx ? dx : -dy * 12), -MaxTune, MaxTune);
+            withAudioPaused([&] { engine->samples[size_t(inst)].tune = s.tune; });
+            break;
+        case IFine:
+            s.fine = std::clamp(s.fine + (dx ? dx : -dy * 10), -MaxFine, MaxFine);
+            withAudioPaused([&] { engine->samples[size_t(inst)].fine = s.fine; });
+            break;
         case IOneShot:
             s.oneShot = !s.oneShot;
             withAudioPaused([&] { engine->samples[size_t(inst)].oneShot = s.oneShot; });
@@ -402,7 +468,7 @@ public:
             if (in.held(B)) { bUsed = true; emptySlot(); say("Instrument " + two(inst + 1) + " is empty"); break; }
             if (instList) { openChooser(); break; }
             if (fields[size_t(instRow)] == ISound) { if (spec().isSynth()) { screen = ScrSound; synthRow = 0; } else openBrowser(); }
-            else if (fields[size_t(instRow)] == IOneShot) editInstrument(IOneShot, 1, 0);
+            else if (fields[size_t(instRow)] == IOneShot || fields[size_t(instRow)] == IKeys) editInstrument(fields[size_t(instRow)], 1, 0);
             break;
         case X: if (in.held(Y)) pasteInstrument(); else hearInstrument(); break;
         case L1: inst = std::max(0, inst - 1); break;
@@ -800,6 +866,7 @@ public:
         if (!loadWav(e.path, s, why)) { say(why); return; }
         InstrumentSpec& sp = spec();
         sp.type = "sample"; sp.path = e.path; sp.demo = -1; sp.edit = SampleEdit{}; sp.synth = SynthPatch{};
+        sp.sliceKeys = false; sp.tune = 0; sp.fine = 0;   // a new sample has no chops yet
         s.root = sp.root;
         s.oneShot = sp.oneShot;
         withAudioPaused([&] { engine->resetVoices(); engine->samples[size_t(inst)] = std::move(s); });
@@ -1089,13 +1156,15 @@ public:
                 bool inSel = selecting && r >= s.row0 && r <= s.row1 && l >= s.lane0 && l <= s.lane1;
                 if (inSel) d.fill(x - 2, y, 15 * CellW + 4, CellH, pal::select);
                 std::string fields[5] = {
-                    noteName(c.note),
+                    noteText(c),
                     c.instrument >= 0 ? two(c.instrument + 1) : "--",
                     c.note >= 0 ? three(c.velocity) : "---",
                     std::string(1, c.effect ? effectLetter(c.effect) : '-'),
-                    c.effect ? three(c.value) : "---"};
+                    c.effect == Pitch ? signedTwo(c.value - PitchCentre) : c.effect ? three(c.value) : "---"};
                 const int offsets[5] = {0, 4, 7, 11, 12};
-                const ui::Colour colours[5] = {pal::text, pal::gold, pal::dim, pal::blue, pal::blue};
+                // A slice shows in gold, or red when the sample hasn't got that slice.
+                const ui::Colour noteColour = sliceMissing(c) ? pal::red : c.note >= 0 && sliced(c.instrument) ? pal::gold : pal::text;
+                const ui::Colour colours[5] = {noteColour, pal::gold, pal::dim, pal::blue, pal::blue};
                 for (int f = 0; f < 5; f++) {
                     bool empty = fields[f][0] == '-';
                     int fx = x + offsets[f] * CellW;
@@ -1128,11 +1197,21 @@ public:
         } else {
             const Cell& c = cell();
             switch (currentField()) {
-            case Field::Note: info = c.note == -1 ? "EMPTY \x06 A inserts " + noteName(lastNote) + " " + two(lastInstrument + 1) : "NOTE " + noteName(c.note) + " \x06 " + instrumentName(c.instrument); break;
+            case Field::Note:
+                if (c.note >= 0 && sliced(c.instrument))
+                    info = sliceMissing(c) ? "SLICE " + two(c.note - SliceBaseNote + 1) + " \x06 NOT IN THIS SAMPLE (" + std::to_string(sliceCount(c.instrument)) + ")"
+                                           : "SLICE " + two(c.note - SliceBaseNote + 1) + " OF " + two(sliceCount(c.instrument)) + " \x06 " + instrumentName(c.instrument);
+                else if (c.note == -1 && sliced(lastInstrument))
+                    info = "EMPTY \x06 A inserts #" + two((previousSlice(lastInstrument) + 1) % sliceCount(lastInstrument) + 1) + " " + two(lastInstrument + 1);
+                else info = c.note == -1 ? "EMPTY \x06 A inserts " + noteName(lastNote) + " " + two(lastInstrument + 1) : "NOTE " + noteName(c.note) + " \x06 " + instrumentName(c.instrument);
+                break;
             case Field::Instrument: info = c.instrument < 0 ? "NO INSTRUMENT" : "INSTRUMENT " + two(c.instrument + 1) + " \x06 " + instrumentName(c.instrument); break;
             case Field::Velocity: info = "VELOCITY " + std::to_string(c.velocity) + " OF 127"; break;
             case Field::Effect:
-            case Field::Value: info = std::string(effectName(c.effect)) + (c.effect ? " " + std::to_string(c.value) : " \x06 A+\x03\x01 chooses one"); break;
+            case Field::Value:
+                if (c.effect == Pitch) info = "PITCH " + signedTwo(c.value - PitchCentre) + " SEMITONES \x06 this step only";
+                else info = std::string(effectName(c.effect)) + (c.effect ? " " + std::to_string(c.value) : " \x06 A+\x03\x01 chooses one");
+                break;
             }
         }
         drawInfo(d, info);
@@ -1144,7 +1223,8 @@ public:
         else drawHints(d, {{"A+\x03\x01", "\x0b""1"}, {"A+\x04\x05", "\x0b""10"}, {"B+A", "clear"}, {"X", "hear"}, {"Y", "block"}, {"SEL", "help"}});
     }
 
-    static std::string badge(const InstrumentSpec& s) { return s.type == "plaits" ? "P" : s.type == "braids" ? "B" : s.type == "rings" ? "R" : (s.path.empty() && s.demo < 0) ? " " : "S"; }
+    // S sample, # sliced sample (notes choose slices), B Braids, P Plaits, R Rings.
+    static std::string badge(const InstrumentSpec& s) { return s.type == "plaits" ? "P" : s.type == "braids" ? "B" : s.type == "rings" ? "R" : (s.path.empty() && s.demo < 0) ? " " : s.sliceKeys ? "#" : "S"; }
 
     void drawInstrument(Draw& d) {
         if (browsing) { drawBrowser(d); return; }
@@ -1157,7 +1237,7 @@ public:
             ui::Colour fg = n == inst && instList ? pal::bg : pal::text;
             d.textAt(4, y, two(n + 1), n == inst && instList ? pal::bg : pal::faint);
             std::string b = badge(s);
-            ui::Colour bc = b == "P" ? ui::Colour{201, 178, 255} : b == "B" ? pal::gold : pal::green;
+            ui::Colour bc = b == "P" ? ui::Colour{201, 178, 255} : b == "B" || b == "#" ? pal::gold : pal::green;
             d.textAt(4 + 3 * CellW, y, b, n == inst && instList ? pal::bg : bc);
             std::string nm = (s.path.empty() && s.demo < 0 && !s.isSynth()) ? "Empty" : instrumentName(n);
             d.textAt(4 + 5 * CellW, y, fit(nm, 14), s.path.empty() && s.demo < 0 && !s.isSynth() ? (n == inst && instList ? pal::bg : pal::faint) : fg);
@@ -1179,7 +1259,10 @@ public:
                 if (s.isSynth()) { label = "MODEL"; value = std::to_string(s.synth.model + 1) + " " + plain(modelName(s.synth.engine, s.synth.model)); help = "A+\x03\x01 one model, A+\x04\x05 ten"; }
                 else { label = "SAMPLE"; value = s.path.empty() ? (s.demo >= 0 ? instrumentName(inst) : "none") : s.path.substr(s.path.find_last_of('/') + 1); help = "A browses " + samplesRoot; }
                 break;
-            case IRoot: label = "ROOT"; value = noteName(s.root); help = "Plays at original speed on " + noteName(s.root); break;
+            case IKeys: label = "KEYS"; value = s.sliceKeys ? "SLICES" : "PITCH"; help = s.sliceKeys ? "Notes choose slices: C-4 is slice 1 (#01)" : "Notes play the sample higher or lower"; break;
+            case IRoot: label = "ROOT"; value = noteName(s.root); help = s.sliceKeys ? "Not used while notes choose slices" : "Plays at original speed on " + noteName(s.root); break;
+            case ITune: label = "TUNE"; value = s.tune ? signedTwo(s.tune) + " semitones" : "0"; help = "The whole sample, every note and slice \x06 A+\x04\x05 an octave"; break;
+            case IFine: label = "FINE"; value = s.fine ? signedTwo(s.fine) + " cents" : "0"; help = "Fine tuning, in hundredths of a semitone"; break;
             case IOneShot: label = "ONE-SHOT"; value = s.oneShot ? "ON" : "OFF"; help = s.oneShot ? "Plays to the end, ignoring note release" : "Fades out when the note is released"; break;
             case IFilter: label = "FILTER"; value = s.fx.filter == 1 ? "LOW-PASS" : s.fx.filter == 2 ? "HIGH-PASS" : "OFF"; help = "Off, low-pass or high-pass"; break;
             case ICutoff: {

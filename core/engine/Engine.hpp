@@ -16,7 +16,11 @@ namespace tracker {
 constexpr int Tracks=16, Instruments=48, Rows=32, Voices=64, NoteColumns=4, MaxPatterns=32, MaxSong=128;
 constexpr double Rate=48000;
 constexpr int MaxTrackLevel=400;
-enum Effect { NoEffect, Pan, Offset, Chance, LowPass, HighPass, DelaySend, Timbre, Colour, Slice };
+enum Effect { NoEffect, Pan, Offset, Chance, LowPass, HighPass, DelaySend, Timbre, Colour, Pitch };
+constexpr int LastEffect=Pitch;
+// Pitch (K) shifts one step by -24..+24 semitones, stored 0..48 with 24 as no change.
+constexpr int PitchCentre=24;
+inline int effectMaxValue(int effect){return effect==Offset?99:effect==Pitch?2*PitchCentre:100;}
 struct TrackMix { int level=100,pan=50; bool mute=false,solo=false; };
 struct Cell { int note=-1, velocity=100, instrument=-1, effect=NoEffect, value=0; };
 using PatternData = std::array<std::array<std::array<Cell,NoteColumns>,Tracks>,Rows>;
@@ -28,7 +32,7 @@ struct Command {
 };
 // One producer (main/UI thread), one consumer (audio callback). Never blocks audio.
 class Engine {
-    struct Voice { int track=0,note=0,instrument=0; double pos=0,step=1; float gain=0,env=0,releaseRate=float(1./(.035*Rate)); bool active=false,releasing=false,held=false,sequence=false; uint64_t age=0; float left=1,right=1,targetLeft=1,targetRight=1; int filterOverride=-1; float cutoffOverride=1,sendOverride=-1,send=0; VoiceFilter filter{}; int timbreOverride=-1,colourOverride=-1,envelopeStage=0,auditionFrames=0; bool synth=false,releaseStarted=false; int column=0; bool sliced=false,sliceReverse=false; int sliceStart=0,sliceEnd=0,sliceLength=0,sliceFadeIn=0,sliceFadeOut=0; float sliceGain=1; float cost=0; };
+    struct Voice { int track=0,note=0,instrument=0; double pos=0,step=1; float gain=0,env=0,releaseRate=float(1./(.035*Rate)); bool active=false,releasing=false,held=false,sequence=false; uint64_t age=0; float left=1,right=1,targetLeft=1,targetRight=1; int filterOverride=-1; float cutoffOverride=1,sendOverride=-1,send=0; VoiceFilter filter{}; int timbreOverride=-1,colourOverride=-1,envelopeStage=0,auditionFrames=0; bool synth=false,releaseStarted=false; int column=0; bool sliced=false,sliceReverse=false; int sliceStart=0,sliceEnd=0,sliceLength=0,sliceFadeIn=0,sliceFadeOut=0; float sliceGain=1; float cost=0; int transpose=0; };
     std::array<Voice,Voices> voices{};
     std::unique_ptr<BraidsVoice[]> synthVoices{new BraidsVoice[Voices]};
     std::unique_ptr<PlaitsVoice[]> plaitsVoices{new PlaitsVoice[Voices]};
@@ -51,20 +55,27 @@ class Engine {
     bool sustain=false; uint32_t random=0x12345678;
     void on(int track,int note,int velocity,int instrument,bool sequence=false,int effect=NoEffect,int value=0,int column=0) {
         if(track<0||track>=Tracks||note<0||note>127||instrument<0||instrument>=Instruments||samples[instrument].empty()) return;
+        const Sample& sound=samples[instrument];
+        // Slices on keys: the note picks the slice. A slice the sample doesn't have is silent.
+        const int slice=!sound.synth&&sound.sliceKeys?note-SliceBaseNote:-1;
+        if(!sound.synth&&sound.sliceKeys&&(slice<0||slice>=sound.sliceCount()))return;
+        const int shift=effect==Pitch?std::clamp(value,0,2*PitchCentre)-PitchCentre:0;
+        const double semitones=(slice>=0?0.:note-sound.root)+sound.tune+sound.fine/100.+shift;
         const float cost=voiceCost(instrument);
         if(budget.limited())makeRoom(cost);
         auto it=std::find_if(voices.begin(),voices.end(),[](auto& v){return !v.active;});
         if(it==voices.end()) it=std::min_element(voices.begin(),voices.end(),[](auto&a,auto&b){return a.age<b.age;});
-        *it={track,note,instrument,0,std::pow(2.,(note-samples[instrument].root)/12.),velocity/127.f,0,float(1./(.035*Rate)),true,false,false,sequence,++age};
-        it->column=column;it->synth=samples[instrument].synth;it->cost=cost;
+        *it={track,note,instrument,0,std::pow(2.,semitones/12.),velocity/127.f,0,float(1./(.035*Rate)),true,false,false,sequence,++age};
+        it->column=column;it->synth=sound.synth;it->cost=cost;it->transpose=it->synth?shift:0;
         if(it->synth){auto slot=it-voices.begin();const int kind=patches[instrument].engine;if(kind==PlaitsEngine)plaitsVoices[slot].start(patches[instrument].model);else if(kind==RingsEngine)ringsVoices[slot].start(patches[instrument].model);else synthVoices[slot].start(patches[instrument].model);}
         if(effect==Timbre)it->timbreOverride=value;
         if(effect==Colour)it->colourOverride=value;
-        if(effect==Offset&&!it->synth)it->pos=(samples[instrument].pcm.size()/2)*std::clamp(value,0,99)/100.;
-        if(effect==Slice&&!it->synth&&!samples[instrument].slices.empty()){
-            const auto& regions=samples[instrument].slices;const auto& region=regions[std::clamp(value,1,(int)regions.size())-1];
+        if(slice>=0&&!sound.slices.empty()){
+            const auto& region=sound.slices[size_t(slice)];
             it->sliced=true;it->sliceReverse=region.reverse;it->sliceStart=region.start;it->sliceEnd=region.end;it->sliceLength=region.end-region.start;it->sliceFadeIn=region.fadeIn;it->sliceFadeOut=region.fadeOut;it->sliceGain=region.gain;it->pos=0;
         }
+        // Offset starts partway in: through the slice when sliced, else through the sample.
+        if(effect==Offset&&!it->synth)it->pos=(it->sliced?it->sliceLength:double(sound.pcm.size()/2))*std::clamp(value,0,99)/100.;
         if(effect==Pan){it->left=std::min(1.f,(100-value)/50.f);it->right=std::min(1.f,value/50.f);}
         it->targetLeft=it->left;it->targetRight=it->right;
         const auto& fx=effects[instrument];int mode=fx.filter;float coefficient=coefficients[instrument];
@@ -119,7 +130,7 @@ class Engine {
         case Command::PatternLength: if(c.a>=0&&c.a<MaxPatterns){patternLengths[c.a]=std::clamp(c.b,1,Rows);if(c.a==activePattern&&cursor>=patternLengths[c.a]){cursor=0;advancePattern=true;}}break;
         case Command::Stop: playing=false;cuedPattern=-1; [[fallthrough]];
         case Command::Panic: resetVoices(); sustain=false; break;
-        case Command::Edit: if(c.a>=0&&c.a<Rows&&c.b>=0&&c.b<Tracks&&c.pattern>=0&&c.pattern<MaxPatterns&&c.column>=0&&c.column<NoteColumns) patterns[c.pattern][c.a][c.b][c.column]={std::clamp(c.c,-2,127),std::clamp(c.d,1,127),std::clamp(c.e,-1,Instruments-1),std::clamp(c.f,0,int(Slice)),std::clamp(c.g,0,c.f==Offset?99:c.f==Slice?MaxSlices:100)}; break;
+        case Command::Edit: if(c.a>=0&&c.a<Rows&&c.b>=0&&c.b<Tracks&&c.pattern>=0&&c.pattern<MaxPatterns&&c.column>=0&&c.column<NoteColumns) patterns[c.pattern][c.a][c.b][c.column]={std::clamp(c.c,-2,127),std::clamp(c.d,1,127),std::clamp(c.e,-1,Instruments-1),std::clamp(c.f,0,LastEffect),std::clamp(c.g,0,effectMaxValue(c.f))}; break;
         case Command::TrackMixer: if(c.a>=0&&c.a<Tracks){
             mixer[c.a]={std::clamp(c.b,0,MaxTrackLevel),std::clamp(c.c,0,100),c.d>0,c.e>0};
             anySolo=std::any_of(mixer.begin(),mixer.end(),[](const auto& m){return m.solo;});
@@ -200,9 +211,10 @@ public:
                     const auto& patch=patches[v.instrument];
                     int timbre=v.timbreOverride>=0?v.timbreOverride:patch.timbre,colour=v.colourOverride>=0?v.colourOverride:patch.colour;
                     const auto slot=&v-voices.data();
-                    float sample=patch.engine==PlaitsEngine?plaitsVoices[slot].next(v.note,patch.model,patch.harmonics,timbre,colour)
-                        :patch.engine==RingsEngine?ringsVoices[slot].next(v.note,patch.model,patch.harmonics,timbre,colour,patch.position)
-                        :synthVoices[slot].next(v.note,patch.model,timbre,colour);
+                    const int pitch=std::clamp(v.note+v.transpose,0,127);   // K moves a synth note too
+                    float sample=patch.engine==PlaitsEngine?plaitsVoices[slot].next(pitch,patch.model,patch.harmonics,timbre,colour)
+                        :patch.engine==RingsEngine?ringsVoices[slot].next(pitch,patch.model,patch.harmonics,timbre,colour,patch.position)
+                        :synthVoices[slot].next(pitch,patch.model,timbre,colour);
                     vl=sample*v.gain*v.env*v.left;vr=sample*v.gain*v.env*v.right;
                 }else if(v.sliced){
                     const auto& source=sampleSource(sound);

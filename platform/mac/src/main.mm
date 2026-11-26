@@ -98,7 +98,7 @@ static bool testMode=false;
     PatternSlider* swingControl;NSTextField* swingLabel;
     NSPopUpButton* midiMenu; NSSlider* volume; NSStepper* tempo; NSTextField* bpmLabel;
     NSPopUpButton* instrumentMenu; NSSegmentedControl* pages;
-    NSPopUpButton* rootMenu; NSButton* oneShot; NSButton* recordButton; NSTextField* statusLabel;
+    NSPopUpButton* rootMenu; NSButton* oneShot; NSButton* sliceKeys; NSButton* recordButton; NSTextField* statusLabel;
     MidiParser parser; std::map<unsigned short,int> heldKeys;
     bool audioOK; BOOL loading; NSTimer* timer;
     NSURL* recoveryURL; NSURL* projectURL; NSDictionary* freshProject;
@@ -216,7 +216,8 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     [self button:@"▶ Audition C4" x:720 y:253 width:135 action:@selector(audition:)];
     sampleEditButton=[self button:@"Edit sample…" x:860 y:253 width:115 action:@selector(showSampleEditor:)];
     rootMenu=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(845,302,130,28) pullsDown:NO];for(int n=0;n<128;n++)[rootMenu addItemWithTitle:[NSString stringWithFormat:@"%@ (%d)",noteName(n),n]];[rootMenu selectItemAtIndex:60];rootMenu.target=self;rootMenu.action=@selector(root:);[self addSubview:rootMenu];
-    oneShot=[NSButton checkboxWithTitle:@"One-shot (ignore key release)" target:self action:@selector(oneShot:)];oneShot.frame=NSMakeRect(720,344,270,26);[self addSubview:oneShot];
+    oneShot=[NSButton checkboxWithTitle:@"One-shot" target:self action:@selector(oneShot:)];oneShot.frame=NSMakeRect(720,344,100,26);oneShot.toolTip=@"Plays to the end, ignoring key release.";[self addSubview:oneShot];
+    sliceKeys=[NSButton checkboxWithTitle:@"Slices on keys" target:self action:@selector(sliceKeys:)];sliceKeys.frame=NSMakeRect(825,344,150,26);sliceKeys.toolTip=@"Notes choose the sample's slices instead of its pitch: C-4 plays slice 1 (#01), C#4 slice 2.";[sliceKeys setAccessibilityLabel:@"Slices on keys"];[self addSubview:sliceKeys];
     [self button:@"Clear track" x:720 y:549 width:125 action:@selector(clear:)];
     [self button:@"Demo pattern" x:850 y:549 width:125 action:@selector(demoPattern:)];
     spacingMenu=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(850,586,125,26) pullsDown:NO];
@@ -298,6 +299,8 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
 -(void)pauseAudio {loading=YES;if(unit)AudioOutputUnitStop(unit);engine.resetVoices();}
 -(void)resumeAudio {loading=NO;if(unit&&audioOK){OSStatus e=AudioOutputUnitStart(unit);if(e){audioOK=false;[self message:@"Could not restart audio. Reopen the app."];}}}
 -(void)root:(id)sender{[self pauseAudio];engine.samples[selectedInstrument].root=(int)rootMenu.indexOfSelectedItem;[self resumeAudio];[self markChanged];[self.window makeFirstResponder:self];}
+-(void)sliceKeys:(id)sender{[self pauseAudio];engine.samples[selectedInstrument].sliceKeys=sliceKeys.state==NSControlStateValueOn;[self resumeAudio];[self markChanged];[self syncControls];[self.window makeFirstResponder:self];
+    [self message:engine.samples[selectedInstrument].sliceKeys?[NSString stringWithFormat:@"Instrument %02d: notes choose slices. C-4 plays #01, C#4 #02; the pattern shows slice numbers.",selectedInstrument+1]:[NSString stringWithFormat:@"Instrument %02d: notes play the sample higher or lower again.",selectedInstrument+1]];}
 -(void)oneShot:(id)sender{[self pauseAudio];engine.samples[selectedInstrument].oneShot=oneShot.state==NSControlStateValueOn;[self resumeAudio];[self markChanged];[self.window makeFirstResponder:self];}
 -(void)audition:(id)sender{engine.push({engine.samples[selectedInstrument].synth?Command::Audition:Command::On,selectedTrack,60,100,selectedInstrument});[self.window makeFirstResponder:self];}
 -(NSInteger)freeInstrument {for(int i=0;i<Instruments;i++)if(engine.samples[i].empty())return i;return -1;}
@@ -313,16 +316,25 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     if(slot<0||slot>=Instruments||generation!=sampleGenerations[slot]||engine.samples[slot].synth||engine.samples[slot].empty())return NO;
     if(edit==engine.samples[slot].edit)return YES;
     Sample prepared;if(!prepareSampleEdit(engine.samples[slot],edit,prepared))return NO;
+    // The first chops switch the instrument to slices on keys: chopping is nearly always for that.
+    const bool firstChops=engine.samples[slot].edit.chops.empty()&&!edit.chops.empty()&&!prepared.sliceKeys;if(firstChops)prepared.sliceKeys=true;
     [self pauseAudio];engine.samples[slot]=std::move(prepared);sampleGenerations[slot]++;[self resumeAudio];[self markChanged];[self syncControls];
     int slices=(int)engine.samples[slot].slices.size();
-    [self message:slices?[NSString stringWithFormat:@"Instrument %02ld keeps %d slices. On a step, ⌘K then type the slice number. The original file is untouched.",slot+1,slices]:[NSString stringWithFormat:@"Sample edits applied to instrument %02ld. Original file untouched; reopen the editor to adjust or reset.",slot+1]];return YES;
+    if(slices&&firstChops){[self message:[NSString stringWithFormat:@"Instrument %02ld has %d slices, and now plays them from notes: C-4 is #01, C#4 #02. Untick Slices on keys to play it by pitch again.",slot+1,slices]];return YES;}
+    [self message:slices?[NSString stringWithFormat:@"Instrument %02ld keeps %d slices. With Slices on keys, C-4 plays #01, C#4 #02. The original file is untouched.",slot+1,slices]:[NSString stringWithFormat:@"Sample edits applied to instrument %02ld. Original file untouched; reopen the editor to adjust or reset.",slot+1]];return YES;
+}
+-(void)setSampleTune:(int)tune fine:(int)fine slot:(NSInteger)slot {
+    if(slot<0||slot>=Instruments||engine.samples[slot].synth)return;
+    tune=std::clamp(tune,-MaxTune,MaxTune);fine=std::clamp(fine,-MaxFine,MaxFine);
+    if(tune==engine.samples[slot].tune&&fine==engine.samples[slot].fine)return;
+    [self pauseAudio];engine.samples[slot].tune=tune;engine.samples[slot].fine=fine;[self resumeAudio];[self markChanged];[self syncControls];
 }
 -(BOOL)loadInstrumentURL:(NSURL*)url slot:(NSInteger)i {
     if(i<0||i>=Instruments)return NO;
     int uses=[self usesOfInstrument:(int)i];
     if(uses&&!testMode){NSAlert* alert=[NSAlert new];alert.messageText=[NSString stringWithFormat:@"Replace instrument %02ld?",(long)i+1];alert.informativeText=[NSString stringWithFormat:@"%d steps use this instrument. They will all play the new sample. Choose an empty slot to keep the existing sound.",uses];[alert addButtonWithTitle:@"Replace"];[alert addButtonWithTitle:@"Cancel"];if([alert runModal]!=NSAlertFirstButtonReturn)return NO;}
     Sample sample;NSString* error=nil;if(!loadSample(url,sample,&error)){[self message:error];if(!testMode){NSAlert* alert=[NSAlert new];alert.messageText=@"Sample could not be loaded";alert.informativeText=error;[alert runModal];}return NO;}
-    sample.root=engine.samples[i].root;sample.oneShot=engine.samples[i].oneShot;
+    sample.root=engine.samples[i].root;sample.oneShot=engine.samples[i].oneShot;   // a new sample starts unsliced and untuned
     [self pauseAudio];engine.samples[i]=std::move(sample);sampleGenerations[i]++;[self resumeAudio];names[i]=url.lastPathComponent;paths[i]=url.path;demoIDs[i]=@(-1);selectedInstrument=(int)i;[self syncControls];[self markChanged];
     [self message:[NSString stringWithFormat:@"Loaded instrument %02ld: %@. Choose a step, then play with Write notes on or click Use on step.",(long)i+1,url.lastPathComponent]];
     return YES;
@@ -363,12 +375,12 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     [self markChanged];[self syncControls];[self message:@"Demo pattern ready. Press Play. Instruments 01–04, tracks 01–04."];
 }
 -(NSDictionary*)project {
-    NSMutableArray* instruments=[NSMutableArray array];for(int i=0;i<Instruments;i++){NSString* kind=!engine.samples[i].synth?@"sample":synthPatches[i].engine==PlaitsEngine?@"plaits":synthPatches[i].engine==RingsEngine?@"rings":@"braids";[instruments addObject:@{@"path":paths[i],@"root":@(engine.samples[i].root),@"oneShot":@(engine.samples[i].oneShot),@"demo":demoIDs[i],@"filter":@(instrumentEffects[i].filter),@"cutoff":@(instrumentEffects[i].cutoff),@"send":@(instrumentEffects[i].send),@"sampleEdit":sampleEditDictionary(engine.samples[i].edit),@"type":kind,@"synth":synthDictionary(synthPatches[i])}];}
+    NSMutableArray* instruments=[NSMutableArray array];for(int i=0;i<Instruments;i++){NSString* kind=!engine.samples[i].synth?@"sample":synthPatches[i].engine==PlaitsEngine?@"plaits":synthPatches[i].engine==RingsEngine?@"rings":@"braids";[instruments addObject:@{@"path":paths[i],@"root":@(engine.samples[i].root),@"oneShot":@(engine.samples[i].oneShot),@"demo":demoIDs[i],@"filter":@(instrumentEffects[i].filter),@"cutoff":@(instrumentEffects[i].cutoff),@"send":@(instrumentEffects[i].send),@"sampleEdit":sampleEditDictionary(engine.samples[i].edit),@"type":kind,@"synth":synthDictionary(synthPatches[i]),@"keys":engine.samples[i].sliceKeys?@"slices":@"pitch",@"tune":@(engine.samples[i].tune),@"fine":@(engine.samples[i].fine)}];}
     patterns[selectedPattern]=cells;NSMutableArray* bank=[NSMutableArray array];for(const auto& pattern:patterns)[bank addObject:patternDictionary(pattern)];
     NSMutableArray* counts=[NSMutableArray array];for(int count:columnCounts)[counts addObject:@(count)];
     NSMutableArray* mix=[NSMutableArray array];for(auto m:trackMix)[mix addObject:@{@"level":@(m.level),@"pan":@(m.pan),@"mute":@(m.mute),@"solo":@(m.solo)}];
     NSMutableArray* lengths=[NSMutableArray array];for(int length:patternLengths)[lengths addObject:@(length)];
-    return @{@"version":@13,@"patternLengths":lengths,@"mixer":mix,@"swing":@(swingControl.integerValue),@"delay":@{@"division":@(delaySettings.division),@"feedback":@(delaySettings.feedback),@"mix":@(delaySettings.mix)},@"bpm":@(tempo.integerValue),@"volume":@(volume.integerValue),@"instruments":instruments,@"patterns":bank,@"columns":counts,@"song":songOrder};
+    return @{@"version":@14,@"patternLengths":lengths,@"mixer":mix,@"swing":@(swingControl.integerValue),@"delay":@{@"division":@(delaySettings.division),@"feedback":@(delaySettings.feedback),@"mix":@(delaySettings.mix)},@"bpm":@(tempo.integerValue),@"volume":@(volume.integerValue),@"instruments":instruments,@"patterns":bank,@"columns":counts,@"song":songOrder};
 }
 -(void)markChanged {changed=YES;recoveryPending=YES;self.window.documentEdited=YES;}
 -(BOOL)write:(NSDictionary*)p to:(NSURL*)url {
@@ -417,7 +429,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     [self message:@"Project saved. Keep its sample files in place."];return YES;
 }
 -(BOOL)restoreProject:(id)input {
-    NSDictionary* p=normalizeProject(input);if(!p){[self message:@"That is not a valid OCKM TRKR project (supported versions: 1–12)."];return NO;}
+    NSDictionary* p=normalizeProject(input);if(!p){[self message:@"That is not a valid OCKM TRKR project (supported versions: 1–14)."];return NO;}
     std::array<Sample,Instruments> samples;NSMutableArray* newNames=[NSMutableArray array];NSMutableArray* newPaths=[NSMutableArray array];NSMutableArray* newDemos=[NSMutableArray array];
     for(int i=0;i<Instruments;i++){
         id inst=p[@"instruments"][i];NSString* path=inst[@"path"];int demoID=[inst[@"demo"]intValue];NSString* error=nil;
@@ -426,6 +438,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
         else if(demoID>=0){samples[i]=demo(demoID);[newNames addObject:@[@"Glass • demo",@"Kick • demo",@"Hat • demo",@"Bass • demo"][demoID]];}
         else [newNames addObject:@"Empty"];
         samples[i].root=[inst[@"root"]intValue];samples[i].oneShot=[inst[@"oneShot"]boolValue];
+        if(!samples[i].synth){samples[i].sliceKeys=[inst[@"keys"]isEqual:@"slices"];samples[i].tune=[inst[@"tune"]intValue];samples[i].fine=[inst[@"fine"]intValue];}
         SampleEdit edit=sampleEditFromDictionary(inst[@"sampleEdit"]);if(edit!=SampleEdit{}){Sample processed;if(!prepareSampleEdit(samples[i],edit,processed)){[self message:[NSString stringWithFormat:@"Sample edits no longer fit instrument %02d. Its source file may have changed.",i+1]];return NO;}samples[i]=std::move(processed);}
         [newPaths addObject:path];[newDemos addObject:@(demoID)];
     }
@@ -472,9 +485,10 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     [rootMenu selectItemAtIndex:engine.samples[selectedInstrument].root];oneShot.state=engine.samples[selectedInstrument].oneShot?NSControlStateValueOn:NSControlStateValueOff;
     sampleEditButton.enabled=!engine.samples[selectedInstrument].synth&&!engine.samples[selectedInstrument].empty();
     rootMenu.enabled=!engine.samples[selectedInstrument].synth;oneShot.enabled=rootMenu.enabled;
+    sliceKeys.state=engine.samples[selectedInstrument].sliceKeys?NSControlStateValueOn:NSControlStateValueOff;sliceKeys.enabled=rootMenu.enabled&&!engine.samples[selectedInstrument].empty();
     selectedRow=std::min(selectedRow,[self patternLength]-1);trackPage=selectedTrack/4;selectedNoteColumn=std::min(selectedNoteColumn,columnCounts[selectedTrack]-1);[self syncSong];[self layoutGrid];
     NSString* field=@[@"NOTE",@"INSTRUMENT",@"VELOCITY",@"EFFECT",@"FX VALUE"][selectedField];
-    NSString* hint=@[@"A W S E D F… notes · . note off · Return toggles writing · ⌘K sets a slice on this step",@"Type 01–48 · Option-arrows change slot",@"Type 001–127 · Option-arrows adjust loudness",@"P PAN · O OFFSET · C CHANCE · L LOW-PASS · H HIGH-PASS · D DELAY · T TIMBRE · B COLOUR · S SLICE",@"000–100: pan / chance / filter / delay / synth · OFF 000–099% · SLC 001–064"][selectedField];
+    NSString* hint=@[@"A W S E D F… notes · . note off · Return toggles writing · ⌘K pitches this step (K)",@"Type 01–48 · Option-arrows change slot",@"Type 001–127 · Option-arrows adjust loudness",@"P PAN · O OFFSET · C CHANCE · L LOW-PASS · H HIGH-PASS · D DELAY · T TIMBRE · B COLOUR · K PITCH",@"000–100: pan / chance / filter / delay / synth · OFF 000–099% · PIT: semitones 00–24, minus for down"][selectedField];
     cursorLabel.stringValue=[NSString stringWithFormat:@"P%02d / ROW %02d / TRACK %02d.%d / %@%@ · %@\n%@",selectedPattern+1,selectedRow+1,selectedTrack+1,selectedNoteColumn+1,field,anchorRow>=0?@" · BLOCK SELECTED":@"",armed?@"WRITING NOTES":@"AUDITION ONLY",hint];
     [self syncEffectsControls];[self syncSynthControls];[self syncMixerControls];[grid setNeedsDisplay:YES];[self setNeedsDisplay:YES];
 }

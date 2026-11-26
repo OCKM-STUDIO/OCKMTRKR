@@ -19,8 +19,8 @@
         case 0:c.note=std::clamp(value,-2,127);if(c.note>=0&&c.instrument<0)c.instrument=selectedInstrument;break;
         case 1:c.instrument=std::clamp(value,-1,Instruments-1);if(c.instrument<0&&c.note>=0)c.note=-1;break;
         case 2:c.velocity=std::clamp(value,1,127);break;
-        case 3:c.effect=std::clamp(value,0,int(Slice));c.value=c.effect==Pan||c.effect==DelaySend||c.effect==Timbre||c.effect==Colour?50:c.effect==Chance?100:c.effect==LowPass?70:c.effect==HighPass?30:c.effect==Slice?1:0;break;
-        case 4:c.value=std::clamp(value,0,c.effect==Offset?99:c.effect==Slice?MaxSlices:100);break;
+        case 3:c.effect=std::clamp(value,0,LastEffect);c.value=c.effect==Pan||c.effect==DelaySend||c.effect==Timbre||c.effect==Colour?50:c.effect==Chance?100:c.effect==LowPass?70:c.effect==HighPass?30:c.effect==Pitch?PitchCentre:0;break;
+        case 4:c.value=std::clamp(value,0,effectMaxValue(c.effect));break;
     }
 }
 -(void)copy:(id)sender {
@@ -76,10 +76,20 @@
     numberEntry=nil;[self markChanged];[self followStepInstrument];
 }
 -(void)enterNumber:(NSString*)digit {
-    NSTimeInterval now=NSDate.timeIntervalSinceReferenceDate;int digits=selectedField==1?2:3;
+    NSTimeInterval now=NSDate.timeIntervalSinceReferenceDate;
+    // K: type the semitones (00-24); minus flips the direction.
+    Cell& pitched=cells[selectedRow][selectedTrack][selectedNoteColumn];
+    if(selectedField==4&&pitched.effect==Pitch){
+        if(!numberEntry||now-numberTime>1.5||numberEntry.length>=2)numberEntry=@"";
+        numberEntry=[numberEntry stringByAppendingString:digit];numberTime=now;int amount=numberEntry.intValue;
+        if(amount>PitchCentre){numberEntry=digit;amount=digit.intValue;}
+        [self rememberRows];pitched.value=pitched.value<PitchCentre?PitchCentre-amount:PitchCentre+amount;
+        [self sendCell:selectedRow track:selectedTrack];[self markChanged];[self syncControls];return;
+    }
+    int digits=selectedField==1?2:3;
     if(!numberEntry||now-numberTime>1.5||numberEntry.length>=(NSUInteger)digits)numberEntry=@"";
     numberEntry=[numberEntry stringByAppendingString:digit];numberTime=now;int value=numberEntry.intValue;
-    int stepEffect=cells[selectedRow][selectedTrack][selectedNoteColumn].effect;int maxValue=selectedField==1?48:selectedField==2?127:stepEffect==Offset?99:stepEffect==Slice?MaxSlices:100;
+    int stepEffect=cells[selectedRow][selectedTrack][selectedNoteColumn].effect;int maxValue=selectedField==1?48:selectedField==2?127:effectMaxValue(stepEffect);
     if(value>maxValue){numberEntry=digit;value=digit.intValue;}
     // Permit a leading zero without clearing an instrument or making velocity zero.
     if(value==0&&(selectedField==1||selectedField==2))return;
@@ -88,7 +98,7 @@
 }
 -(void)keyboardHelp:(id)sender {
     NSAlert* help=[NSAlert new];help.messageText=@"Make music from your Mac keyboard";
-    help.informativeText=@"Arrows: move between rows and fields\nTab / Shift-Tab: next / previous note column\nControl-Tab / Control-Shift-Tab: next / previous track\nCommand-] / [: add / remove a note column (up to four)\nChords: set entry spacing to 0, enter notes across columns with Tab\nCommand-Option-Left / Right: change pattern\nCommand-Shift-L: pattern length (1–32 rows)\nCommand-P: song order · Command-Shift-Space: play song\nCommand-Shift-B: show / hide instrument bank\nShift-arrows: extend a block selection\nCommand-A: select all fields in this track\nCommand-C / X / V: copy / cut / paste fields\nCommand-D: duplicate below · Command-F: Fill From/To\nCommand-Z / Shift-Command-Z: undo / redo\nOption-Left / Right: adjust by 1\nOption-Up / Down: adjust by 10 (notes: octave)\nReturn: toggle writing notes · Space: play / stop\nShift-Space: play from the cursor · Escape: panic / deselect\nNote field: A W S E D F… play notes; Z / X change octave\nPeriod (.): write note-off · Delete: clear selected fields\nInstrument / velocity / value: type decimal numbers\nEffect: P pan, O offset, C chance, L low-pass, H high-pass, D delay, T timbre, B colour, S slice\nCommand-K: set SLC on this step, then type the slice number\n[ / ]: decrease / increase entry spacing (0–16)\nShift-Command-E: sample editor\nSample editor chops: Command-K drops a marker while Command-P plays · Command-Left/Right nudges it · Command-[ / ] selects one · Command-8 splits into 8 · Shift-Command-8 splits into 16\nCommand-B: sample library · Command-E: effects · Shift-Command-S: Braids synth · Command-G: swing · Shift-Command-M: mixer · ? : help\n\nPAN / LPF / HPF / DLY / TIM / COL also change the sound already playing in that note column on rows without notes. New notes start from instrument defaults unless their row overrides them. PAN: 0 left, 50 centre, 100 right. OFF: sample start %. CHN: probability %. LPF/HPF: cutoff 0–100 (30 Hz–18 kHz). DLY: delay send %. TIM/COL: Braids timbre/colour (0–100), ignored by samples. SLC: slice 001–064 of this instrument. Chops stay on one sample. A step without SLC, or a sample with no chops, plays the whole edited sound. Instrument defaults and delay timing are in Effects.\nBlock adjustments affect the cursor’s field type. Paste starts at the cursor and stops at the pattern edge.";
+    help.informativeText=@"Arrows: move between rows and fields\nTab / Shift-Tab: next / previous note column\nControl-Tab / Control-Shift-Tab: next / previous track\nCommand-] / [: add / remove a note column (up to four)\nChords: set entry spacing to 0, enter notes across columns with Tab\nCommand-Option-Left / Right: change pattern\nCommand-Shift-L: pattern length (1–32 rows)\nCommand-P: song order · Command-Shift-Space: play song\nCommand-Shift-B: show / hide instrument bank\nShift-arrows: extend a block selection\nCommand-A: select all fields in this track\nCommand-C / X / V: copy / cut / paste fields\nCommand-D: duplicate below · Command-F: Fill From/To\nCommand-Z / Shift-Command-Z: undo / redo\nOption-Left / Right: adjust by 1\nOption-Up / Down: adjust by 10 (notes: octave)\nReturn: toggle writing notes · Space: play / stop\nShift-Space: play from the cursor · Escape: panic / deselect\nNote field: A W S E D F… play notes; Z / X change octave\nPeriod (.): write note-off · Delete: clear selected fields\nInstrument / velocity / value: type decimal numbers\nEffect: P pan, O offset, C chance, L low-pass, H high-pass, D delay, T timbre, B colour, K pitch\nCommand-K: pitch this step (K), then type the semitones; minus for down\n[ / ]: decrease / increase entry spacing (0–16)\nShift-Command-E: sample editor\nSample editor chops: Command-K drops a marker while Command-P plays · Command-Left/Right nudges it · Command-[ / ] selects one · Command-8 splits into 8 · Shift-Command-8 splits into 16\nCommand-B: sample library · Command-E: effects · Shift-Command-S: Braids synth · Command-G: swing · Shift-Command-M: mixer · ? : help\n\nPAN / LPF / HPF / DLY / TIM / COL also change the sound already playing in that note column on rows without notes. New notes start from instrument defaults unless their row overrides them. PAN: 0 left, 50 centre, 100 right. OFF: sample start %. CHN: probability %. LPF/HPF: cutoff 0–100 (30 Hz–18 kHz). DLY: delay send %. TIM/COL: Braids timbre/colour (0–100), ignored by samples. PIT: this step up or down by 00–24 semitones. Slices: tick Slices on keys and notes choose them, C-4 = #01, C#4 = #02; with no chops, #01 is the whole sample. Instrument defaults and delay timing are in Effects.\nBlock adjustments affect the cursor’s field type. Paste starts at the cursor and stops at the pattern edge.";
     [help addButtonWithTitle:@"Got it"];[help beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse r){[self.window makeFirstResponder:self];}];
 }
 -(int)keyNote:(NSString*)key {NSRange r=[@"awsedftgyhujkolp;" rangeOfString:key];return key.length==1&&r.location!=NSNotFound?octave*12+12+(int)r.location:-1;}
@@ -98,7 +108,7 @@
         if([k isEqual:@" "]&&shift){[self playSong:nil];return;}
         if(event.modifierFlags&NSEventModifierFlagOption&&(event.keyCode==123||event.keyCode==124)){[self selectPattern:std::clamp(selectedPattern+(event.keyCode==124?1:-1),0,(int)patterns.size()-1)];return;}
         if([k isEqual:@"]"]){[self addColumn:nil];return;}if([k isEqual:@"["]){[self removeColumn:nil];return;}
-        if([k isEqual:@"k"]&&!shift){[self chooseSlice:nil];return;}
+        if([k isEqual:@"k"]&&!shift){[self choosePitch:nil];return;}
         if([k isEqual:@"l"]&&shift){[self focusPatternLength:nil];return;}
         if([k isEqual:@"e"]&&shift){[self showSampleEditor:nil];return;}
         if([k isEqual:@"b"]&&shift){[self toggleBank:nil];return;}
@@ -120,16 +130,20 @@
     if([event.characters isEqual:@"?"]){[self keyboardHelp:nil];return;}
     if([k isEqual:@"["]||[k isEqual:@"]"]){entrySpacing=std::clamp(entrySpacing+([k isEqual:@"]"]?1:-1),0,16);[spacingMenu selectItemAtIndex:entrySpacing];[self syncControls];return;}
     if([k isEqual:@"z"]||[k isEqual:@"x"]){octave=std::clamp(octave+([k isEqual:@"x"]?1:-1),0,8);[self syncControls];return;}
+    if(selectedField==4&&cells[selectedRow][selectedTrack][selectedNoteColumn].effect==Pitch&&[k isEqual:@"-"]){
+        [self rememberRows];Cell& c=cells[selectedRow][selectedTrack][selectedNoteColumn];c.value=2*PitchCentre-c.value;[self sendCell:selectedRow track:selectedTrack];[self markChanged];numberEntry=nil;[self syncControls];return;
+    }
     if(selectedField==0){
         if([k isEqual:@"."]){[self noteOffStep:nil];selectedRow=(selectedRow+entrySpacing)%[self patternLength];[self resetSelection];}
         else{int n=[self keyNote:k];if(n>=0&&n<=127){heldKeys[event.keyCode]=n;[self note:n velocity:100];}}
-    }else if(selectedField==3){int fx=[k isEqual:@"p"]?Pan:[k isEqual:@"o"]?Offset:[k isEqual:@"c"]?Chance:[k isEqual:@"l"]?LowPass:[k isEqual:@"h"]?HighPass:[k isEqual:@"d"]?DelaySend:[k isEqual:@"t"]?Timbre:[k isEqual:@"b"]?Colour:[k isEqual:@"s"]?Slice:-1;
+    }else if(selectedField==3){int fx=[k isEqual:@"p"]?Pan:[k isEqual:@"o"]?Offset:[k isEqual:@"c"]?Chance:[k isEqual:@"l"]?LowPass:[k isEqual:@"h"]?HighPass:[k isEqual:@"d"]?DelaySend:[k isEqual:@"t"]?Timbre:[k isEqual:@"b"]?Colour:[k isEqual:@"k"]?Pitch:-1;
         if(fx>=0){[self rememberRows];[self setField:3 value:fx cell:cells[selectedRow][selectedTrack][selectedNoteColumn]];[self sendCell:selectedRow track:selectedTrack];[self markChanged];numberEntry=nil;}}
     else if(k.length==1&&[k characterAtIndex:0]>='0'&&[k characterAtIndex:0]<='9')[self enterNumber:k];
     [self syncControls];
 }
--(void)chooseSlice:(id)sender {
-    [self rememberRows];Cell& c=cells[selectedRow][selectedTrack][selectedNoteColumn];if(c.effect!=Slice){c.effect=Slice;c.value=1;}selectedField=4;[self sendCell:selectedRow track:selectedTrack];[self markChanged];[self resetSelection];[self syncControls];
-    [self message:@"Slice on this step. Type 001–064, or Option-Left/Right to nudge. S in the effect field also selects SLC. Chop the sample in the editor (⇧⌘E)."];
+// Command-K: pitch this step (K) and go to its value.
+-(void)choosePitch:(id)sender {
+    [self rememberRows];Cell& c=cells[selectedRow][selectedTrack][selectedNoteColumn];if(c.effect!=Pitch){c.effect=Pitch;c.value=PitchCentre;}selectedField=4;[self sendCell:selectedRow track:selectedTrack];[self markChanged];[self resetSelection];[self syncControls];
+    [self message:@"Pitch on this step: type the semitones (00–24), minus for down, or Option-Left/Right to nudge. K in the effect field also selects it."];
 }
 -(void)keyUp:(NSEvent*)event{auto key=heldKeys.find(event.keyCode);if(key!=heldKeys.end()){engine.push({Command::Off,0,key->second});heldKeys.erase(key);}}
