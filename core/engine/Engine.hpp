@@ -29,7 +29,8 @@ struct Command {
     enum Type { On, Off, Play, Stop, Panic, Edit, Tempo, Volume, Sustain, InstrumentEffects, DelayEffects, SynthParameters, Audition, Swing, TrackMixer, SongEntry, SongLength, PlaySong, CopyPattern, PatternLength, Cue, InstrumentLevel,
         InstrumentDrive,    // a instrument, b drive 0..100, c DriveType, d reverb send 0..100
         InstrumentEQ,       // a instrument, b low, c mid, d mid frequency 0..100, e high (dB)
-        ReverbEffects       // a size, b tone, c level, 0..100
+        ReverbEffects,      // a size, b tone, c level, 0..100
+        Live                // a LiveEffect bits held, b the tracks they apply to (bit per track)
     } type;
     int a=0,b=0,c=0,d=0,e=-1,f=0,g=0;
     SynthPatch patch{};
@@ -56,6 +57,7 @@ class Engine {
     std::array<DriveShape,Instruments> drives{};
     std::array<EqShape,Instruments> eqs{};
     ReverbSettings reverbSettings;SharedReverb reverb;
+    LiveBus live;int liveTracks=0xFFFF;
     std::array<float,Instruments> levelGains=[]{std::array<float,Instruments> g;g.fill(1.f);return g;}();   // each instrument's LEVEL as a gain
     DelaySettings delaySettings;StereoDelay delay;
     std::array<TrackMix,Tracks> mixer{};
@@ -158,6 +160,7 @@ class Engine {
         case Command::InstrumentEffects: if(c.a>=0&&c.a<Instruments){auto& fx=effects[c.a];fx.filter=std::clamp(c.b,0,2);fx.cutoff=std::clamp(c.c,0,100);fx.send=std::clamp(c.d,0,100);coefficients[c.a]=filterCoefficient(fx.cutoff);}break;
         case Command::InstrumentDrive: if(c.a>=0&&c.a<Instruments){auto& fx=effects[c.a];fx.drive=std::clamp(c.b,0,100);fx.driveType=std::clamp(c.c,0,DriveTypes-1);fx.reverb=std::clamp(c.d,0,100);drives[c.a].prepare(fx.drive,fx.driveType);}break;
         case Command::InstrumentEQ: if(c.a>=0&&c.a<Instruments){auto& fx=effects[c.a];fx.eqLow=std::clamp(c.b,-MaxEqGain,MaxEqGain);fx.eqMid=std::clamp(c.c,-MaxEqGain,MaxEqGain);fx.eqFreq=std::clamp(c.d,0,100);fx.eqHigh=std::clamp(c.e,-MaxEqGain,MaxEqGain);eqs[c.a].prepare(fx.eqLow,fx.eqMid,fx.eqFreq,fx.eqHigh);}break;
+        case Command::Live: liveTracks=c.b&0xFFFF;live.set(c.a&(LiveFilter|LiveRepeat|LiveTapeStop|LiveReverb),bpm.load());break;
         case Command::ReverbEffects: reverbSettings={std::clamp(c.a,0,100),std::clamp(c.b,0,100),std::clamp(c.c,0,100)};reverb.configure(reverbSettings);break;
         case Command::DelayEffects: delaySettings={std::clamp(c.a,0,4),std::clamp(c.b,0,85),std::clamp(c.c,0,100)};delay.configure(delaySettings,bpm.load());break;
         case Command::Sustain: sustain=c.a; if(!sustain) for(auto& v:voices) if(v.held&&!v.releasing){v.held=false;v.releasing=true;v.releaseRate=v.synth?releaseRates[v.instrument]:float(1./(.035*Rate));} break;
@@ -190,7 +193,7 @@ public:
         if(next==read.load(std::memory_order_acquire)){overflow=true; return false;}
         (*queue)[w]=c;write.store(next,std::memory_order_release);return true;
     }
-    void resetVoices() {for(auto& v:voices)v.active=false;delay.clear();reverb.clear();for(auto& meter:trackPeaks)meter.store(0);}
+    void resetVoices() {for(auto& v:voices)v.active=false;delay.clear();reverb.clear();live.clear();for(auto& meter:trackPeaks)meter.store(0);}
     void render(float* out,unsigned frames) {
         if(overflow.exchange(false)){resetVoices();playing=false;read.store(write.load(std::memory_order_acquire));}
         auto r=read.load(std::memory_order_relaxed),w=write.load(std::memory_order_acquire);
@@ -212,7 +215,7 @@ public:
                 untilRow+=Rate*60./bpm.load()/4.*(swingOdd?(100-swing)/50.:swing/50.);swingOdd=!swingOdd;cursor=(cursor+1)%patternLengths[activePattern];if(cursor==0)advancePattern=true;
             }
             if(playing)untilRow--;
-            float l=0,rch=0,sendL=0,sendR=0,roomL=0,roomR=0;
+            float l=0,rch=0,sendL=0,sendR=0,roomL=0,roomR=0,liveL=0,liveR=0;
             std::array<float,Tracks> dryL{},dryR{},echoL{},echoR{},verbL{},verbR{};
             for(auto& v:voices) if(v.active) {
                 const Sample& sound=samples[v.instrument];const auto& pcm=sound.pcm; size_t n=pcm.size()/2;
@@ -269,9 +272,13 @@ public:
                 auto smooth=[](float& value,float target){value+=(target-value)*.004f;if(std::abs(value-target)<.00001f)value=target;};
                 smooth(mixGain[t],target);smooth(mixLeft[t],std::min(1.f,(100-m.pan)/50.f));smooth(mixRight[t],std::min(1.f,m.pan/50.f));
                 float gl=mixGain[t]*mixLeft[t],gr=mixGain[t]*mixRight[t];
-                float tl=dryL[t]*gl,tr=dryR[t]*gr;l+=tl;rch+=tr;sendL+=echoL[t]*gl;sendR+=echoR[t]*gr;roomL+=verbL[t]*gl;roomR+=verbR[t]*gr;
+                float tl=dryL[t]*gl,tr=dryR[t]*gr;sendL+=echoL[t]*gl;sendR+=echoR[t]*gr;roomL+=verbL[t]*gl;roomR+=verbR[t]*gr;
+                if(liveTracks>>t&1){liveL+=tl;liveR+=tr;}else{l+=tl;rch+=tr;}
                 meterPeaks[t]=std::max({meterPeaks[t],std::abs(tl),std::abs(tr)});
             }
+            // The live bus: the chosen tracks through the held effects; a reverb throw sends them all.
+            if(live.effects()&LiveReverb){roomL+=liveL;roomR+=liveR;}
+            live.process(liveL,liveR);l+=liveL;rch+=liveR;
             float wetL,wetR;delay.process(sendL,sendR,wetL,wetR);l+=wetL;rch+=wetR;
             reverb.process(roomL,roomR,wetL,wetR);l+=wetL;rch+=wetR;
             out[2*i]=std::tanh(l*volume);out[2*i+1]=std::tanh(rch*volume);

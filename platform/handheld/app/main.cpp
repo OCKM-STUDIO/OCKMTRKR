@@ -102,7 +102,7 @@ const char* modelName(int engine, int model) {
 }
 std::string upper(std::string s) { for (auto& c : s) c = char(toupper(static_cast<unsigned char>(c))); return s; }
 
-enum Screen { ScrSong, ScrPattern, ScrInstrument, ScrSound, ScrMixer, ScrProject };
+enum Screen { ScrSong, ScrPattern, ScrInstrument, ScrSound, ScrMixer, ScrProject, ScrLive };
 
 struct Audio {
     Engine* engine = nullptr;
@@ -1367,6 +1367,56 @@ public:
         drawHints(d, {{"\x04\x05", "choose"}, {"A+\x03\x01", "by 1"}, {"A+\x04\x05", "by 10"}, {"START", "play"}, {"SEL+\x05", "pattern"}});
     }
 
+    // ---- live: effects held on the D-pad, on the chosen tracks; the pattern is never changed ----
+    int liveTracks = 0xFFFF, liveCursor = 0, liveHeld = 0, liveSent = -1;
+    void liveButton(Btn b) {
+        switch (b) {
+        case L1: liveCursor = (liveCursor + Tracks - 1) % Tracks; break;
+        case R1: liveCursor = (liveCursor + 1) % Tracks; break;
+        case X: liveTracks ^= 1 << liveCursor; break;
+        case A: aUsed = true; liveTracks = 1 << liveCursor; say("Only track " + two(liveCursor + 1)); break;
+        case Y: liveTracks = liveTracks == 0xFFFF ? 0 : 0xFFFF; say(liveTracks ? "All tracks" : "No tracks"); break;
+        default: break;
+        }
+    }
+    // Every frame: what's held now goes to the engine; leaving the screen lets everything go.
+    void updateLive(Input& in) {
+        int held = 0;
+        if (screen == ScrLive && !in.held(Select) && !menuOpen && !helpOpen)
+            held = (in.held(Up) ? LiveFilter : 0) | (in.held(Right) ? LiveRepeat : 0) | (in.held(Down) ? LiveTapeStop : 0) | (in.held(Left) ? LiveReverb : 0);
+        liveHeld = held;
+        const int key = held << 16 | liveTracks;
+        if (key != liveSent) { engine->push({Command::Live, held, liveTracks}); liveSent = key; }
+    }
+    void drawLive(Draw& d) {
+        const int top = CellH * 2 + 10;
+        d.textAt(16, top, "LIVE \x06 hold the D-pad; let go and it's back", pal::amber);
+        // The tracks the effects act on.
+        for (int t = 0; t < Tracks; t++) {
+            const int x = 16 + (t % 8) * 76, y = top + CellH + 14 + (t / 8) * 34, w = 68, h = 28;
+            const bool on = liveTracks >> t & 1, cur = t == liveCursor;
+            d.fill(x, y, w, h, on ? pal::select : pal::panel);
+            if (cur) { d.fill(x, y, w, 2, pal::amber); d.fill(x, y + h - 2, w, 2, pal::amber); d.fill(x, y, 2, h, pal::amber); d.fill(x + w - 2, y, 2, h, pal::amber); }
+            const bool muted = project.mixer[size_t(t)].mute;
+            d.textAt(x + (w - 2 * CellW) / 2, y + 5, two(t + 1), on ? pal::text : muted ? pal::faint : pal::dim);
+        }
+        // The four pads.
+        const int cx = ScreenW / 2, cy = 300;
+        struct Pad { int effect, x, y; const char* name; } pads[] = {
+            {LiveFilter, cx, cy - 62, "FILTER SWEEP"}, {LiveRepeat, cx + 150, cy, "REPEAT 1/16"},
+            {LiveTapeStop, cx, cy + 62, "TAPE STOP"}, {LiveReverb, cx - 150, cy, "REVERB THROW"}};
+        for (const Pad& p : pads) {
+            const bool lit = liveHeld & p.effect;
+            const int w = 168, h = 40;
+            d.fill(p.x - w / 2, p.y - h / 2, w, h, lit ? pal::amber : pal::panel);
+            d.textAt(p.x - int(std::strlen(p.name)) * CellW / 2, p.y - CellH / 2, p.name, lit ? pal::bg : pal::text);
+        }
+        d.textAt(cx - 6, cy - CellH / 2, "+", pal::faint);
+        const int n = __builtin_popcount(unsigned(liveTracks));
+        drawInfo(d, n == Tracks ? "On every track" : n == 0 ? "No tracks chosen: Y chooses them all" : "On " + std::to_string(n) + (n == 1 ? " track" : " tracks"));
+        drawHints(d, {{"L1/R1", "track"}, {"X", "on/off"}, {"A", "only this"}, {"Y", "all/none"}, {"START", "play"}});
+    }
+
     // ---- mixer ----
     static constexpr int MasterStrip = Tracks;
     void sendMix(int t) { const TrackMix& m = project.mixer[size_t(t)]; engine->push({Command::TrackMixer, t, m.level, m.pan, m.mute ? 1 : 0, m.solo ? 1 : 0}); }
@@ -1580,9 +1630,11 @@ public:
         if (before == ScrPattern && screen == ScrInstrument && cell().instrument >= 0) inst = cell().instrument;
     }
     void navigateTo(Btn b) {
-        // Song - Pattern - Instrument - Sound along the main row; Project above Pattern, Mixer below.
+        // Song - Pattern - Instrument - Sound along the main row; Project above Pattern, Mixer
+        // below, and Live below the Mixer.
         if (screen == ScrProject) { if (b == Down) screen = ScrPattern; return; }
-        if (screen == ScrMixer) { if (b == Up) screen = ScrPattern; return; }
+        if (screen == ScrMixer) { if (b == Up) screen = ScrPattern; else if (b == Down) screen = ScrLive; return; }
+        if (screen == ScrLive) { if (b == Up) screen = ScrMixer; return; }
         if (b == Up && screen == ScrPattern) screen = ScrProject;
         else if (b == Down && screen == ScrPattern) screen = ScrMixer;
         else if (b == Left && screen > ScrSong) screen = static_cast<Screen>(screen - 1);
@@ -1633,6 +1685,7 @@ public:
             if (b == A) { aInSampleEditor = false; aOnSong = false; }
             if (b == A) aOpensPresets = false;
         }
+        updateLive(in);
         collectStretches();
         autosave();
         // A trim or fade is rendered once the buttons have rested a moment.
@@ -1650,6 +1703,7 @@ public:
         else if (screen == ScrInstrument) instrumentButton(b, in);
         else if (screen == ScrSound) synthButton(b, in);
         else if (screen == ScrMixer) mixerButton(b, in);
+        else if (screen == ScrLive) liveButton(b);
         else if (screen == ScrProject) projectButton(b, in);
         else if (screen == ScrSong) songButton(b, in);
     }
@@ -1998,9 +2052,9 @@ public:
         right -= int(bpm.size() + 1) * CellW;
         d.textAt(right - int(state.size()) * CellW, 0, state, engine->playing ? pal::green : pal::dim);
 
-        const char* tabs[] = {"SONG", "PATTERN", "INSTR", soundIsSynth ? "SYNTH" : "SAMPLE", "MIXER", "PROJECT"};
-        int w = ScreenW / 6;
-        for (int i = 0; i < 6; i++) {
+        const char* tabs[] = {"SONG", "PATTERN", "INSTR", soundIsSynth ? "SYNTH" : "SAMPLE", "MIXER", "PROJECT", "LIVE"};
+        int w = ScreenW / 7;
+        for (int i = 0; i < 7; i++) {
             bool on = i == int(screen);
             d.fill(i * w, CellH, w, CellH, on ? pal::amber : pal::bg);
             if (!on) d.fill(i * w, CellH * 2 - 2, w, 2, pal::line);
@@ -2626,6 +2680,7 @@ public:
         case ScrInstrument: drawInstrument(d); if (chooserOpen) drawChooser(d); break;
         case ScrSound: if (presetOpen) drawPresets(d); else if (spec().isSynth()) drawSynth(d); else drawSampleEditor(d); break;
         case ScrMixer: drawMixer(d); break;
+        case ScrLive: drawLive(d); break;
         case ScrProject: drawProject(d); break;
         }
         if (helpOpen) drawHelp(d);

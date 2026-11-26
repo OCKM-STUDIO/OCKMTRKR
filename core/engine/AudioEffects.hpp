@@ -100,6 +100,65 @@ inline void processEq(const EqShape& eq,EqState& s,float& l,float& r){
     for(int b=0;b<3;b++){if(!eq.active[b])continue;const Biquad& q=eq.band[b];
         for(int c=0;c<2;c++){float x=*ch[c],y=q.b0*x+s.z[b][c][0];s.z[b][c][0]=q.b1*x-q.a1*y+s.z[b][c][1];s.z[b][c][1]=q.b2*x-q.a2*y;*ch[c]=y;}}
 }
+// Live effects (the handheld's LIVE screen): the chosen tracks, after their faders, go through
+// this bus while an effect is held, and come back unchanged when it's let go. The pattern is
+// never touched. Filter sweeps a low-pass down while held; Repeat loops the last 1/16 note;
+// Tape stop slows the tracks to a halt; Reverb throw (in the engine) sends them all to the reverb.
+enum LiveEffect { LiveFilter=1, LiveRepeat=2, LiveTapeStop=4, LiveReverb=8 };
+class LiveBus {
+    static constexpr int Capacity=96000;   // two seconds
+    std::vector<float> left=std::vector<float>(Capacity),right=std::vector<float>(Capacity);
+    int write=0,held=0,repeatStart=0,repeatLength=6000;
+    double repeatPhase=0,tapeRead=0,tapeRate=1;
+    float wet=0,filterMix=0,sweep=1;   // wet: how much of the effect's output is heard (crossfades in and out)
+    float low1[2]{},low2[2]{};
+    float read(const std::vector<float>& b,double at)const{
+        int i=int(std::floor(at));const float f=float(at-i);
+        const float x=b[size_t((i%Capacity+Capacity)%Capacity)],y=b[size_t(((i+1)%Capacity+Capacity)%Capacity)];
+        return x+(y-x)*f;
+    }
+public:
+    // `effects` are LiveEffect bits held now; `bpm` sets the repeat length (a 1/16 note).
+    void set(int effects,int bpm){
+        const int was=held;held=effects;
+        repeatLength=std::clamp(int(48000.*60./std::clamp(bpm,40,240)/4.),480,Capacity/2);
+        if((held&LiveRepeat)&&!(was&LiveRepeat)){repeatStart=write-repeatLength;repeatPhase=0;}
+        if((held&LiveTapeStop)&&!(was&LiveTapeStop)){tapeRead=write-1;tapeRate=1;}
+    }
+    int effects()const{return held;}
+    void clear(){std::fill(left.begin(),left.end(),0.f);std::fill(right.begin(),right.end(),0.f);held=0;wet=0;filterMix=0;sweep=1;low1[0]=low1[1]=low2[0]=low2[1]=0;}
+    // One frame of the chosen tracks in; what to play for them out.
+    void process(float& l,float& r){
+        left[size_t(write)]=l;right[size_t(write)]=r;
+        const bool timed=held&(LiveRepeat|LiveTapeStop);
+        wet+=((timed?1.f:0.f)-wet)*.01f;   // about 2 ms in and out, so no clicks
+        if(wet>.0001f){
+            float el=l,er=r;
+            if(held&LiveTapeStop){
+                tapeRate=std::max(0.,tapeRate-1./(48000*.7));   // to a halt in 0.7 s
+                tapeRead+=tapeRate;el=read(left,tapeRead)*float(std::min(1.,tapeRate*4));er=read(right,tapeRead)*float(std::min(1.,tapeRate*4));
+            }else if(held&LiveRepeat){
+                const double at=repeatStart+repeatPhase;
+                // A short fade at each end of the loop.
+                const double edge=std::min(repeatPhase,repeatLength-1-repeatPhase);const float g=float(std::min(1.,edge/96.));
+                el=read(left,at)*g;er=read(right,at)*g;
+                repeatPhase+=1;if(repeatPhase>=repeatLength)repeatPhase=0;
+            }
+            l=l+(el-l)*wet;r=r+(er-r)*wet;
+        }
+        write=(write+1)%Capacity;
+        // The filter sweep: down to about 150 Hz over 1.5 s while held, back open in 0.2 s.
+        if(held&LiveFilter)sweep=std::max(0.f,sweep-1.f/(48000*1.5f));else sweep=std::min(1.f,sweep+1.f/(48000*.2f));
+        const float filterTarget=(held&LiveFilter)||sweep<1?1.f:0.f;
+        filterMix=std::clamp(filterMix+(filterTarget>filterMix?.002f:-.002f),0.f,1.f);
+        if(filterMix>0){
+            const float a=filterCoefficient(int(sweep*85));
+            float v[2]={l,r};
+            for(int c=0;c<2;c++){low1[c]+=a*(v[c]-low1[c]);low2[c]+=a*(low1[c]-low2[c]);v[c]=v[c]+(low2[c]-v[c])*filterMix;}
+            l=v[0];r=v[1];
+        }else{low1[0]=low2[0]=l;low1[1]=low2[1]=r;}
+    }
+};
 // Allocated once before audio starts. Read taps crossfade when tempo/division changes.
 class StereoDelay {
     static constexpr int Capacity=192004;

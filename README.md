@@ -182,6 +182,10 @@ These are this app’s first effect commands, not Polyend/M8 project-compatible 
 
 If a sample isn't at its saved path, **Open…** looks for it relative to the project's folder, then by file name anywhere in the project's folder, then in `~/Music/SAMPLES_TO_GO`. So a project saved on the handheld (whose paths start `/userdata/samples`) opens here as long as the same files are in your library.
 
+### Live effects on the handheld
+
+The **LIVE** screen is below the Mixer (SELECT+▼ from the Mixer). Hold a direction on the D-pad for an effect on the chosen tracks; let go and they're back as they were. The pattern is never changed. **▲ Filter sweep** closes a low-pass over a second and a half and opens again when you let go. **▶ Repeat** loops the last 1/16 note. **▼ Tape stop** slows the tracks to a halt. **◀ Reverb throw** sends them all to the shared reverb, so the tail carries on after you let go. Several can be held together. L1/R1 move between the 16 tracks, X turns one on or off, A chooses only that one, and Y chooses all or none.
+
 ### Saving on the handheld
 
 The menu (**MENU** button) has **Save**, **Open**, **Rename**, **Export with samples** and **New project**. Projects live in the `projects` folder next to the app. **Save** gives a new project an automatic name (Song 001, Song 002…); **Rename** opens a keyboard to name it (A types, B deletes, Y switches capitals, X adds a word, L1/R1 move the cursor, START is done, SELECT cancels) and renames its file. A `*` after the name means unsaved changes. The project is also kept every few seconds in `projects/.recovery.trkr`, so after a flat battery or a quit the handheld carries on where you left off. **Open** lists saved projects, newest first, and saves the current one first if it has changes; so does **New project**.

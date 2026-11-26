@@ -72,5 +72,36 @@ int main(){
         std::vector<float> b(24000*2);e.render(b.data(),24000);e.push({Command::Stop});e.render(b.data(),24000);assert(rms(b,0,24000)==0);
         std::cout<<"PASS: drive types (bounded level), EQ shelves and bell, reverb send, R step effect, Stop clears the reverb\n";
     }
+    {   // Live effects on chosen tracks: each changes only those tracks while held, and they come
+        // back as they were when it's let go.
+        auto run=[](int effects,int tracks,int hz,std::vector<float>& out){
+            Engine e;e.samples[0]=sine(hz);e.samples[1]=sine(hz);
+            for(size_t i=0;i<e.samples[1].pcm.size()/2;i++)e.samples[1].pcm[i*2]=0;   // instrument 2: right only
+            for(size_t i=0;i<e.samples[0].pcm.size()/2;i++)e.samples[0].pcm[i*2+1]=0; // instrument 1: left only
+            e.push({Command::On,0,60,127,0});e.push({Command::On,1,60,127,1});
+            out.assign(48000*2,0);std::vector<float> b(6000*2);
+            e.render(b.data(),6000);std::copy(b.begin(),b.end(),out.begin());
+            e.push({Command::Live,effects,tracks});e.render(b.data(),6000);std::copy(b.begin(),b.end(),out.begin()+12000);
+            for(int k=2;k<6;k++){e.render(b.data(),6000);std::copy(b.begin(),b.end(),out.begin()+k*12000);}
+            e.push({Command::Live,0,tracks});e.render(b.data(),6000);std::copy(b.begin(),b.end(),out.begin()+6*12000);
+            e.render(b.data(),6000);std::copy(b.begin(),b.end(),out.begin()+7*12000);
+        };
+        std::vector<float> dry,fx;run(0,1,4000,dry);
+        // Filter on track 1 only: its highs fade while held; track 2 (right) is untouched; back after.
+        run(LiveFilter,1,4000,fx);
+        assert(rms(fx,30000,36000,0)<rms(dry,30000,36000,0)*.2&&std::abs(rms(fx,30000,36000,1)-rms(dry,30000,36000,1))<1e-6);
+        assert(rms(fx,44000,48000,0)>rms(dry,44000,48000,0)*.9);
+        // Tape stop: silent once stopped; Repeat: the same 1/16 over and over (120 BPM: 6000 frames).
+        run(LiveTapeStop,1,300,fx);run(0,1,300,dry);
+        auto crossings=[](const std::vector<float>& v,int from,int to){int n=0;for(int i=from+1;i<to;i++)n+=(v[size_t(i)*2]>0)!=(v[size_t(i-1)*2]>0);return n;};
+        assert(crossings(fx,30000,36000)<crossings(dry,30000,36000)/4&&std::abs(rms(fx,33000,36000,1)-rms(dry,33000,36000,1))<1e-6);   // slowed right down
+        assert(rms(fx,44000,48000,0)>rms(dry,44000,48000,0)*.9);
+        run(LiveRepeat,1,300,fx);double diff=0;for(int i=20000;i<26000;i++)diff+=std::abs(fx[size_t(i)*2]-fx[size_t(i+6000)*2]);assert(diff/6000<.01);
+        // Reverb throw: a tail after letting go, with no reverb send set on the instrument.
+        {Engine e;e.samples[0].pcm.assign(4800*2,.4f);e.push({Command::ReverbEffects,70,60,100});e.push({Command::Live,LiveReverb,1});e.push({Command::On,0,60,127,0});
+         std::vector<float> b(24000*2);e.render(b.data(),24000);assert(rms(b,8000,20000)>.002);
+         Engine f;f.samples[0].pcm.assign(4800*2,.4f);f.push({Command::ReverbEffects,70,60,100});f.push({Command::On,0,60,127,0});f.render(b.data(),24000);assert(rms(b,8000,20000)==0);}
+        std::cout<<"PASS: live filter sweep, tape stop, repeat and reverb throw act on chosen tracks only and let go cleanly\n";
+    }
     std::cout<<"PASS: low/high-pass frequency response, row filter overrides, timed echoes, stereo feedback decay, tempo sync, row delay sends, zero-send override, Stop/Panic/reset clearing tails, bounded parameter sweeps, blank-row filter/pan/delay automation, lane isolation, no retrigger, new-note defaults\n";
 }
