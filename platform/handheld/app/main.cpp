@@ -233,6 +233,10 @@ public:
     bool tuningPending = false;    // pitch changed: stretch once the buttons rest
     Uint32 tuningChangedAt = 0;
 
+    // Project screen: tempo, swing, master and the shared delay.
+    enum ProjectRow { PTempo, PSwing, PMaster, PDelayTime, PFeedback, PReturn, ProjectRows };
+    int projectRow = 0;
+
     // Mixer: strips 0-15 are the tracks, 16 the master. Meters fall back slowly, as meters do.
     int mixStrip = 0;
     std::array<float, Tracks + 1> meterShown{};
@@ -1171,6 +1175,53 @@ public:
         }
     }
 
+    // ---- project ----
+    void projectButton(Btn b, Input& in) {
+        const int dx = b == Left ? -1 : b == Right ? 1 : 0, dy = b == Up ? -1 : b == Down ? 1 : 0;
+        if (!dx && !dy) return;
+        if (!in.held(A)) { if (dy) projectRow = std::clamp(projectRow + dy, 0, ProjectRows - 1); return; }
+        const int step = dx ? dx : -dy * 10;
+        DelaySettings& dl = project.delay;
+        switch (ProjectRow(projectRow)) {
+        case PTempo: project.bpm = std::clamp(project.bpm + step, 40, 240); engine->push({Command::Tempo, project.bpm}); break;   // synced samples follow
+        case PSwing: project.swing = std::clamp(project.swing + (dx ? dx : -dy * 5), 50, 75); engine->push({Command::Swing, project.swing}); break;
+        case PMaster: project.volume = std::clamp(project.volume + (dx ? dx : -dy * 5), 0, 100); engine->push({Command::Volume, project.volume}); break;
+        case PDelayTime: dl.division = std::clamp(dl.division + (dx ? dx : -dy), 0, 4); break;
+        case PFeedback: dl.feedback = std::clamp(dl.feedback + (dx ? dx : -dy * 5), 0, 85); break;
+        case PReturn: dl.mix = std::clamp(dl.mix + (dx ? dx : -dy * 5), 0, 100); break;
+        default: break;
+        }
+        if (projectRow >= PDelayTime) engine->push({Command::DelayEffects, dl.division, dl.feedback, dl.mix});
+    }
+    void drawProject(Draw& d) {
+        const int top = CellH * 2 + 8;
+        d.textAt(16, top, fit(name, 40), pal::amber);
+        d.textAt(16, top + CellH + 4, "Saving and naming come next", pal::faint);
+        static const char* divisions[] = {"1/16", "1/8", "DOTTED 1/8", "1/4", "1/2"};   // as the Mac names them
+        int y = top + 3 * CellH;
+        std::string help;
+        for (int r = 0; r < ProjectRows; r++) {
+            std::string label, value;
+            switch (ProjectRow(r)) {
+            case PTempo: label = "TEMPO"; value = std::to_string(project.bpm) + " BPM"; help = "A+\x03\x01 by 1, A+\x04\x05 by 10 \x06 synced loops follow"; break;
+            case PSwing: label = "SWING"; value = project.swing == 50 ? std::string("STRAIGHT") : std::to_string(project.swing) + "%"; help = "Delays every other step: 50 straight, 66 a triplet feel"; break;
+            case PMaster: label = "MASTER"; value = std::to_string(project.volume) + "%"; help = "The whole mix \x06 A+\x04\x05 by 5"; break;
+            case PDelayTime: label = "DELAY TIME"; value = divisions[std::clamp(project.delay.division, 0, 4)]; help = "Echo spacing, in time with the tempo"; break;
+            case PFeedback: label = "FEEDBACK"; value = std::to_string(project.delay.feedback) + "%"; help = "How many echoes: more feedback, more repeats"; break;
+            case PReturn: label = "DELAY LEVEL"; value = std::to_string(project.delay.mix) + "%"; help = "How loud the echoes are; each instrument sets its send"; break;
+            default: break;
+            }
+            if (r == PDelayTime) { y += 10; d.textAt(16, y, "SHARED DELAY", pal::faint); y += CellH + 4; }
+            const bool cur = r == projectRow;
+            if (cur) d.textOn(12, y, " " + label + " ", pal::bg, pal::amber); else d.textAt(16, y, label, pal::dim);
+            d.textAt(16 + 13 * CellW, y, value, cur ? pal::text : pal::soft);
+            if (cur) helpText = help;
+            y += CellH + 6;
+        }
+        drawInfo(d, helpText);
+        drawHints(d, {{"\x04\x05", "choose"}, {"A+\x03\x01", "by 1"}, {"A+\x04\x05", "by 10"}, {"START", "play"}, {"SEL+\x05", "pattern"}});
+    }
+
     // ---- mixer ----
     static constexpr int MasterStrip = Tracks;
     void sendMix(int t) { const TrackMix& m = project.mixer[size_t(t)]; engine->push({Command::TrackMixer, t, m.level, m.pan, m.mute ? 1 : 0, m.solo ? 1 : 0}); }
@@ -1444,6 +1495,7 @@ public:
         else if (screen == ScrInstrument) instrumentButton(b, in);
         else if (screen == ScrSound) synthButton(b, in);
         else if (screen == ScrMixer) mixerButton(b, in);
+        else if (screen == ScrProject) projectButton(b, in);
     }
     bool onPresetRow() {
         if (screen != ScrSound || presetOpen || menuOpen || helpOpen || !spec().isSynth()) return false;
@@ -2176,7 +2228,7 @@ public:
         case ScrInstrument: drawInstrument(d); if (chooserOpen) drawChooser(d); break;
         case ScrSound: if (presetOpen) drawPresets(d); else if (spec().isSynth()) drawSynth(d); else drawSampleEditor(d); break;
         case ScrMixer: drawMixer(d); break;
-        case ScrProject: drawPlaceholder(d, "PROJECT", "Tempo, swing, delay, files."); break;
+        case ScrProject: drawProject(d); break;
         }
         if (helpOpen) drawHelp(d);
         if (menuOpen) drawMenu(d);
