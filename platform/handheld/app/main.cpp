@@ -117,17 +117,19 @@ void audioCallback(void* user, Uint8* stream, int bytes) {
     unsigned frames = unsigned(bytes / int(sizeof(float) * 2));
     float* out = reinterpret_cast<float*>(stream);
     a->engine->render(out, frames);
+    // Previews play at the level a note will: through the master volume, at the default velocity (100).
+    const float gain = a->engine->masterVolume() * (100.f / 127.f);
     for (unsigned i = 0; i < frames && a->previewPos + 1 < a->preview.size(); i++, a->previewPos += 2) {
-        out[i * 2] = std::tanh(out[i * 2] + .8f * a->preview[a->previewPos]);
-        out[i * 2 + 1] = std::tanh(out[i * 2 + 1] + .8f * a->preview[a->previewPos + 1]);
+        out[i * 2] = std::tanh(out[i * 2] + gain * a->preview[a->previewPos]);
+        out[i * 2 + 1] = std::tanh(out[i * 2 + 1] + gain * a->preview[a->previewPos + 1]);
     }
     int pf = a->playFrame.load(std::memory_order_relaxed);
     if (pf >= 0 && a->playSource) {
         const std::vector<float>& src = *a->playSource;
         const int end = std::min(a->playEnd, int(src.size() / 2));
         for (unsigned i = 0; i < frames && pf < end; i++, pf++) {
-            out[i * 2] = std::tanh(out[i * 2] + .8f * src[size_t(pf) * 2]);
-            out[i * 2 + 1] = std::tanh(out[i * 2 + 1] + .8f * src[size_t(pf) * 2 + 1]);
+            out[i * 2] = std::tanh(out[i * 2] + gain * src[size_t(pf) * 2]);
+            out[i * 2 + 1] = std::tanh(out[i * 2 + 1] + gain * src[size_t(pf) * 2 + 1]);
         }
         a->playFrame.store(pf >= end ? -1 : pf, std::memory_order_relaxed);
     }

@@ -7,7 +7,7 @@ using namespace tracker;
 int main() {
     // New project matches the Mac's New.
     Project p = newProject();
-    assert(p.bpm == 120 && p.volume == 45 && p.swing == 50 && p.patterns.size() == 1 && p.song == std::vector<int>{0});
+    assert(p.bpm == 120 && p.volume == 70 && p.swing == 50 && p.patterns.size() == 1 && p.song == std::vector<int>{0});
     assert(p.instruments[0].demo == 0 && p.instruments[3].demo == 3 && p.instruments[4].demo == -1);
     assert(p.instruments[1].oneShot && p.instruments[2].oneShot && !p.instruments[0].oneShot);
     assert(projectLanes(p).size() == size_t(Tracks));

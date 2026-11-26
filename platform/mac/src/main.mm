@@ -193,7 +193,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     [self button:@"Panic" x:350 y:70 width:70 action:@selector(panic:)];
     bpmLabel=[NSTextField labelWithString:@"120 BPM"];bpmLabel.frame=NSMakeRect(445,77,80,22);[self addSubview:bpmLabel];
     tempo=[[NSStepper alloc]initWithFrame:NSMakeRect(526,71,20,28)];tempo.minValue=40;tempo.maxValue=240;tempo.integerValue=120;tempo.target=self;tempo.action=@selector(tempo:);[self addSubview:tempo];
-    volume=[[NSSlider alloc]initWithFrame:NSMakeRect(650,74,85,24)];volume.minValue=0;volume.maxValue=100;volume.doubleValue=45;volume.target=self;volume.action=@selector(volume:);[self addSubview:volume];
+    volume=[[NSSlider alloc]initWithFrame:NSMakeRect(650,74,85,24)];volume.minValue=0;volume.maxValue=100;volume.doubleValue=70;volume.target=self;volume.action=@selector(volume:);[self addSubview:volume];
     [self button:@"New" x:745 y:70 width:60 action:@selector(newProject:)];[self button:@"Save…" x:810 y:70 width:80 action:@selector(save:)];[self button:@"Open…" x:895 y:70 width:80 action:@selector(open:)];
     midiMenu=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(112,111,410,28) pullsDown:NO];midiMenu.target=self;midiMenu.action=@selector(selectMidi:);[self addSubview:midiMenu];
     [self button:@"Refresh MIDI" x:540 y:110 width:120 action:@selector(refreshClicked:)];

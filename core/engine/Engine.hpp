@@ -150,6 +150,8 @@ class Engine {
 void updateEnvelopeRates(int i){const auto& p=patches[i];attackRates[i]=1.f/(envelopeSeconds(p.attack)*Rate);decayRates[i]=(1-p.sustain/100.f)/(envelopeSeconds(p.decay)*Rate);releaseRates[i]=1.f/(envelopeSeconds(p.release)*Rate);}
 void startPlayback(int start){for(auto& v:voices)if(v.sequence)v.active=false;playing=true;cursor=std::clamp(start,0,patternLengths[activePattern]-1);swingOdd=cursor%2;untilRow=0;advancePattern=false;playingPattern=activePattern;songPosition=songMode?orderPosition:-1;}
 public:
+    // The master volume (0..1), so a preview outside the engine can match a note's level.
+    float masterVolume() const {return volume;}
     // Call only with audio stopped. Drain queued controls before replacing the bank.
     void installPatterns(const std::vector<PatternData>& bank,const std::vector<int>& lengths={}){float scratch[2];render(scratch,0);playing=false;resetVoices();for(int i=0;i<MaxPatterns;i++){patterns[i]=i<int(bank.size())?bank[i]:PatternData{};patternLengths[i]=i<int(lengths.size())?std::clamp(lengths[i],1,Rows):Rows;}advancePattern=false;}
     Engine(){patternLengths.fill(Rows);mixGain.fill(1);mixLeft.fill(1);mixRight.fill(1);for(auto& meter:trackPeaks)meter.store(0);for(int i=0;i<Instruments;i++)updateEnvelopeRates(i);coefficients.fill(filterCoefficient(70));delay.configure(delaySettings,120);delay.clear();}

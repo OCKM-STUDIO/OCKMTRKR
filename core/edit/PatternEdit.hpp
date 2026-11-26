@@ -165,11 +165,11 @@ inline Command editCommand(int pattern, int row, const Lane& l, const Cell& c) {
 }
 
 // A new project, matching the Mac's New: one empty 32-row pattern, 120 BPM,
-// volume 45, straight swing, default mixer and effects, the four demo sounds
+// volume 70, straight swing, default mixer and effects, the four demo sounds
 // in instruments 01-04 and one note column per track.
 inline Project newProject() {
     Project p;
-    p.version = 12; p.bpm = 120; p.volume = 45; p.swing = 50;
+    p.version = 12; p.bpm = 120; p.volume = 70; p.swing = 50;
     p.delay = DelaySettings{};
     for (auto& m : p.mixer) m = TrackMix{};
     for (int i = 0; i < Instruments; i++) p.instruments[size_t(i)] = InstrumentSpec{};
