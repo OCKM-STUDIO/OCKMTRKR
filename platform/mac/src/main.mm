@@ -175,7 +175,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     synthPreferences=testMode?nil:NSUserDefaults.standardUserDefaults;[self loadSynthFavourites];[self loadSynthPresets];
     patternUndo=[NSUndoManager new];patternUndo.levelsOfUndo=128;
     NSURL* support=[NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
-    recoveryURL=[[support URLByAppendingPathComponent:@"Tracker Mac" isDirectory:YES] URLByAppendingPathComponent:@"Recovery.trackermac"];
+    recoveryURL=[[support URLByAppendingPathComponent:@"Tracker Mac" isDirectory:YES] URLByAppendingPathComponent:@"Recovery.trkr"];
     preferredMidiID=(MIDIUniqueID)[NSUserDefaults.standardUserDefaults integerForKey:@"preferredMidiID"];
     midiDisabled=[NSUserDefaults.standardUserDefaults boolForKey:@"midiDisabled"];
     [self registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
@@ -382,10 +382,14 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     if(![self write:p to:recoveryURL])return NO;recoveryPending=NO;return YES;
 }
 -(void)restoreSession {
-    if(![NSFileManager.defaultManager fileExistsAtPath:recoveryURL.path])return;
+    // Projects were .trackermac before .trkr: carry an old recovery file over once, keeping the original.
+    if(![NSFileManager.defaultManager fileExistsAtPath:recoveryURL.path]){
+        NSURL* legacy=[[recoveryURL URLByDeletingPathExtension] URLByAppendingPathExtension:@"trackermac"];
+        if([legacy isEqual:recoveryURL]||![NSFileManager.defaultManager fileExistsAtPath:legacy.path]||![NSFileManager.defaultManager copyItemAtURL:legacy toURL:recoveryURL error:nil])return;
+    }
     NSData* data=[NSData dataWithContentsOfURL:recoveryURL];id p=data?[NSJSONSerialization JSONObjectWithData:data options:0 error:nil]:nil;
     if(![self restoreProject:p]){recoveryBlocked=YES;recoveryPending=NO;[self message:@"Last session could not be restored (a sample may be missing). Recovery is preserved; use Open to load a project."];return;}
-    if([p[@"version"]intValue]<12){NSURL* backup=[recoveryURL.URLByDeletingLastPathComponent URLByAppendingPathComponent:[NSString stringWithFormat:@"Recovery-v%d-%@.trackermac",[p[@"version"]intValue],NSUUID.UUID.UUIDString]];NSError* error=nil;if(![NSFileManager.defaultManager copyItemAtURL:recoveryURL toURL:backup error:&error]){recoveryBlocked=YES;recoveryPending=NO;[self message:@"Session restored, but the old-format backup could not be saved. Save a new project manually."];return;}}
+    if([p[@"version"]intValue]<12){NSURL* backup=[recoveryURL.URLByDeletingLastPathComponent URLByAppendingPathComponent:[NSString stringWithFormat:@"Recovery-v%d-%@.trkr",[p[@"version"]intValue],NSUUID.UUID.UUIDString]];NSError* error=nil;if(![NSFileManager.defaultManager copyItemAtURL:recoveryURL toURL:backup error:&error]){recoveryBlocked=YES;recoveryPending=NO;[self message:@"Session restored, but the old-format backup could not be saved. Save a new project manually."];return;}}
     NSString* path=p[@"savedProjectPath"];if([path isKindOfClass:NSString.class]&&path.length)projectURL=[NSURL fileURLWithPath:path];
     changed=[p[@"hasUnsavedChanges"] isKindOfClass:NSNumber.class]?[p[@"hasUnsavedChanges"] boolValue]:YES;
     self.window.documentEdited=changed;recoveryPending=NO;
@@ -403,7 +407,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
 -(BOOL)validateMenuItem:(NSMenuItem*)item{if(self.window.attachedSheet)return NO;if(item.action==@selector(undoPattern:))return patternUndo.canUndo;if(item.action==@selector(redoPattern:))return patternUndo.canRedo;return YES;}
 
 -(BOOL)saveProject {
-    NSSavePanel* panel=[NSSavePanel savePanel];panel.nameFieldStringValue=projectURL.lastPathComponent?:@"My pattern.trackermac";if(projectURL)panel.directoryURL=projectURL.URLByDeletingLastPathComponent;
+    NSSavePanel* panel=[NSSavePanel savePanel];panel.nameFieldStringValue=projectURL?[[projectURL.lastPathComponent stringByDeletingPathExtension] stringByAppendingPathExtension:@"trkr"]:@"My pattern.trkr";if(projectURL)panel.directoryURL=projectURL.URLByDeletingLastPathComponent;
     if([panel runModal]!=NSModalResponseOK)return NO;
     if(![self write:[self project] to:panel.URL])return NO;
     projectURL=panel.URL;changed=NO;self.window.documentEdited=NO;
@@ -441,7 +445,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
 // A failed recovery is retained separately before a new session replaces it.
 -(BOOL)preserveBlockedRecovery {
     if(!recoveryBlocked)return YES;
-    NSURL* backup=[recoveryURL.URLByDeletingLastPathComponent URLByAppendingPathComponent:[NSString stringWithFormat:@"Unrestored-%@.trackermac",NSUUID.UUID.UUIDString]];NSError* error=nil;
+    NSURL* backup=[recoveryURL.URLByDeletingLastPathComponent URLByAppendingPathComponent:[NSString stringWithFormat:@"Unrestored-%@.trkr",NSUUID.UUID.UUIDString]];NSError* error=nil;
     if(![NSFileManager.defaultManager copyItemAtURL:recoveryURL toURL:backup error:&error])return NO;recoveryBlocked=NO;return YES;
 }
 -(void)open:(id)sender {

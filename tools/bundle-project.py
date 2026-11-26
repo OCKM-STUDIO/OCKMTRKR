@@ -2,7 +2,7 @@
 """Gather an OCKM TRKR project and its samples into one folder, ready to copy
 to the handheld.
 
-    python3 tools/bundle-project.py "My pattern.trackermac" build/knulli/ockmtrkr/projects
+    python3 tools/bundle-project.py "My pattern.trkr" build/knulli/ockmtrkr/projects
 
 Projects store the Mac's absolute sample paths. The handheld finds samples by
 file name in the project's folder, so this copies every sample next to the
@@ -24,7 +24,9 @@ def main():
     with open(project_path, encoding="utf-8") as f:
         project = json.load(f)
     os.makedirs(out_dir, exist_ok=True)
-    shutil.copy2(project_path, os.path.join(out_dir, os.path.basename(project_path)))
+    # Older projects end .trackermac; the copy always uses the current .trkr ending.
+    project_name = os.path.splitext(os.path.basename(project_path))[0] + ".trkr"
+    shutil.copy2(project_path, os.path.join(out_dir, project_name))
 
     copied, problems, names = 0, [], {}
     for index, inst in enumerate(project.get("instruments", []), start=1):
@@ -48,7 +50,7 @@ def main():
             subprocess.run(["afconvert", "-f", "WAVE", "-d", "LEI24", path, target], check=True)
         copied += 1
 
-    print(f"Bundled {os.path.basename(project_path)} with {copied} sample(s) into {out_dir}")
+    print(f"Bundled {project_name} with {copied} sample(s) into {out_dir}")
     for p in problems:
         print("Warning:", p)
     return 0

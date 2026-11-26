@@ -1,5 +1,5 @@
 #pragma once
-// OCKM TRKR projects (.trackermac) in plain C++: read, find samples, load into the Engine.
+// OCKM TRKR projects (.trkr; .trackermac before 26 November 2026) in plain C++: read, find samples, load into the Engine.
 // Reads versions 8 to 12, as saved by the Mac app since patterns gained a bank and
 // note columns. Older projects: open and save them once on the Mac.
 // The checks mirror the Mac's normalizeProject (platform/mac/src/ProjectFormat.hpp).

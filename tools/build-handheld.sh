@@ -35,4 +35,4 @@ cp build/handheld/platform/handheld/ockm-play $out/ockmtrkr/
 cp build/handheld/core/core_*_test build/handheld/core/voice_bench $out/ockmtrkr/tests/
 cp LICENSE THIRD_PARTY_NOTICES.md $out/ockmtrkr/
 chmod +x "$out/OCKM TRKR Player.sh" $out/ockmtrkr/ockm-play
-echo "Built $out. Add a project with: python3 tools/bundle-project.py <project.trackermac> $out/ockmtrkr/projects"
+echo "Built $out. Add a project with: python3 tools/bundle-project.py <project.trkr> $out/ockmtrkr/projects"

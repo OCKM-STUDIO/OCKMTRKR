@@ -1,5 +1,5 @@
 #!/bin/bash
-# OCKM TRKR player for Knulli. Plays the first .trackermac project in
+# OCKM TRKR player for Knulli. Plays the first .trkr project in
 # ockmtrkr/projects through the speaker. Quit: the menu key, Start + Select,
 # or hold any button for 2 seconds. The log is ockmtrkr/log.txt.
 HERE="$(cd "$(dirname "$0")" && pwd)/ockmtrkr"

@@ -9,6 +9,6 @@ target_compile_options(ockm-play PRIVATE -Wall -Wextra)
 # Smoke test: render the shared fixture to a WAV without an audio device.
 if(OCKM_CORE_TESTS)
   add_test(NAME handheld.play_render
-           COMMAND ockm-play --budget rg40xxv --seconds 2 --wav ${CMAKE_CURRENT_BINARY_DIR}/fixture.wav tests/fixtures/demo-v12.trackermac
+           COMMAND ockm-play --budget rg40xxv --seconds 2 --wav ${CMAKE_CURRENT_BINARY_DIR}/fixture.wav tests/fixtures/demo-v12.trkr
            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 endif()

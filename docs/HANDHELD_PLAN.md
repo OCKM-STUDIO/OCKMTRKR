@@ -38,7 +38,7 @@ If a stuck copy is running (`pgrep -l ockm-play`), stop it with `kill <pid>`, or
 **Playing a project on the device** (milestone 3):
 
 1. On the Mac: `zsh tools/build-handheld.sh` builds everything in Docker and assembles `build/knulli/`.
-2. `python3 tools/bundle-project.py <project.trackermac> build/knulli/ockmtrkr/projects` copies a project and its samples (converting non-WAV samples to WAV).
+2. `python3 tools/bundle-project.py <project.trkr> build/knulli/ockmtrkr/projects` copies a project and its samples (converting non-WAV samples to WAV).
 3. `scp -r build/knulli/* root@<handheld-ip>:/userdata/roms/ports/`, then pick **OCKM TRKR Player** in Ports. It plays the first project in `ockmtrkr/projects` alphabetically. Quit with Start + Select, or hold any button for 3 seconds. The log, with every button press, is `ockmtrkr/log.txt`.
 
 **Then:**
@@ -108,7 +108,7 @@ Why Knulli: the port brief assumes it, it has a proper ports folder, its SDL2 is
 |---|---|---|
 | 1 | Plan: [ARCHITECTURE.md](ARCHITECTURE.md) | Done, approved 24 November 2026 |
 | 2 | Core split: `core/` and `platform/mac/`, CMake, CI | In progress. OCKM-STUDIO/OCKMTRKR pull request 1 is open; `core/project` and `core/edit` are still to do |
-| 3 | Headless Linux: SDL2 audio out, the project format, a WAV loader; plays a Mac project | Done 24 November 2026: `core/project` (JSON, `.trackermac` v8–12, WAV, sample finder) and `ockm-play`. Plays "My pattern" on the RG40XXV: 5–6 voices, 12–14% of the budget, worst audio buffer 19–29% (once 44%). SDL 2.32.8 chose ALSA audio and the Mali video driver, and recognises the "Anbernic RG40XX-V Controller" |
+| 3 | Headless Linux: SDL2 audio out, the project format, a WAV loader; plays a Mac project | Done 24 November 2026: `core/project` (JSON, `.trkr` and older `.trackermac` projects, v8–12, WAV, sample finder) and `ockm-play`. Plays "My pattern" on the RG40XXV: 5–6 voices, 12–14% of the budget, worst audio buffer 19–29% (once 44%). SDL 2.32.8 chose ALSA audio and the Mali video driver, and recognises the "Anbernic RG40XX-V Controller" |
 | 4 | Device benchmark, packaged as a Knulli port, used to set voice limits | Not started |
 | 5 | UX design: button map and screen mock-ups, for Simon to review before any UI is built | Not started |
 | 6 | Handheld UI v1 in `platform/handheld/` (SDL2, 640×480, buttons only) | Not started |

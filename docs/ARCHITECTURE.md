@@ -6,7 +6,7 @@ This document describes how one codebase will serve two front ends: the existing
 
 ## Principles
 
-1. **One repository, one `main` branch.** Do not use separate repositories or long-running platform branches. Both front ends read and write the same `.trackermac` format, and separate branches would drift apart until projects no longer move between devices.
+1. **One repository, one `main` branch.** Do not use separate repositories or long-running platform branches. Both front ends read and write the same `.trkr` project format (called `.trackermac` before 26 November 2026), and separate branches would drift apart until projects no longer move between devices.
 2. **A shared core with no platform headers.** Sequencing, sound, project data and editing rules live in `core/`. Front ends draw screens, read input and drive audio and MIDI devices. They do not own project data.
 3. **Both builds stay green.** No change lands on `main` unless the Mac app and the handheld build both compile and their tests pass.
 4. **No closed doors.** An iPad front end must be able to sit on the same core later.
@@ -30,7 +30,7 @@ OCKMTRKR/
     braids/  plaits/      pinned Mutable Instruments DSP (MIT)
     dr_wav/  json/        small permissive single-header libraries (to be chosen)
     tracker-ce/           Polyend reference only; git-ignored, never linked or copied
-  tests/fixtures/         .trackermac files saved by both platforms
+  tests/fixtures/         .trkr projects saved by both platforms
   docs/
   CMakeLists.txt
   cmake/aarch64-knulli.cmake   cross-compile toolchain file

@@ -119,9 +119,16 @@ int main(){@autoreleasepool {
     // The shared fixture that core/tests/project.cpp reads must be a project the Mac accepts,
     // and saving it again must give back the same project.
     {TrackerView* f=[[TrackerView alloc]initWithFrame:NSMakeRect(0,0,1000,800)];f->recoveryURL=[dir URLByAppendingPathComponent:@"Fixture.trackermac"];
-     NSDictionary* fixture=[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfFile:@"tests/fixtures/demo-v12.trackermac"] options:0 error:nil];assert(fixture);
+     NSDictionary* fixture=[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfFile:@"tests/fixtures/demo-v12.trkr"] options:0 error:nil];assert(fixture);
      assert([f restoreProject:fixture]);assert([[f project]isEqual:fixture]);
-     [f shutdown];puts("PASS: tests/fixtures/demo-v12.trackermac opens on the Mac and saves back unchanged");}
+     [f shutdown];puts("PASS: tests/fixtures/demo-v12.trkr opens on the Mac and saves back unchanged");}
+    // Projects were .trackermac before .trkr: an old recovery file is carried over once and kept.
+    {NSURL* legacy=[dir URLByAppendingPathComponent:@"Moved.trackermac"],*current=[dir URLByAppendingPathComponent:@"Moved.trkr"];
+     NSDictionary* fixture=[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfFile:@"tests/fixtures/demo-v12.trkr"] options:0 error:nil];
+     TrackerView* m=[[TrackerView alloc]initWithFrame:NSMakeRect(0,0,1000,800)];m->recoveryURL=current;assert([m write:fixture to:legacy]);
+     [m restoreSession];assert(!m->recoveryBlocked);assert([[m project]isEqual:fixture]);
+     assert([NSFileManager.defaultManager fileExistsAtPath:current.path]&&[NSFileManager.defaultManager fileExistsAtPath:legacy.path]);
+     [m shutdown];puts("PASS: an old Recovery.trackermac is carried over to Recovery.trkr and kept");}
     // Unwritable destination leaves recovery pending.
     a->recoveryURL=[wav URLByAppendingPathComponent:@"bad.trackermac"];[a markChanged];assert(![a writeRecovery]);assert(a->recoveryPending);
     [a shutdown];[b shutdown];[c shutdown];

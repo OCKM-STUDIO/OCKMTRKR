@@ -1,6 +1,6 @@
-// Plain C++ project reading: JSON, the .trackermac format, WAV samples, finding
+// Plain C++ project reading: JSON, the .trkr project format, WAV samples, finding
 // samples by name, and playing a loaded project in the engine.
-// tests/fixtures/demo-v12.trackermac is checked on the Mac by platform/mac/tests/persistence.mm.
+// tests/fixtures/demo-v12.trkr is checked on the Mac by platform/mac/tests/persistence.mm.
 #include "project/Project.hpp"
 #include <cassert>
 #include <cstdio>
@@ -59,7 +59,7 @@ int main() {
     // The shared fixture, saved in the Mac's format.
     Project p;
     std::string error;
-    const std::string fixture = readText("tests/fixtures/demo-v12.trackermac");
+    const std::string fixture = readText("tests/fixtures/demo-v12.trkr");
     assert(!fixture.empty());
     assert(parseProject(fixture, p, error));
     assert(p.version == 12 && p.bpm == 124 && p.volume == 80 && p.swing == 56);

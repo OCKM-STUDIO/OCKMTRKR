@@ -1,7 +1,7 @@
 // ockm-play: plays an OCKM TRKR project through SDL2 audio. The first handheld
 // program, before the real UI: no editing, just playback, meters and a log.
 //
-//   ockm-play [options] <project.trackermac | folder>
+//   ockm-play [options] <project.trkr | folder>
 //     --samples DIR     another folder to search for samples by file name (repeatable)
 //     --budget rg40xxv  apply the RG40XXV voice budget (default: none)
 //     --buffer N        audio buffer in frames (default 256)
@@ -56,7 +56,7 @@ std::string findProject(const std::string& arg) {
     if (!fs::is_directory(arg, ec)) return arg;
     std::vector<fs::path> found;
     for (const auto& entry : fs::directory_iterator(arg, ec))
-        if (entry.path().extension() == ".trackermac") found.push_back(entry.path());
+        if (entry.path().extension() == ".trkr" || entry.path().extension() == ".trackermac") found.push_back(entry.path());
     std::sort(found.begin(), found.end());
     return found.empty() ? std::string() : found.front().string();
 }
@@ -98,7 +98,7 @@ void draw(SDL_Renderer* r, const Engine& e, float budgetLoad, int w, int h) {
 }
 
 int usage(const char* name) {
-    fprintf(stderr, "usage: %s [--samples DIR] [--budget rg40xxv] [--buffer N] [--seconds N] [--wav FILE] [--no-window] <project.trackermac | folder>\n", name);
+    fprintf(stderr, "usage: %s [--samples DIR] [--budget rg40xxv] [--buffer N] [--seconds N] [--wav FILE] [--no-window] <project.trkr | folder>\n", name);
     return 2;
 }
 
@@ -126,7 +126,7 @@ int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IOLBF, 0);
 
     std::string path = findProject(projectArg), error;
-    if (path.empty()) { printf("No .trackermac project found in %s\n", projectArg.c_str()); return 1; }
+    if (path.empty()) { printf("No .trkr project found in %s\n", projectArg.c_str()); return 1; }
     Project project;
     if (!readProjectFile(path, project, error)) { printf("Could not open %s: %s\n", path.c_str(), error.c_str()); return 1; }
     printf("Project: %s (version %d, %d BPM, %zu patterns, song of %zu)\n", path.c_str(), project.version, project.bpm, project.patterns.size(), project.song.size());
