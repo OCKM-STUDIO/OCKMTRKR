@@ -245,6 +245,14 @@ public:
     static constexpr const char* RecoveryName = ".recovery.trkr";
     static constexpr const char* SessionName = ".session";
 
+    // The naming keyboard (QWERTY): A types, B deletes, Y case, L1/R1 move the cursor, X quick
+    // words, Start done, Select cancel.
+    bool keyboardOpen = false, keyboardUpper = true;
+    std::string keyboardText;
+    int keyboardCursor = 0, keyRow = 1, keyCol = 0, quickWord = 0;
+    static constexpr const char* KeyRows[] = {"1234567890", "QWERTYUIOP", "ASDFGHJKL-", "ZXCVBNM_.(", " "};   // the last is the space bar
+    static constexpr int MaxNameLength = 32;
+
     // Song screen: the order patterns play in.
     int songRow = 0, songTop = 0;
     bool aOnSong = false;   // A went down on the Song screen: letting go without a direction opens the pattern
@@ -1554,6 +1562,7 @@ public:
 
     void handle(Input& in) {
         for (Btn b : in.pressed()) {
+            if (keyboardOpen) { keyboardButton(b, in); continue; }
             // Any other button while A or B is held makes it a combination, not a tap.
             if (b != B && in.held(B)) bUsed = true;
             if (b == A) aOnSong = screen == ScrSong && !menuOpen && !helpOpen && !in.held(B) && !in.held(Y);
@@ -1585,8 +1594,8 @@ public:
             screenButton(b, in);
         }
         for (Btn b : in.released()) {
-            if (b == Select) { if (!selectUsed && !menuOpen) helpOpen = !helpOpen; selectUsed = false; }
-            if (b == B) { if (!bUsed && !in.held(Select)) back(); bUsed = false; }
+            if (b == Select) { if (!selectUsed && !menuOpen && !keyboardOpen) helpOpen = !helpOpen; selectUsed = false; }
+            if (b == B) { if (!bUsed && !in.held(Select) && !keyboardOpen) back(); bUsed = false; }
             // A tapped on its own on PRESET opens the list (held, A + D-pad steps presets).
             if (b == A && !aUsed && aOpensPresets && onPresetRow()) openPresets();
             if (b == A && !aUsed && aInSampleEditor && screen == ScrSound && !spec().isSynth()) sampleTapA();
@@ -1679,23 +1688,112 @@ public:
     }
 
     // Master volume sits here until the Project screen has it: ◀▶ changes it by 5%.
-    static constexpr const char* menuItems[] = {"Save", "New project", "Master volume", "Help: all buttons", "Quit to Knulli"};
-    static constexpr int MenuItems = 5;
+    static constexpr const char* menuItems[] = {"Save", "Rename", "New project", "Master volume", "Help: all buttons", "Quit to Knulli"};
+    static constexpr int MenuItems = 6;
     void menuButton(Btn b) {
         if (b == Up) menuItem = (menuItem + MenuItems - 1) % MenuItems;
         else if (b == Down) menuItem = (menuItem + 1) % MenuItems;
         else if (b == B || b == Menu) menuOpen = false;
-        else if ((b == Left || b == Right) && menuItem == 2) {
+        else if ((b == Left || b == Right) && menuItem == 3) {
             project.volume = std::clamp(project.volume + (b == Right ? 5 : -5), 0, 100);
             engine->push({Command::Volume, project.volume});
         } else if (b == A) {
-            if (menuItem == 2) return;   // the volume changes with ◀▶; A leaves the menu open
+            if (menuItem == 3) return;   // the volume changes with ◀▶; A leaves the menu open
             menuOpen = false;
             if (menuItem == 0) saveProject();
-            else if (menuItem == 1) newProjectNow();
-            else if (menuItem == 3) helpOpen = true;
+            else if (menuItem == 1) openKeyboard(projectPath.empty() ? freeName() : name);
+            else if (menuItem == 2) newProjectNow();
+            else if (menuItem == 4) helpOpen = true;
             else quit = true;
         }
+    }
+
+    // ---- naming ----
+    void openKeyboard(const std::string& text) {
+        keyboardOpen = true; keyboardText = text; keyboardCursor = int(text.size()); keyRow = 1; keyCol = 0;
+        keyboardUpper = text.empty() || text.back() == ' ';
+    }
+    // ( until a bracket is open, then ).
+    bool bracketOpen() const {
+        return std::count(keyboardText.begin(), keyboardText.end(), '(') > std::count(keyboardText.begin(), keyboardText.end(), ')');
+    }
+    static bool nameIsValid(const std::string& n) {
+        if (n.empty() || n.front() == ' ' || n.front() == '.') return false;
+        for (char c : n) if (!(std::isalnum(static_cast<unsigned char>(c)) || std::strchr(" -_.()", c))) return false;
+        return true;
+    }
+    void keyboardButton(Btn b, Input& in) {
+        (void)in;
+        const int rows = 5;
+        switch (b) {
+        case Up: keyRow = (keyRow + rows - 1) % rows; keyCol = std::min(keyCol, int(std::strlen(KeyRows[keyRow])) - 1); break;
+        case Down: keyRow = (keyRow + 1) % rows; keyCol = std::min(keyCol, int(std::strlen(KeyRows[keyRow])) - 1); break;
+        case Left: { const int n = int(std::strlen(KeyRows[keyRow])); keyCol = (keyCol + n - 1) % n; break; }
+        case Right: { const int n = int(std::strlen(KeyRows[keyRow])); keyCol = (keyCol + 1) % n; break; }
+        case A:
+            if (int(keyboardText.size()) < MaxNameLength) {
+                char c = KeyRows[keyRow][keyCol];
+                if (c == '(' && bracketOpen()) c = ')';
+                if (std::isalpha(static_cast<unsigned char>(c)) && !keyboardUpper) c = char(std::tolower(static_cast<unsigned char>(c)));
+                keyboardText.insert(size_t(keyboardCursor), 1, c); keyboardCursor++;
+                if (keyboardUpper && std::isalpha(static_cast<unsigned char>(c))) keyboardUpper = false;   // capitals start words
+                if (c == ' ') keyboardUpper = true;
+            }
+            break;
+        case B: bUsed = true; if (keyboardCursor > 0) { keyboardText.erase(size_t(keyboardCursor - 1), 1); keyboardCursor--; } break;
+        case Y: keyboardUpper = !keyboardUpper; break;
+        case L1: keyboardCursor = std::max(0, keyboardCursor - 1); break;
+        case R1: keyboardCursor = std::min(int(keyboardText.size()), keyboardCursor + 1); break;
+        case X: {   // quick words, one after another
+            static const char* words[] = {"Song", "Beat", "Loop", "Jam", "Idea", "Break", "Dub", "House", "Techno", "Groove", "Sketch"};
+            const std::string w = std::string(keyboardCursor > 0 && keyboardText[size_t(keyboardCursor - 1)] != ' ' ? " " : "") + words[quickWord++ % 11];
+            if (int(keyboardText.size() + w.size()) <= MaxNameLength) { keyboardText.insert(size_t(keyboardCursor), w); keyboardCursor += int(w.size()); }
+            break;
+        }
+        case Start: finishRename(); break;
+        case Select: selectUsed = true; keyboardOpen = false; say("Name unchanged"); break;
+        default: break;
+        }
+    }
+    void finishRename() {
+        std::string n = keyboardText;
+        while (!n.empty() && n.back() == ' ') n.pop_back();
+        if (!nameIsValid(n)) { say("Use letters, numbers, spaces and - _ . ( )"); return; }
+        keyboardOpen = false;
+        if (n == name && !projectPath.empty()) return;
+        std::error_code ec;
+        const fs::path target = fs::path(projectsDir) / (n + ".trkr");
+        if (fs::exists(target, ec) && target.string() != projectPath) { keyboardOpen = true; say("There's already a project called " + n); return; }
+        if (!projectPath.empty() && fs::exists(projectPath, ec)) {
+            fs::rename(projectPath, target, ec);
+            if (ec) { say("Couldn't rename: " + ec.message()); return; }
+            projectPath = target.string(); name = n;
+            autosavedText.clear(); autosave(true);
+            say("Renamed " + n);
+        } else { name = n; projectPath = target.string(); saveProject(); }
+    }
+    void drawKeyboard(Draw& d) {
+        drawOverlayBox(d, 30, 80, 580, 320);
+        d.textAt(50, 92, "NAME THIS PROJECT", pal::amber);
+        // The name, with its cursor.
+        d.fill(50, 120, 540, 26, pal::bg);
+        d.textAt(56, 124, keyboardText, pal::text);
+        d.fill(56 + keyboardCursor * CellW, 122, 2, 22, pal::amber);
+        for (int r = 0; r < 5; r++) {
+            const int n = int(std::strlen(KeyRows[r]));
+            for (int c = 0; c < n; c++) {
+                const bool space = r == 4, cur = r == keyRow && c == keyCol;
+                const int w = space ? 300 : 46, x = space ? 170 : 62 + c * 52, y = 162 + r * 38;
+                d.fill(x, y, w, 32, cur ? pal::amber : pal::key);
+                char ch = KeyRows[r][c];
+                if (std::isalpha(static_cast<unsigned char>(ch)) && !keyboardUpper) ch = char(std::tolower(static_cast<unsigned char>(ch)));
+                if (ch == '(' && bracketOpen()) ch = ')';
+                const std::string label = space ? "SPACE" : std::string(1, ch);
+                d.textAt(x + (w - int(label.size()) * CellW) / 2, y + 7, label, cur ? pal::bg : pal::text);
+            }
+        }
+        d.textAt(50, 360, std::string("A type \x06 B delete \x06 Y ") + (keyboardUpper ? "lower" : "CAPS") + " \x06 X add a word", pal::faint);
+        d.textAt(50, 380, "L1/R1 cursor \x06 START done \x06 SELECT cancel", pal::faint);
     }
 
     // ---- saving ----
@@ -2370,16 +2468,16 @@ public:
     }
 
     void drawMenu(Draw& d) {
-        drawOverlayBox(d, 150, 110, 340, 230);
-        d.textAt(170, 124, fit(name, 24), pal::dim);
+        drawOverlayBox(d, 150, 100, 340, 260);
+        d.textAt(170, 114, fit(name, 24), pal::dim);
         for (int i = 0; i < MenuItems; i++) {
-            int y = 160 + i * 30;
+            int y = 150 + i * 30;
             if (i == menuItem) d.fill(160, y - 4, 320, 26, pal::amber);
             std::string label = menuItems[i];
-            if (i == 2) label = "Master volume  \x03 " + std::to_string(project.volume) + "% \x01";
+            if (i == 3) label = "Master volume  \x03 " + std::to_string(project.volume) + "% \x01";
             d.textAt(176, y, label, i == menuItem ? pal::bg : pal::text);
         }
-        d.textAt(170, 312, menuItem == 2 ? "\x03\x01 change \x06 B close" : "A choose \x06 B close", pal::faint);
+        d.textAt(170, 342, menuItem == 3 ? "\x03\x01 change \x06 B close" : "A choose \x06 B close", pal::faint);
     }
 
     void draw(Draw& d) {
@@ -2395,6 +2493,7 @@ public:
         }
         if (helpOpen) drawHelp(d);
         if (menuOpen) drawMenu(d);
+        if (keyboardOpen) drawKeyboard(d);
     }
 };
 
