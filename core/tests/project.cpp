@@ -2,6 +2,8 @@
 // samples by name, and playing a loaded project in the engine.
 // tests/fixtures/demo-v16.trkr is checked on the Mac by platform/mac/tests/persistence.mm.
 #include "project/Project.hpp"
+#include "project/ProjectWriter.hpp"
+#include "synth/BuiltInPresets.hpp"
 #include <cassert>
 #include <cstdio>
 #include <filesystem>
@@ -172,5 +174,36 @@ int main() {
     }
 
     fs::remove_all(dir);
+    // Writing: a project written and read back is the same project, field for field, and
+    // writing it again gives the same text; the file is replaced safely.
+    {
+        Project p0;
+        std::string why;
+        assert(parseProject(readText("tests/fixtures/demo-v16.trkr"), p0, why));
+        const std::string text = writeProject(p0);
+        Project p1;
+        assert(parseProject(text, p1, why));
+        assert(writeProject(p1) == text);
+        assert(p1.bpm == p0.bpm && p1.volume == p0.volume && p1.swing == p0.swing && p1.song == p0.song && p1.patternLengths == p0.patternLengths && p1.columns == p0.columns);
+        for (int i = 0; i < Instruments; i++) {
+            const InstrumentSpec &a = p0.instruments[size_t(i)], &b = p1.instruments[size_t(i)];
+            assert(a.type == b.type && a.path == b.path && a.root == b.root && a.demo == b.demo && a.edit == b.edit && a.sliceKeys == b.sliceKeys && a.tune == b.tune);
+            assert(a.bpm10 == b.bpm10 && a.sync == b.sync && a.stretch == b.stretch && a.fx.level == b.fx.level && samePatch(a.synth, b.synth));
+        }
+        for (size_t pi = 0; pi < p0.patterns.size(); pi++)
+            for (int r = 0; r < Rows; r++) for (int t = 0; t < Tracks; t++) for (int c = 0; c < NoteColumns; c++) {
+                const Cell &x = p0.patterns[pi][size_t(r)][size_t(t)][size_t(c)], &y = p1.patterns[pi][size_t(r)][size_t(t)][size_t(c)];
+                assert(x.note == y.note && x.velocity == y.velocity && x.instrument == y.instrument && x.effect == y.effect && x.value == y.value);
+            }
+        // Odd names and paths survive.
+        p1.instruments[9].path = "/userdata/samples/Odd \"quoted\" name\\with\tbits.wav";
+        Project p2; assert(parseProject(writeProject(p1), p2, why) && p2.instruments[9].path == p1.instruments[9].path);
+        const auto file = (std::filesystem::temp_directory_path() / ("ockm-write-test-" + std::to_string(::getpid()) + ".trkr")).string();
+        assert(writeProjectFile(file, p0, why) && writeProjectFile(file, p1, why));
+        Project p3; assert(readProjectFile(file, p3, why) && p3.instruments[9].path == p1.instruments[9].path);
+        assert(!std::filesystem::exists(file + ".saving"));
+        std::filesystem::remove(file);
+        printf("PASS: a written project reads back field for field; saving replaces the file safely\n");
+    }
     return 0;
 }

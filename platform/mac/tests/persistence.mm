@@ -1,5 +1,8 @@
 #define TRACKER_TEST_MAIN
 #include "../src/main.mm"
+#include "project/ProjectWriter.hpp"
+#include <fstream>
+#include <sstream>
 #include <cassert>
 
 static NSArray* legacyRows(NSDictionary* p){NSMutableArray* rows=[NSMutableArray array];for(NSArray* row in p[@"patterns"][0]){NSMutableArray* tracks=[NSMutableArray array];for(NSArray* columns in row)[tracks addObject:columns[0]];[rows addObject:tracks];}return rows;}
@@ -156,6 +159,11 @@ int main(){@autoreleasepool {
     {TrackerView* f=[[TrackerView alloc]initWithFrame:NSMakeRect(0,0,1000,800)];f->recoveryURL=[dir URLByAppendingPathComponent:@"Fixture.trackermac"];
      NSDictionary* fixture=[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfFile:@"tests/fixtures/demo-v16.trkr"] options:0 error:nil];assert(fixture);
      assert([f restoreProject:fixture]);assert([[f project]isEqual:fixture]);
+     // What the handheld writes (core/project/ProjectWriter.hpp) opens on the Mac as the same project.
+     {Project core;std::string why;std::ifstream in("tests/fixtures/demo-v16.trkr");std::stringstream text;text<<in.rdbuf();assert(parseProject(text.str(),core,why));
+      const std::string written=writeProject(core);NSDictionary* handheld=[NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:written.data() length:written.size()] options:0 error:nil];
+      assert(handheld);TrackerView* g=[[TrackerView alloc]initWithFrame:NSMakeRect(0,0,1000,800)];g->recoveryURL=[dir URLByAppendingPathComponent:@"Handheld.trkr"];
+      assert([g restoreProject:handheld]);assert([[g project]isEqual:fixture]);[g shutdown];}
      [f shutdown];puts("PASS: tests/fixtures/demo-v16.trkr (Rings included) opens on the Mac and saves back unchanged");}
     // Projects were .trackermac before .trkr: an old recovery file is carried over once and kept.
     {NSURL* legacy=[dir URLByAppendingPathComponent:@"Moved.trackermac"],*current=[dir URLByAppendingPathComponent:@"Moved.trkr"];
