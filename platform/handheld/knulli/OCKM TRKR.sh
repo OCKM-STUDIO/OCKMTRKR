@@ -14,7 +14,11 @@ echo performance > "$GOVERNOR" 2>/dev/null
 # through "sysdefault:CARD=audiocodec" (tested 24 November 2026).
 export AUDIODEV="${AUDIODEV:-sysdefault:CARD=audiocodec}"
 
-"$HERE/ockm-trkr" --budget rg40xxv "$HERE/projects" > "$HERE/log.txt" 2>&1
+# Samples live in one folder on the card, easy to reach over the network share.
+SAMPLES=/userdata/samples
+mkdir -p "$SAMPLES"
+
+"$HERE/ockm-trkr" --budget rg40xxv --samples "$SAMPLES" "$HERE/projects" > "$HERE/log.txt" 2>&1
 
 [ -n "$PREVIOUS" ] && echo "$PREVIOUS" > "$GOVERNOR" 2>/dev/null
 exit 0

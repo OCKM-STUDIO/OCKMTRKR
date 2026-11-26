@@ -2,14 +2,17 @@
 //
 //   ockm-trkr [--budget rg40xxv] [--layout nintendo|xbox] [--zoom N] [--samples DIR] [project.trkr | folder]
 //
-// This first version has the screen framework and the Pattern screen; the
-// other screens are placeholders. Button map: docs/HANDHELD_PLAN.md and the
+// So far: the screen framework, the Pattern screen, and the Instrument screen
+// with its sample browser. Song, Synth, Sample editor, Mixer and Project
+// screens are placeholders. Button map: docs/HANDHELD_PLAN.md and the
 // approved design canvas. Saving comes later.
 
 #include <SDL.h>
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <csignal>
+#include <cstring>
 #include <cstdio>
 #include <filesystem>
 #include <memory>
@@ -69,13 +72,22 @@ enum Screen { ScrSong, ScrPattern, ScrInstrument, ScrSound, ScrMixer, ScrProject
 struct Audio {
     Engine* engine = nullptr;
     std::atomic<float> worst{0};
+    // A sample preview from the browser, mixed after the engine. Changed only
+    // with the audio device locked.
+    std::vector<float> preview;
+    size_t previewPos = 0;
 };
 
 void audioCallback(void* user, Uint8* stream, int bytes) {
     auto* a = static_cast<Audio*>(user);
     Uint64 start = SDL_GetPerformanceCounter();
     unsigned frames = unsigned(bytes / int(sizeof(float) * 2));
-    a->engine->render(reinterpret_cast<float*>(stream), frames);
+    float* out = reinterpret_cast<float*>(stream);
+    a->engine->render(out, frames);
+    for (unsigned i = 0; i < frames && a->previewPos + 1 < a->preview.size(); i++, a->previewPos += 2) {
+        out[i * 2] = std::tanh(out[i * 2] + .8f * a->preview[a->previewPos]);
+        out[i * 2 + 1] = std::tanh(out[i * 2 + 1] + .8f * a->preview[a->previewPos + 1]);
+    }
     double spent = double(SDL_GetPerformanceCounter() - start) / double(SDL_GetPerformanceFrequency());
     float load = float(spent / (frames / Rate)), seen = a->worst.load();
     while (load > seen && !a->worst.compare_exchange_weak(seen, load)) {}
@@ -106,6 +118,21 @@ public:
     // While playing, the view pages with the playhead until the cursor is used;
     // then it stays with the cursor until Select + A turns following back on.
     bool follow = false;
+    Audio* audio = nullptr;
+    std::string samplesRoot, projectDir;   // the browser's top folder; the open project's folder
+
+    // Instrument screen
+    enum InstField { IType, ISound, IRoot, IOneShot, IFilter, ICutoff, ISend };
+    int inst = 0, instTop = 0, instRow = 0;
+    bool instList = false;   // cursor on the slot list (left) or the settings (right)
+
+    // Sample browser, opened from the Instrument screen
+    struct Entry { std::string name, path; bool dir = false, wav = false; std::string meta; };
+    bool browsing = false;
+    std::string browseDir;
+    std::vector<Entry> entries;
+    int browseRow = 0, browseTop = 0;
+    std::string previewing;
 
     static constexpr int VisibleRows = 16, VisibleLanes = 3, LaneW = 16, GridX = 40, GridY = 72;
 
@@ -237,8 +264,238 @@ public:
         say("Pattern " + two(pat + 1) + " plays next");
     }
 
+    // ---- instrument screen ----
+    InstrumentSpec& spec() { return project.instruments[size_t(inst)]; }
+    std::vector<InstField> instFields() const {
+        if (project.instruments[size_t(inst)].isSynth()) return {IType, ISound, IFilter, ICutoff, ISend};
+        return {IType, ISound, IRoot, IOneShot, IFilter, ICutoff, ISend};
+    }
+    template <class F> void withAudioPaused(F f) {
+        if (device) SDL_LockAudioDevice(device);
+        f();
+        if (device) SDL_UnlockAudioDevice(device);
+    }
+    void sendEffects(int i) { const auto& fx = project.instruments[size_t(i)].fx; engine->push({Command::InstrumentEffects, i, fx.filter, fx.cutoff, fx.send}); }
+    void sendSynth(int i) { Command c{Command::SynthParameters, i}; c.patch = project.instruments[size_t(i)].synth; engine->push(c); }
+    int usedSteps(int i) const {
+        int n = 0;
+        for (const auto& pdata : project.patterns) for (const auto& r : pdata) for (const auto& t : r) for (const auto& c : t) n += c.note >= 0 && c.instrument == i;
+        return n;
+    }
+
+    // Switch the slot between sample, Braids and Plaits. A sample slot starts empty.
+    void setType(const std::string& type) {
+        InstrumentSpec& s = spec();
+        if (s.type == type) return;
+        s.type = type; s.path.clear(); s.demo = -1; s.oneShot = false; s.root = 60; s.edit = SampleEdit{};
+        s.synth = SynthPatch{};
+        s.synth.engine = type == "plaits" ? PlaitsEngine : BraidsEngine;
+        if (type == "plaits") s.synth.model = 0;
+        Sample fresh;
+        fresh.synth = type != "sample";
+        withAudioPaused([&] { engine->resetVoices(); engine->samples[size_t(inst)] = std::move(fresh); });
+        if (type != "sample") sendSynth(inst);
+    }
+
+    // B + A on the list: an empty sample slot, keeping its filter and send.
+    void emptySlot() {
+        InstrumentSpec& s = spec();
+        InstrumentFX fx = s.fx;
+        s = InstrumentSpec{};
+        s.fx = fx;
+        withAudioPaused([&] { engine->resetVoices(); engine->samples[size_t(inst)] = Sample{}; });
+    }
+
+    void editInstrument(InstField f, int dx, int dy) {
+        InstrumentSpec& s = spec();
+        int step = dx ? dx : -dy;   // +1 / -1 for cycling fields
+        switch (f) {
+        case IType: {
+            static const char* types[] = {"sample", "braids", "plaits"};
+            int t = s.type == "braids" ? 1 : s.type == "plaits" ? 2 : 0;
+            setType(types[(t + step + 3) % 3]);
+            break;
+        }
+        case ISound:
+            if (!s.isSynth()) break;
+            {
+                int count = s.synth.engine == PlaitsEngine ? PlaitsModels : SynthModels;
+                s.synth.model = std::clamp(s.synth.model + (dx ? dx : -dy * 10), 0, count - 1);
+                sendSynth(inst);
+            }
+            break;
+        case IRoot:
+            s.root = std::clamp(s.root + (dx ? dx : -dy * 12), 0, 127);
+            withAudioPaused([&] { engine->samples[size_t(inst)].root = s.root; });
+            break;
+        case IOneShot:
+            s.oneShot = !s.oneShot;
+            withAudioPaused([&] { engine->samples[size_t(inst)].oneShot = s.oneShot; });
+            break;
+        case IFilter: s.fx.filter = (s.fx.filter + step + 3) % 3; sendEffects(inst); break;
+        case ICutoff: s.fx.cutoff = std::clamp(s.fx.cutoff + (dx ? dx : -dy * 10), 0, 100); sendEffects(inst); break;
+        case ISend: s.fx.send = std::clamp(s.fx.send + (dx ? dx : -dy * 10), 0, 100); sendEffects(inst); break;
+        }
+    }
+
+    void hearInstrument() { engine->push({Command::Audition, lanes[size_t(lane)].track, 60, 100, inst}); }
+
+    void instrumentButton(Btn b, Input& in) {
+        if (browsing) { browserButton(b, in); return; }
+        int dx = b == Left ? -1 : b == Right ? 1 : 0, dy = b == Up ? -1 : b == Down ? 1 : 0;
+        auto fields = instFields();
+        instRow = std::clamp(instRow, 0, int(fields.size()) - 1);
+        if (dx || dy) {
+            if (in.held(A) && !instList) editInstrument(fields[size_t(instRow)], dx, dy);
+            else if (in.held(B)) { bUsed = true; if (dy) inst = std::clamp(inst + dy * 16, 0, Instruments - 1); }
+            else if (dx) instList = dx < 0;
+            else if (instList) inst = std::clamp(inst + dy, 0, Instruments - 1);
+            else instRow = std::clamp(instRow + dy, 0, int(fields.size()) - 1);
+            return;
+        }
+        switch (b) {
+        case A:
+            if (in.held(B)) { bUsed = true; emptySlot(); say("Instrument " + two(inst + 1) + " is empty"); break; }
+            if (instList) { instList = false; break; }
+            if (fields[size_t(instRow)] == ISound && !spec().isSynth()) openBrowser();
+            else if (fields[size_t(instRow)] == IOneShot) editInstrument(IOneShot, 1, 0);
+            break;
+        case X: hearInstrument(); break;
+        case L1: inst = std::max(0, inst - 1); break;
+        case R1: inst = std::min(Instruments - 1, inst + 1); break;
+        default: break;
+        }
+    }
+
+    // ---- sample browser ----
+    static bool isAudio(const std::string& ext) {
+        std::string e = ext;
+        for (auto& c : e) c = char(tolower(c));
+        return e == ".wav" || e == ".aif" || e == ".aiff" || e == ".flac" || e == ".mp3" || e == ".ogg";
+    }
+    // Duration from a WAV header, without reading the audio.
+    static std::string wavLength(const std::string& path) {
+        FILE* f = fopen(path.c_str(), "rb");
+        if (!f) return "";
+        unsigned char h[12];
+        std::string out;
+        if (fread(h, 1, 12, f) == 12 && !memcmp(h, "RIFF", 4) && !memcmp(h + 8, "WAVE", 4)) {
+            unsigned rate = 0, align = 0;
+            unsigned char c[8];
+            while (fread(c, 1, 8, f) == 8) {
+                unsigned size = unsigned(c[4] | c[5] << 8 | c[6] << 16 | unsigned(c[7]) << 24);
+                if (!memcmp(c, "fmt ", 4)) {
+                    unsigned char fmt[16];
+                    if (fread(fmt, 1, 16, f) != 16) break;
+                    rate = unsigned(fmt[4] | fmt[5] << 8 | fmt[6] << 16 | unsigned(fmt[7]) << 24);
+                    align = unsigned(fmt[12] | fmt[13] << 8);
+                    fseek(f, long(size) - 16 + (size & 1), SEEK_CUR);
+                } else if (!memcmp(c, "data", 4)) {
+                    if (rate && align) { char b[16]; snprintf(b, sizeof b, "%.2fs", double(size) / align / rate); out = b; }
+                    break;
+                } else fseek(f, long(size + (size & 1)), SEEK_CUR);
+            }
+        }
+        fclose(f);
+        return out;
+    }
+    void listFolder(const std::string& dir) {
+        namespace fs = std::filesystem;
+        browseDir = dir;
+        entries.clear();
+        std::error_code ec;
+        if (fs::path(dir) != fs::path(samplesRoot)) entries.push_back({"..", fs::path(dir).parent_path().string(), true, false, ""});
+        else if (!projectDir.empty() && fs::path(projectDir) != fs::path(samplesRoot) && fs::is_directory(projectDir, ec))
+            entries.push_back({"[ This project's folder ]", projectDir, true, false, ""});
+        std::vector<Entry> dirs, files;
+        for (const auto& e : fs::directory_iterator(dir, fs::directory_options::skip_permission_denied, ec)) {
+            std::string n = e.path().filename().string();
+            if (n.empty() || n[0] == '.') continue;
+            if (e.is_directory(ec)) dirs.push_back({n, e.path().string(), true, false, ""});
+            else if (isAudio(e.path().extension().string())) {
+                bool wav = e.path().extension() == ".wav" || e.path().extension() == ".WAV";
+                files.push_back({n, e.path().string(), false, wav, wav ? wavLength(e.path().string()) : "convert"});
+            }
+        }
+        auto byName = [](const Entry& a, const Entry& b) { return a.name < b.name; };
+        std::sort(dirs.begin(), dirs.end(), byName);
+        std::sort(files.begin(), files.end(), byName);
+        entries.insert(entries.end(), dirs.begin(), dirs.end());
+        entries.insert(entries.end(), files.begin(), files.end());
+        browseRow = browseTop = 0;
+    }
+    void openBrowser() {
+        namespace fs = std::filesystem;
+        std::error_code ec;
+        std::string start = browseDir;
+        if (start.empty() && !spec().path.empty() && fs::is_directory(fs::path(spec().path).parent_path(), ec)) start = fs::path(spec().path).parent_path().string();
+        if (start.empty() || !fs::is_directory(start, ec)) start = samplesRoot;
+        if (!fs::is_directory(start, ec)) { say("No samples folder: " + samplesRoot); return; }
+        browsing = true;
+        listFolder(start);
+        for (size_t i = 0; i < entries.size(); i++) if (entries[i].path == spec().path) browseRow = int(i);
+    }
+    void stopPreview() {
+        if (!audio) return;
+        withAudioPaused([&] { audio->preview.clear(); audio->previewPos = 0; });
+        previewing.clear();
+    }
+    void preview(const Entry& e) {
+        if (!audio || !e.wav) return;
+        Sample s;
+        std::string why;
+        if (!loadWav(e.path, s, why)) { say(why); return; }
+        withAudioPaused([&] { audio->preview = std::move(s.pcm); audio->previewPos = 0; });
+        previewing = e.name;
+    }
+    void loadIntoSlot(const Entry& e) {
+        Sample s;
+        std::string why;
+        if (!loadWav(e.path, s, why)) { say(why); return; }
+        InstrumentSpec& sp = spec();
+        sp.type = "sample"; sp.path = e.path; sp.demo = -1; sp.edit = SampleEdit{}; sp.synth = SynthPatch{};
+        s.root = sp.root;
+        s.oneShot = sp.oneShot;
+        withAudioPaused([&] { engine->resetVoices(); engine->samples[size_t(inst)] = std::move(s); });
+        stopPreview();
+        browsing = false;
+        say("Loaded " + e.name + " into " + two(inst + 1));
+    }
+    void browserButton(Btn b, Input& in) {
+        if (entries.empty() && b != B) return;
+        int n = int(entries.size());
+        if (b == Up || b == Down) {
+            int dy = b == Up ? -1 : 1;
+            if (in.held(B)) { bUsed = true; dy *= 16; }
+            browseRow = std::clamp(browseRow + dy, 0, std::max(0, n - 1));
+            return;
+        }
+        if (b == A && n) {
+            const Entry& e = entries[size_t(browseRow)];
+            if (e.dir) { std::string from = browseDir; listFolder(e.path); for (size_t i = 0; i < entries.size(); i++) if (entries[i].path == from) browseRow = int(i); }
+            else if (e.wav) loadIntoSlot(e);
+            else say("Only WAV for now: convert it on the Mac with tools/bundle-project.py");
+        } else if (b == X && n) {
+            const Entry& e = entries[size_t(browseRow)];
+            if (previewing == e.name) stopPreview(); else preview(e);
+        } else if (b == B && !in.held(Y)) {
+            namespace fs = std::filesystem;
+            if (fs::path(browseDir) == fs::path(samplesRoot)) { stopPreview(); browsing = false; return; }
+            std::string from = browseDir;
+            listFolder(fs::path(browseDir).parent_path().string());
+            for (size_t i = 0; i < entries.size(); i++) if (entries[i].path == from) browseRow = int(i);
+        }
+    }
+
     // ---- input ----
     void navigate(Btn b) {
+        Screen before = screen;
+        navigateTo(b);
+        if (before != screen && browsing) { stopPreview(); browsing = false; }
+        // Arriving from Pattern opens the instrument under the cursor.
+        if (before == ScrPattern && screen == ScrInstrument && cell().instrument >= 0) inst = cell().instrument;
+    }
+    void navigateTo(Btn b) {
         // Song - Pattern - Instrument - Sound along the main row; Project above Pattern, Mixer below.
         if (screen == ScrProject) { if (b == Down) screen = ScrPattern; return; }
         if (screen == ScrMixer) { if (b == Up) screen = ScrPattern; return; }
@@ -263,6 +520,7 @@ public:
                 continue;
             }
             if (screen == ScrPattern) patternButton(b, in);
+            else if (screen == ScrInstrument) instrumentButton(b, in);
         }
         for (Btn b : in.released()) {
             if (b == Select) { if (!selectUsed && !menuOpen) helpOpen = !helpOpen; selectUsed = false; }
@@ -483,6 +741,98 @@ public:
         else drawHints(d, {{"A+\x03\x01", "\x0b""1"}, {"A+\x04\x05", "\x0b""10"}, {"B+A", "clear"}, {"X", "hear"}, {"Y", "block"}, {"SEL", "help"}});
     }
 
+    static std::string badge(const InstrumentSpec& s) { return s.type == "plaits" ? "P" : s.type == "braids" ? "B" : (s.path.empty() && s.demo < 0) ? " " : "S"; }
+
+    void drawInstrument(Draw& d) {
+        if (browsing) { drawBrowser(d); return; }
+        const int top = CellH * 2 + 6, rows = 18, listW = 20 * CellW;
+        instTop = std::clamp(instTop, std::max(0, inst - rows + 1), inst);
+        for (int i = 0; i < rows && instTop + i < Instruments; i++) {
+            int n = instTop + i, y = top + i * CellH;
+            const InstrumentSpec& s = project.instruments[size_t(n)];
+            if (n == inst) d.fill(0, y, listW, CellH, instList ? pal::amber : pal::select);
+            ui::Colour fg = n == inst && instList ? pal::bg : pal::text;
+            d.textAt(4, y, two(n + 1), n == inst && instList ? pal::bg : pal::faint);
+            std::string b = badge(s);
+            ui::Colour bc = b == "P" ? ui::Colour{201, 178, 255} : b == "B" ? pal::gold : pal::green;
+            d.textAt(4 + 3 * CellW, y, b, n == inst && instList ? pal::bg : bc);
+            std::string nm = (s.path.empty() && s.demo < 0 && !s.isSynth()) ? "Empty" : instrumentName(n);
+            d.textAt(4 + 5 * CellW, y, fit(nm, 14), s.path.empty() && s.demo < 0 && !s.isSynth() ? (n == inst && instList ? pal::bg : pal::faint) : fg);
+        }
+        d.fill(listW + 4, top, 1, rows * CellH, pal::line);
+
+        const int x = listW + 16, valX = x + 11 * CellW, valW = (ScreenW - valX) / CellW - 1;
+        const InstrumentSpec& s = spec();
+        d.textAt(x, top, fit(two(inst + 1) + " \x06 " + instrumentName(inst), 31), pal::amber);
+        auto fields = instFields();
+        instRow = std::clamp(instRow, 0, int(fields.size()) - 1);
+        int y = top + CellH * 2;
+        std::string help;
+        for (size_t i = 0; i < fields.size(); i++) {
+            std::string label, value;
+            switch (fields[i]) {
+            case IType: label = "TYPE"; value = s.type == "plaits" ? "PLAITS" : s.type == "braids" ? "BRAIDS" : "SAMPLE"; help = "Sample, Braids or Plaits \x06 A+\x03\x01 changes"; break;
+            case ISound:
+                if (s.isSynth()) { label = "MODEL"; value = std::to_string(s.synth.model + 1) + " " + plain(s.synth.engine == PlaitsEngine ? plaitsModelNames[s.synth.model] : synthModelNames[s.synth.model]); help = "A+\x03\x01 one model, A+\x04\x05 ten"; }
+                else { label = "SAMPLE"; value = s.path.empty() ? (s.demo >= 0 ? instrumentName(inst) : "none") : s.path.substr(s.path.find_last_of('/') + 1); help = "A browses " + samplesRoot; }
+                break;
+            case IRoot: label = "ROOT"; value = noteName(s.root); help = "Plays at original speed on " + noteName(s.root); break;
+            case IOneShot: label = "ONE-SHOT"; value = s.oneShot ? "ON" : "OFF"; help = s.oneShot ? "Plays to the end, ignoring note release" : "Fades out when the note is released"; break;
+            case IFilter: label = "FILTER"; value = s.fx.filter == 1 ? "LOW-PASS" : s.fx.filter == 2 ? "HIGH-PASS" : "OFF"; help = "Off, low-pass or high-pass"; break;
+            case ICutoff: {
+                label = "CUTOFF";
+                double hz = cutoffHz(s.fx.cutoff);
+                char b[32];
+                if (hz >= 1000) snprintf(b, sizeof b, "%d  %.1f kHz", s.fx.cutoff, hz / 1000); else snprintf(b, sizeof b, "%d  %d Hz", s.fx.cutoff, int(hz));
+                value = b; help = "A+\x03\x01 by 1, A+\x04\x05 by 10";
+                break;
+            }
+            case ISend: label = "DELAY SEND"; value = std::to_string(s.fx.send); help = "How much goes to the shared delay"; break;
+            }
+            if (fields[i] == IFilter) y += 8;
+            d.textAt(x, y, label, pal::dim);
+            value = fit(value, size_t(valW));
+            while (!value.empty() && value.back() == ' ') value.pop_back();
+            bool cur = !instList && int(i) == instRow;
+            if (cur) d.textOn(valX, y, value, pal::bg, pal::amber); else d.textAt(valX, y, value, pal::text);
+            if (int(i) == instRow) helpText = help;
+            y += CellH + 4;
+        }
+        int used = usedSteps(inst);
+        d.textAt(x, top + 16 * CellH, used ? "Used on " + std::to_string(used) + (used == 1 ? " step" : " steps") : "Not used in any pattern", pal::faint);
+
+        drawInfo(d, instList ? "INSTRUMENT " + two(inst + 1) + " \x06 " + instrumentName(inst) : helpText);
+        if (instList) drawHints(d, {{"\x04\x05", "choose"}, {"\x01", "settings"}, {"X", "hear"}, {"B+A", "empty it"}, {"SEL", "help"}});
+        else drawHints(d, {{"A+\x03\x01", "change"}, {"A", fields[size_t(instRow)] == ISound && !s.isSynth() ? "browse" : "toggle"}, {"X", "hear"}, {"L1/R1", "instrument"}, {"\x03", "list"}});
+    }
+    std::string helpText;
+
+    void drawBrowser(Draw& d) {
+        namespace fs = std::filesystem;
+        const int top = CellH * 2;
+        d.fill(0, top, ScreenW, 22, pal::panel);
+        std::string where = browseDir;
+        if (where.rfind(samplesRoot, 0) == 0) where = "samples" + where.substr(samplesRoot.size());
+        d.textAt(6, top + 2, fit(where, 38), pal::text);
+        std::string count = std::to_string(entries.size()) + " ITEMS";
+        d.textAt(ScreenW - 6 - int(count.size()) * CellW, top + 2, count, pal::dim);
+        const int listY = top + 28, rows = 18;
+        browseTop = std::clamp(browseTop, std::max(0, browseRow - rows + 1), browseRow);
+        for (int i = 0; i < rows && browseTop + i < int(entries.size()); i++) {
+            const Entry& e = entries[size_t(browseTop + i)];
+            int y = listY + i * CellH;
+            bool cur = browseTop + i == browseRow;
+            if (cur) d.fill(0, y, ScreenW, CellH, pal::amber);
+            ui::Colour fg = cur ? pal::bg : e.dir ? pal::blue : e.wav ? pal::text : pal::faint;
+            d.textAt(6, y, e.dir ? "\x01" : (previewing == e.name ? "\x07" : " "), cur ? pal::bg : pal::green);
+            d.textAt(6 + 2 * CellW, y, fit(e.name, 40), fg);
+            d.textAt(ScreenW - 6 - int(e.meta.size()) * CellW, y, e.meta, cur ? pal::bg : pal::dim);
+        }
+        if (entries.empty()) d.textAt(6, listY, "No folders or WAV files here.", pal::dim);
+        drawInfo(d, previewing.empty() ? "Choosing a sample for instrument " + two(inst + 1) : "\x07 Previewing " + previewing);
+        drawHints(d, {{"X", "preview"}, {"A", "open / use"}, {"B", "up a folder"}, {"B+\x04\x05", "page"}});
+    }
+
     void drawPlaceholder(Draw& d, const char* title, const char* what) {
         d.textAt(40, 150, title, pal::amber);
         d.textAt(40, 186, what, pal::soft);
@@ -525,12 +875,12 @@ public:
     }
 
     void draw(Draw& d) {
-        int inst = std::max(0, cell().instrument);
-        drawChrome(d, project.instruments[size_t(inst)].isSynth());
+        int shown = screen == ScrInstrument ? inst : std::max(0, cell().instrument);
+        drawChrome(d, project.instruments[size_t(shown)].isSynth());
         switch (screen) {
         case ScrPattern: drawPattern(d); break;
         case ScrSong: drawPlaceholder(d, "SONG", "The order of patterns, up to 128 entries."); break;
-        case ScrInstrument: drawPlaceholder(d, "INSTRUMENT", "48 slots: sample, synth, root, filter, send."); break;
+        case ScrInstrument: drawInstrument(d); break;
         case ScrSound: drawPlaceholder(d, "SYNTH / SAMPLE", "Synth sound, or trim and chop a sample."); break;
         case ScrMixer: drawPlaceholder(d, "MIXER", "16 tracks: level, pan, mute, solo."); break;
         case ScrProject: drawPlaceholder(d, "PROJECT", "Tempo, swing, delay, files."); break;
@@ -593,6 +943,17 @@ int main(int argc, char** argv) {
     if (budgetName == "rg40xxv") engine->budget = rg40xxvBudget();
     applyProject(*engine, project, std::move(samples));
     App app(std::move(project), name, std::move(engine));
+    {
+        // The browser's top folder: --samples, else /userdata/samples on the handheld,
+        // else ~/Music/SAMPLES_TO_GO on a Mac, else the project's folder.
+        std::error_code ec;
+        std::string home = getenv("HOME") ? getenv("HOME") : "";
+        for (const std::string& c : {sampleFolders.empty() ? std::string() : sampleFolders[0], std::string("/userdata/samples"), home + "/Music/SAMPLES_TO_GO"})
+            if (!c.empty() && fs::is_directory(c, ec)) { app.samplesRoot = fs::canonical(c, ec).string(); break; }
+        if (!path.empty()) app.projectDir = fs::absolute(fs::path(path).parent_path(), ec).lexically_normal().string();
+        if (app.samplesRoot.empty()) app.samplesRoot = app.projectDir.empty() ? fs::current_path(ec).string() : app.projectDir;
+        printf("Samples folder: %s\n", app.samplesRoot.c_str());
+    }
     if (!missing.empty()) app.say(std::to_string(missing.size()) + " sample(s) missing; see the log");
 
     std::signal(SIGINT, onSignal);
@@ -603,6 +964,7 @@ int main(int argc, char** argv) {
 
     Audio audio;
     audio.engine = app.engine.get();
+    app.audio = &audio;
     SDL_AudioSpec want{}, have{};
     want.freq = int(Rate); want.format = AUDIO_F32SYS; want.channels = 2; want.samples = 256;
     want.callback = audioCallback; want.userdata = &audio;
