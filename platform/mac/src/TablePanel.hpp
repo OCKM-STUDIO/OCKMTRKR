@@ -23,14 +23,18 @@ static int tableValueFrom(int fx,NSString* text){if(!fx)return 0;const int v=tex
         [(NSPopUpButton*)c[2] selectItemAtIndex:row.fx1];[(NSTextField*)c[3] setStringValue:tableValueText(row.fx1,row.value1)];
         [(NSPopUpButton*)c[4] selectItemAtIndex:row.fx2];[(NSTextField*)c[5] setStringValue:tableValueText(row.fx2,row.value2)];
         [(NSTextField*)c[3] setEnabled:row.fx1!=0];[(NSTextField*)c[5] setEnabled:row.fx2!=0];
-        tableRowLabels[r].stringValue=[NSString stringWithFormat:@"%@%02d",r==t.loop?@"↻ ":@"",r+1];tableRowLabels[r].textColor=used?ink():[NSColor tertiaryLabelColor];
+        tableRowLabels[r].stringValue=[NSString stringWithFormat:@"%@%02d",r==t.loop?@"↻ ":@"",r+1];tableRowLabels[r].textColor=ink();
+        // Rows past Length are hidden, and kept for when it's longer again.
+        tableRowLabels[r].hidden=!used;for(NSView* v in c)v.hidden=!used;
     }
 }
 -(void)tableInstrumentChanged:(id)sender {selectedInstrument=(int)tableInstrument.indexOfSelectedItem;[self syncControls];}
 -(void)tableChanged:(id)sender {
     InstrumentTable& t=instrumentTables[selectedInstrument];
-    t.on=tableOn.state==NSControlStateValueOn;t.speed=(int)tableSpeed.indexOfSelectedItem;t.length=(int)tableLength.indexOfSelectedItem+1;t.loop=(int)tableLoop.indexOfSelectedItem-1;
-    for(int r=0;r<TableRows;r++){
+    t.on=tableOn.state==NSControlStateValueOn;t.speed=(int)tableSpeed.indexOfSelectedItem;t.loop=std::min((int)tableLoop.indexOfSelectedItem-1,(int)tableLength.indexOfSelectedItem);
+    const int shown=t.length;   // the rows on screen; hidden ones keep what they had
+    t.length=(int)tableLength.indexOfSelectedItem+1;
+    for(int r=0;r<shown;r++){
         NSArray* c=tableCells[r];TableRow& row=t.rows[r];
         row.transpose=std::clamp((int)[(NSTextField*)c[0] intValue],-MaxTableTranspose,MaxTableTranspose);row.volume=std::clamp((int)[(NSTextField*)c[1] intValue],0,100);
         const int f1=(int)[(NSPopUpButton*)c[2] indexOfSelectedItem],f2=(int)[(NSPopUpButton*)c[4] indexOfSelectedItem];

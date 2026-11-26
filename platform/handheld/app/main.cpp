@@ -102,7 +102,12 @@ const char* modelName(int engine, int model) {
 }
 std::string upper(std::string s) { for (auto& c : s) c = char(toupper(static_cast<unsigned char>(c))); return s; }
 
-enum Screen { ScrSong, ScrPattern, ScrInstrument, ScrSound, ScrMixer, ScrProject, ScrLive, ScrTable };   // the table is opened from the Instrument screen
+// The tabs are Song, Pattern, Instrument, Mixer, Project and Live. The sound editor (sample or
+// synth) and the table are opened from the Instrument screen and belong to its tab.
+enum Screen { ScrSong, ScrPattern, ScrInstrument, ScrSound, ScrMixer, ScrProject, ScrLive, ScrTable };
+constexpr Screen TabOrder[] = {ScrSong, ScrPattern, ScrInstrument, ScrMixer, ScrProject, ScrLive};
+constexpr int Tabs = 6;
+inline Screen tabOf(Screen s) { return s == ScrSound || s == ScrTable ? ScrInstrument : s; }
 
 struct Audio {
     Engine* engine = nullptr;
@@ -609,7 +614,11 @@ public:
             if (in.held(Y)) { copyInstrument(); break; }
             if (in.held(B)) { bUsed = true; emptySlot(); say("Instrument " + two(inst + 1) + " is empty"); break; }
             if (instList) { openChooser(); break; }
-            if (fields[size_t(instRow)] == ISound) { if (spec().isSynth()) { screen = ScrSound; synthRow = 0; } else openBrowser(); }
+            if (fields[size_t(instRow)] == ISound) {
+                if (spec().isSynth()) { screen = ScrSound; synthRow = 0; }
+                else if (!spec().path.empty() || spec().demo >= 0) { screen = ScrSound; sampleRow = RChops; }   // the sample editor
+                else openBrowser();
+            }
             else if (fields[size_t(instRow)] == ITable) { screen = ScrTable; aUsed = true; }
             else if (fields[size_t(instRow)] == IOneShot || fields[size_t(instRow)] == IKeys) editInstrument(fields[size_t(instRow)], 1, 0);
             else if (fields[size_t(instRow)] == ILevel) { matchLevel(inst); say("Level matched: " + std::string(spec().fx.level > 0 ? "+" : "") + std::to_string(spec().fx.level) + " dB"); }
@@ -1380,7 +1389,7 @@ public:
         const int cols = tableRow < 0 ? 4 : TableCols;
         if ((dx || dy) && in.held(A)) { aUsed = true; editTable(t, dx, dy); sendEffects(inst); return; }
         if (dx || dy) {
-            if (dy) { tableRow = std::clamp(tableRow + dy, -1, TableRows - 1); if (tableRow < 0) tableCol = std::min(tableCol, 3); }
+            if (dy) { tableRow = std::clamp(tableRow + dy, -1, t.length - 1); if (tableRow < 0) tableCol = std::min(tableCol, 3); }   // only the rows it uses
             else tableCol = (tableCol + dx + cols) % cols;
             return;
         }
@@ -1400,7 +1409,7 @@ public:
             switch (tableCol) {
             case 0: t.on = !t.on; break;
             case 1: t.speed = std::clamp(t.speed + (dx ? dx : -dy), 0, TableSpeeds - 1); break;
-            case 2: t.length = std::clamp(t.length + (dx ? dx : -dy * 4), 1, TableRows); if (t.loop >= t.length) t.loop = t.length - 1; break;
+            case 2: t.length = std::clamp(t.length + (dx ? dx : -dy * 4), 1, TableRows); if (t.loop >= t.length) t.loop = t.length - 1; break;   // rows past it are hidden, kept
             case 3: t.loop = std::clamp(t.loop + (dx ? dx : -dy * 4), -1, t.length - 1); break;
             }
             return;
@@ -1439,6 +1448,7 @@ public:
     }
     void drawTable(Draw& d) {
         const InstrumentTable& t = spec().table;
+        tableRow = std::min(tableRow, t.length - 1);   // another instrument's table may be shorter
         const int top = CellH * 2 + 6;
         d.textAt(16, top, fit(two(inst + 1) + " \x06 " + instrumentName(inst) + " \x06 TABLE", 50), pal::amber);
         // The settings line.
@@ -1456,12 +1466,12 @@ public:
         d.textAt(16, gy, "ROW", pal::faint);
         const char* heads[] = {"TSP", "VOL", "FX", "VAL", "FX", "VAL"};
         for (int c = 0; c < TableCols; c++) d.textAt(colX[c], gy, heads[c], pal::faint);
-        for (int r = 0; r < TableRows; r++) {
+        // Only the rows it uses: rows past LENGTH are hidden, and kept for when it's longer again.
+        for (int r = 0; r < t.length; r++) {
             const TableRow& row = t.rows[size_t(r)];
             const int y = gy + CellH + 2 + r * (CellH - 1);
-            const bool used = r < t.length;
-            const ui::Colour fg = !t.on || !used ? pal::faint : pal::text;
-            d.textAt(16, y, (r == t.loop ? ">" : " ") + two(r + 1), r == t.loop && used ? pal::amber : pal::dim);
+            const ui::Colour fg = !t.on ? pal::faint : pal::text;
+            d.textAt(16, y, (r == t.loop ? ">" : " ") + two(r + 1), r == t.loop ? pal::amber : pal::dim);
             const std::string cells[] = {signedTwo(row.transpose), three(row.volume), std::string(1, row.fx1 ? effectLetter(row.fx1) : '-'), tableValue(row.fx1, row.value1),
                                          std::string(1, row.fx2 ? effectLetter(row.fx2) : '-'), tableValue(row.fx2, row.value2)};
             for (int c = 0; c < TableCols; c++) {
@@ -1469,6 +1479,7 @@ public:
                 if (cur) d.textOn(colX[c], y, cells[c], pal::bg, pal::amber); else d.textAt(colX[c], y, cells[c], fg);
             }
         }
+        if (t.length < TableRows) d.textAt(16, gy + CellH + 6 + t.length * (CellH - 1), "+ LENGTH adds rows", pal::faint);
         std::string help;
         if (tableRow < 0) {
             const char* h[] = {"A turns the table on or off", "How fast it moves through its rows, in time with the tempo", "How many rows it uses", "Where it goes back to after its last row; OFF stays on the last row"};
@@ -1751,10 +1762,11 @@ public:
     void navigateTo(Btn b) {
         // SELECT+◀▶ steps through the tabs in the order they're shown. SELECT+▲▼ are shortcuts:
         // Project above Pattern, the Mixer below it, and Live below the Mixer.
-        if (screen == ScrTable) screen = ScrInstrument;   // the table belongs to the Instrument tab
+        screen = tabOf(screen);   // from the sound editor or the table, as from the Instrument screen
         if (b == Left || b == Right) {
-            const int n = int(ScrLive) + 1;
-            screen = static_cast<Screen>(std::clamp(int(screen) + (b == Right ? 1 : -1), 0, n - 1));
+            int at = 0;
+            for (int i = 0; i < Tabs; i++) if (TabOrder[i] == screen) at = i;
+            screen = TabOrder[std::clamp(at + (b == Right ? 1 : -1), 0, Tabs - 1)];
             return;
         }
         if (screen == ScrProject) { if (b == Down) screen = ScrPattern; return; }
@@ -1851,7 +1863,6 @@ public:
             if (presetOpen) { closePresets(true); return; }
             stopHeld(); stopPlaying(); if (editPending) applyEdit();
             screen = ScrInstrument;
-            instList = true;
         }
     }
 
@@ -2177,10 +2188,11 @@ public:
         right -= int(bpm.size() + 1) * CellW;
         d.textAt(right - int(state.size()) * CellW, 0, state, engine->playing ? pal::green : pal::dim);
 
-        const char* tabs[] = {"SONG", "PATTERN", "INSTR", soundIsSynth ? "SYNTH" : "SAMPLE", "MIXER", "PROJECT", "LIVE"};
-        int w = ScreenW / 7;
-        for (int i = 0; i < 7; i++) {
-            bool on = i == int(screen == ScrTable ? ScrInstrument : screen);
+        (void)soundIsSynth;
+        const char* tabs[] = {"SONG", "PATTERN", "INSTR", "MIXER", "PROJECT", "LIVE"};
+        int w = ScreenW / Tabs;
+        for (int i = 0; i < Tabs; i++) {
+            bool on = TabOrder[i] == tabOf(screen);
             d.fill(i * w, CellH, w, CellH, on ? pal::amber : pal::bg);
             if (!on) d.fill(i * w, CellH * 2 - 2, w, 2, pal::line);
             std::string t = tabs[i];
@@ -2345,7 +2357,7 @@ public:
             case IType: label = "TYPE"; value = s.isSynth() ? upper(engineTitle(s.synth.engine)) : "SAMPLE"; help = "Sample, Braids, Plaits or Rings \x06 A+\x03\x01 changes"; break;
             case ISound:
                 if (s.isSynth()) { label = "MODEL"; value = std::to_string(s.synth.model + 1) + " " + plain(modelName(s.synth.engine, s.synth.model)); help = "A+\x03\x01 one model, A+\x04\x05 ten"; }
-                else { label = "SAMPLE"; value = s.path.empty() ? (s.demo >= 0 ? instrumentName(inst) : "none") : s.path.substr(s.path.find_last_of('/') + 1); help = "A browses " + samplesRoot; }
+                else { label = "SAMPLE"; value = s.path.empty() ? (s.demo >= 0 ? instrumentName(inst) : "none") : s.path.substr(s.path.find_last_of('/') + 1); help = s.path.empty() && s.demo < 0 ? "A browses " + samplesRoot : "A edits it: chops, trim, tempo \x06 another sample: A on the list"; }
                 break;
             case ILevel: label = "LEVEL"; value = (s.fx.level > 0 ? "+" : "") + std::to_string(s.fx.level) + " dB" + (levelMatched[size_t(inst)] ? " \x06 MATCHED" : ""); help = "Its loudness \x06 A matches it to the others \x06 A+\x04\x05 6 dB"; break;
             case ITable: {
@@ -2401,7 +2413,7 @@ public:
 
         drawInfo(d, instList ? "INSTRUMENT " + two(inst + 1) + " \x06 " + instrumentName(inst) : helpText);
         if (instList) drawHints(d, {{"\x04\x05", "choose"}, {"A", "sound"}, {"\x01", "settings"}, {"X", "hear"}, {"B+A", "empty"}});
-        else drawHints(d, {{"A+\x03\x01", "change"}, {"A", fields[size_t(instRow)] == ISound ? (s.isSynth() ? "edit" : "browse") : fields[size_t(instRow)] == ITable ? "edit" : fields[size_t(instRow)] == IRoot ? "detect" : fields[size_t(instRow)] == ILevel ? "match" : "toggle"}, {"X", "hear"}, {"L1/R1", "instrument"}, {"\x03", "list"}});
+        else drawHints(d, {{"A+\x03\x01", "change"}, {"A", fields[size_t(instRow)] == ISound ? (s.isSynth() || !s.path.empty() || s.demo >= 0 ? "edit" : "browse") : fields[size_t(instRow)] == ITable ? "edit" : fields[size_t(instRow)] == IRoot ? "detect" : fields[size_t(instRow)] == ILevel ? "match" : "toggle"}, {"X", "hear"}, {"L1/R1", "instrument"}, {"\x03", "list"}});
     }
     std::string helpText;
 

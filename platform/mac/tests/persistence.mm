@@ -189,6 +189,8 @@ int main(){@autoreleasepool {
      [(NSTextField*)t->tableCells[1][0] setStringValue:@"+7"];[(NSPopUpButton*)t->tableCells[1][2] selectItemAtIndex:Pitch];[t tableChanged:nil];
      assert(t->instrumentTables[2].on&&t->instrumentTables[2].length==3&&t->instrumentTables[2].loop==-1&&t->instrumentTables[2].rows[1].transpose==7&&t->instrumentTables[2].rows[1].fx1==Pitch&&t->instrumentTables[2].rows[1].value1==PitchCentre);
      [(NSTextField*)t->tableCells[1][3] setStringValue:@"-5"];[t tableChanged:nil];assert(t->instrumentTables[2].rows[1].value1==PitchCentre-5);
+     assert(!((NSView*)t->tableCells[2][0]).hidden&&((NSView*)t->tableCells[3][0]).hidden&&t->tableRowLabels[3].hidden);   // Length 3: rows 04-16 hidden
+     t->instrumentTables[2].rows[5].transpose=5;[t->tableLength selectItemAtIndex:2];[t tableChanged:nil];assert(t->instrumentTables[2].rows[5].transpose==5);   // and kept
      assert([[(NSTextField*)t->tableCells[1][3] stringValue] isEqual:@"-5"]);
      NSDictionary* saved=[t project];TrackerView* u=[[TrackerView alloc]initWithFrame:NSMakeRect(0,0,1000,800)];u->recoveryURL=t->recoveryURL;assert([u restoreProject:saved]);assert(u->instrumentTables[2]==t->instrumentTables[2]);
      [t->tableWindow orderOut:nil];[t shutdown];[u shutdown];puts("PASS: the Table window edits a table, shows K in semitones, and it saves and loads");}
