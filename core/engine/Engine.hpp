@@ -5,10 +5,10 @@
 #include <cmath>
 #include <cstdint>
 #include <vector>
-#include "AudioEffects.hpp"
-#include "SampleEditing.hpp"
-#include "BraidsSynth.hpp"
-#include "PlaitsSynth.hpp"
+#include "engine/AudioEffects.hpp"
+#include "engine/SampleEditing.hpp"
+#include "synth/BraidsSynth.hpp"
+#include "synth/PlaitsSynth.hpp"
 #include <memory>
 
 namespace tracker {

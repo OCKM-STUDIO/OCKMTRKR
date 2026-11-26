@@ -6,7 +6,7 @@
 #include <cstring>
 #include <new>
 #include "braids/macro_oscillator.h"
-#include "PlaitsSynth.hpp"
+#include "synth/PlaitsSynth.hpp"
 
 namespace tracker {
 // Stable model numbers are the upstream Braids enum, excluding its hidden Easter egg.
