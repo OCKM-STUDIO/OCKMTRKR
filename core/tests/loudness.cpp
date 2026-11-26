@@ -27,7 +27,7 @@ int main() {
         e.push({Command::Volume, 100}); e.push({Command::InstrumentLevel, 0, level}); e.push({Command::On, 0, 60, 127, 0});
         std::vector<float> out(24000 * 2); e.render(out.data(), 24000);
         for (auto& x : out) x = float(std::atanh(std::clamp(double(x), -.999999, .999999)));
-        return gatedLoudness(out);
+        return perceivedLoudness(out);
     };
     const auto loudTone = tone(1, .5f), quietTone = tone(1, .1f);
     Sample a, b; a.pcm = loudTone; b.pcm = quietTone;
@@ -36,6 +36,12 @@ int main() {
     assert(std::fabs(play(loudTone, la) - play(quietTone, lb)) < 1.0);
     assert(std::fabs(play(loudTone, la) - MatchTarget) < 1.0);
     printf("PASS: matched samples play at the same loudness\n");
+
+    // K-weighting: a 55 Hz bass counts as quieter than its raw level; a 4 kHz tone as louder.
+    {std::vector<float> low(48000 * 2), high(48000 * 2);
+     for (size_t i = 0; i < 48000; i++) { low[i * 2] = low[i * 2 + 1] = .5f * float(std::sin(2 * M_PI * 55 * i / 48000.0)); high[i * 2] = high[i * 2 + 1] = .5f * float(std::sin(2 * M_PI * 4000 * i / 48000.0)); }
+     assert(perceivedLoudness(low) < gatedLoudness(low) - 1 && perceivedLoudness(high) > gatedLoudness(high) + 3);}
+    printf("PASS: K-weighting counts deep bass less and presence more\n");
 
     // Synth presets measure as sound, and matching brings them within a few dB of the target.
     for (int engine : {PlaitsEngine, BraidsEngine, RingsEngine}) {

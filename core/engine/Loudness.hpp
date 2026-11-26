@@ -1,6 +1,8 @@
 #pragma once
-// How loud a sound is while it sounds, for matching instrument levels: the RMS of its
-// 10 ms blocks within 20 dB of the loudest, so silence, gaps and tails don't count.
+// How loud a sound is while it sounds, for matching instrument levels: K-weighted (as in
+// ITU-R BS.1770, the basis of LUFS, so a deep bass counts as quieter than its raw level, as
+// ears hear it), then the RMS of its 10 ms blocks within 20 dB of the loudest, so silence,
+// gaps and tails don't count.
 // A sample or a synth preset loaded into a slot gets the LEVEL that brings this to
 // MatchTarget, so new sounds start out roughly even.
 #include <algorithm>
@@ -11,7 +13,7 @@
 
 namespace tracker {
 
-constexpr double MatchTarget = -15;       // dB, gated RMS at velocity 127 and LEVEL 0: the middle of real samples and presets
+constexpr double MatchTarget = -15;       // dB, K-weighted gated RMS at velocity 127 and LEVEL 0: the middle of real samples and presets
 constexpr int MinLevel = -24, MaxLevel = 12;
 
 // Gated loudness of stereo interleaved 48 kHz audio, in dB; -100 for silence.
@@ -32,6 +34,28 @@ inline double gatedLoudness(const std::vector<float>& stereo, size_t maxFrames =
     return 10 * std::log10(sum / counted);
 }
 
+// K-weighting at 48 kHz (ITU-R BS.1770): a high shelf (+4 dB above about 1.5 kHz), then a
+// high-pass that counts the deepest lows less.
+inline std::vector<float> kWeighted(const std::vector<float>& stereo, size_t maxFrames = 48000 * 4) {
+    static const double b1[3] = {1.53512485958697, -2.69169618940638, 1.19839281085285}, a1[3] = {1, -1.69065929318241, 0.73248077421585};
+    static const double b2[3] = {1.0, -2.0, 1.0}, a2[3] = {1, -1.99004745483398, 0.99007225036621};
+    const size_t frames = std::min(stereo.size() / 2, maxFrames);
+    std::vector<float> out(frames * 2);
+    for (int ch = 0; ch < 2; ch++) {
+        double x1 = 0, x2 = 0, y1 = 0, y2 = 0, w1 = 0, w2 = 0;
+        for (size_t i = 0; i < frames; i++) {
+            const double x = stereo[i * 2 + size_t(ch)];
+            const double y = b1[0] * x + b1[1] * x1 + b1[2] * x2 - a1[1] * y1 - a1[2] * y2;
+            x2 = x1; x1 = x;
+            const double z = b2[0] * y + b2[1] * y1 + b2[2] * y2 - a2[1] * w1 - a2[2] * w2;
+            y2 = y1; y1 = y; w2 = w1; w1 = z;
+            out[i * 2 + size_t(ch)] = float(z);
+        }
+    }
+    return out;
+}
+inline double perceivedLoudness(const std::vector<float>& stereo) { return gatedLoudness(kWeighted(stereo)); }
+
 // The LEVEL (whole dB) that brings a sound of this loudness to the target.
 inline int matchedLevel(double loudness) {
     if (loudness <= -90) return 0;
@@ -39,7 +63,7 @@ inline int matchedLevel(double loudness) {
 }
 
 // A sample's loudness as it plays (its rendered audio, edits included).
-inline double sampleLoudness(const Sample& s) { return s.synth ? -100 : gatedLoudness(s.pcm); }
+inline double sampleLoudness(const Sample& s) { return s.synth ? -100 : perceivedLoudness(s.pcm); }
 
 // A synth patch's loudness on `note`: held half a second, released, through a clean engine.
 inline double synthLoudness(const SynthPatch& patch, int note) {
@@ -58,7 +82,7 @@ inline double synthLoudness(const SynthPatch& patch, int note) {
     }
     // The engine's master stage is tanh(x): undo it, so a loud patch isn't under-measured.
     for (auto& x : out) x = float(std::atanh(std::clamp(double(x), -.999999, .999999)));
-    return gatedLoudness(out);
+    return perceivedLoudness(out);
 }
 
 } // namespace tracker

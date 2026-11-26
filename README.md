@@ -131,7 +131,7 @@ Select **FX** and press **P**, **O**, **C**, **L**, **H**, **D**, **T**, **B** o
 
 ### Instrument level and matching
 
-Every instrument has a **Level** (−24 to +12 dB, in **Effects… ⌘E** on the Mac, the LEVEL row on the handheld) applied to every note it plays. When a sample or a synth preset is loaded, its level is **matched**: TRKR measures how loud it is while it sounds (silence and tails don't count) and sets the level that brings it to a common loudness, so new sounds start out even. **Match** (A on LEVEL on the handheld) does it again; set it by hand to taste. Previews play at the matched level, so what you hear while choosing is what a step plays (at velocity 100). The track mixer and the master volume then balance the whole arrangement.
+Every instrument has a **Level** (−24 to +12 dB, in **Effects… ⌘E** on the Mac, the LEVEL row on the handheld) applied to every note it plays. When a sample or a synth preset is loaded, its level is **matched**: TRKR measures how loud it sounds while it plays (K-weighted, as loudness meters do, so a deep bass gets the lift ears need; silence and tails don't count) and sets the level that brings it to a common loudness, so new sounds start out even. **Match** (A on LEVEL on the handheld) does it again; set it by hand to taste. Previews play at the matched level, so what you hear while choosing is what a step plays (at velocity 100). The track mixer and the master volume then balance the whole arrangement.
 
 ### Notes are real pitches
 

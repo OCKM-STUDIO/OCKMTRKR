@@ -1268,7 +1268,7 @@ public:
         Sample s;
         std::string why;
         if (!loadWav(e.path, s, why)) { say(why); return; }
-        const float level = std::pow(10.f, matchedLevel(gatedLoudness(s.pcm)) / 20.f);   // as it will be once loaded
+        const float level = std::pow(10.f, matchedLevel(perceivedLoudness(s.pcm)) / 20.f);   // as it will be once loaded
         withAudioPaused([&] { audio->preview = std::move(s.pcm); audio->previewPos = 0; audio->previewLevel = level; });
         previewing = e.name;
     }
@@ -1465,16 +1465,22 @@ public:
         }
     }
 
-    static constexpr const char* menuItems[] = {"Save (coming next)", "New project", "Help: all buttons", "Quit to Knulli"};
+    // Master volume sits here until the Project screen has it: ◀▶ changes it by 5%.
+    static constexpr const char* menuItems[] = {"Save (coming next)", "New project", "Master volume", "Help: all buttons", "Quit to Knulli"};
+    static constexpr int MenuItems = 5;
     void menuButton(Btn b) {
-        if (b == Up) menuItem = (menuItem + 3) % 4;
-        else if (b == Down) menuItem = (menuItem + 1) % 4;
+        if (b == Up) menuItem = (menuItem + MenuItems - 1) % MenuItems;
+        else if (b == Down) menuItem = (menuItem + 1) % MenuItems;
         else if (b == B || b == Menu) menuOpen = false;
-        else if (b == A) {
+        else if ((b == Left || b == Right) && menuItem == 2) {
+            project.volume = std::clamp(project.volume + (b == Right ? 5 : -5), 0, 100);
+            engine->push({Command::Volume, project.volume});
+        } else if (b == A) {
+            if (menuItem == 2) return;   // the volume changes with ◀▶; A leaves the menu open
             menuOpen = false;
             if (menuItem == 0) say("Saving comes in the next version");
             else if (menuItem == 1) newProjectNow();
-            else if (menuItem == 2) helpOpen = true;
+            else if (menuItem == 3) helpOpen = true;
             else quit = true;
         }
     }
@@ -2051,14 +2057,16 @@ public:
     }
 
     void drawMenu(Draw& d) {
-        drawOverlayBox(d, 150, 120, 340, 200);
-        d.textAt(170, 134, fit(name, 24), pal::dim);
-        for (int i = 0; i < 4; i++) {
-            int y = 170 + i * 30;
+        drawOverlayBox(d, 150, 110, 340, 230);
+        d.textAt(170, 124, fit(name, 24), pal::dim);
+        for (int i = 0; i < MenuItems; i++) {
+            int y = 160 + i * 30;
             if (i == menuItem) d.fill(160, y - 4, 320, 26, pal::amber);
-            d.textAt(176, y, menuItems[i], i == menuItem ? pal::bg : (i == 0 ? pal::faint : pal::text));
+            std::string label = menuItems[i];
+            if (i == 2) label = "Master volume  \x03 " + std::to_string(project.volume) + "% \x01";
+            d.textAt(176, y, label, i == menuItem ? pal::bg : (i == 0 ? pal::faint : pal::text));
         }
-        d.textAt(170, 294, "A choose \x06 B close", pal::faint);
+        d.textAt(170, 312, menuItem == 2 ? "\x03\x01 change \x06 B close" : "A choose \x06 B close", pal::faint);
     }
 
     void draw(Draw& d) {
