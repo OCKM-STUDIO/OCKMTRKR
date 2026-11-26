@@ -983,6 +983,12 @@ public:
         default: break;
         }
     }
+    // The previous or next chop (-1 is the start), shown on the CHOPS row.
+    void pickMarker(int dir) {
+        selectedMarker = std::clamp(selectedMarker + dir, -1, int(spec().edit.chops.size()) - 1);
+        keepMarkerInView();
+        sampleRow = RChops;
+    }
     void sampleButton(Btn b, Input& in) {
         if (b == L1 && in.held(B)) return;
         const int dx = b == Left ? -1 : b == Right ? 1 : 0, dy = b == Up ? -1 : b == Down ? 1 : 0;
@@ -992,6 +998,7 @@ public:
                 if (dy) zoom(-dy);
                 else { int span = viewEnd - viewStart, frames = sourceFrames(); viewStart = std::clamp(viewStart + dx * span / 4, 0, std::max(0, frames - span)); viewEnd = viewStart + span; }
             } else if (dy) sampleRow = std::clamp(sampleRow + dy, 0, SampleRows - 1);
+            else pickMarker(dx);   // ◀▶ picks a chop, as L2/R2 do
             return;
         }
         switch (b) {
@@ -1003,13 +1010,7 @@ public:
         case Y: playFrom(markerFrame(selectedMarker), markerEnd(selectedMarker)); break;   // just this slice
         case R1: pressChop(); break;
         case L1: removeMarker(); break;
-        case L2: case R2: {
-            int count = int(spec().edit.chops.size());
-            selectedMarker = std::clamp(selectedMarker + (b == R2 ? 1 : -1), -1, count - 1);
-            keepMarkerInView();
-            if (sampleRow != RChops) sampleRow = RChops;
-            break;
-        }
+        case L2: case R2: pickMarker(b == R2 ? 1 : -1); break;
         default: break;
         }
     }
@@ -1739,7 +1740,7 @@ public:
             case RChops:
                 label = "CHOPS";
                 value = selectedMarker < 0 ? "#01 FROM THE START" : "#" + two(selectedMarker + 2) + " AT " + seconds(e.chops[size_t(selectedMarker)]);
-                help = "R1 chops as X plays \x06 L2/R2 pick \x06 A+\x03\x01 moves";
+                help = "R1 chops as X plays \x06 \x03\x01 or L2/R2 pick \x06 A+\x03\x01 moves";
                 break;
             case RAuto:
                 label = "AUTO";
@@ -1768,7 +1769,7 @@ public:
             y += CellH;
         }
         drawInfo(d, editPending ? "Updating..." : helpText);
-        if (sampleRow == RChops) drawHints(d, {{"X", sampleIsPlaying() ? "stop" : "play"}, {"R1", "chop"}, {"L1", "remove"}, {"L2/R2", "pick"}, {"Y", "slice"}});
+        if (sampleRow == RChops) drawHints(d, {{"X", sampleIsPlaying() ? "stop" : "play"}, {"R1", "chop"}, {"L1", "remove"}, {"\x03\x01", "pick"}, {"B+\x04\x05", "zoom"}, {"Y", "slice"}});
         else drawHints(d, {{"A+\x03\x01", "change"}, {"A", "do it"}, {"B+A", "undo"}, {"B+\x04\x05", "zoom"}, {"B", "back"}});
     }
 
