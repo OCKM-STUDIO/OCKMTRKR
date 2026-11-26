@@ -1,7 +1,14 @@
 // Personal patches are independent of songs. Braids and Plaits each keep their own list.
 -(NSMutableArray<NSDictionary*>*)presetList:(int)kind {return kind==PlaitsEngine?plaitsPresets:synthPresets;}
+// Built-in presets (core/synth/BuiltInPresets.hpp) have ids "builtin:<engine>:<index>"; they can be
+// recalled like saved ones but never replaced or deleted.
+-(NSDictionary*)builtInPreset:(int)index engine:(int)kind {
+    if(index<0||index>=builtInPresetCount(kind))return nil;const BuiltInPreset& b=builtInPresets(kind)[index];
+    return @{@"id":[NSString stringWithFormat:@"builtin:%d:%d",kind,index],@"name":@(b.name),@"group":@(presetGroupNames[b.group]),@"patch":synthDictionary(b.patch),@"builtin":@YES};
+}
 -(NSDictionary*)synthPresetWithID:(id)identifier engine:(int)kind {
     if(![identifier isKindOfClass:NSString.class])return nil;
+    if([identifier hasPrefix:@"builtin:"]){NSArray* parts=[identifier componentsSeparatedByString:@":"];if(parts.count!=3||[parts[1]intValue]!=kind)return nil;return [self builtInPreset:[parts[2]intValue] engine:kind];}
     for(NSDictionary* preset in [self presetList:kind])if([preset[@"id"]isEqual:identifier])return preset;return nil;
 }
 -(void)loadPresetList:(NSMutableArray*)list key:(NSString*)key engine:(int)kind modelMax:(int)modelMax {
@@ -30,6 +37,7 @@
     int soundEngine=synthPatches[selectedInstrument].engine;NSMutableArray* list=[self presetList:soundEngine];
     NSString* name=[input stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if(!name.length||name.length>80)return NO;
+    if([identifier isKindOfClass:NSString.class]&&[identifier hasPrefix:@"builtin:"])return NO;   // built-ins stay as they are
     NSDictionary* previous=[self synthPresetWithID:identifier engine:soundEngine];if(identifier&&!previous)return NO;
     for(NSDictionary* preset in list)if([preset[@"name"]caseInsensitiveCompare:name]==NSOrderedSame&&preset!=previous)return NO;
     SynthPatch sound=synthPatches[selectedInstrument];sound.engine=soundEngine;
@@ -71,5 +79,13 @@
     [synthPresetMenu removeAllItems];[synthPresetMenu addItemWithTitle:current];
     synthPresetMenu.lastItem.enabled=NO;
     for(NSDictionary* preset in list){NSMenuItem* item=[[NSMenuItem alloc]initWithTitle:preset[@"name"] action:nil keyEquivalent:@""];item.representedObject=preset[@"id"];[synthPresetMenu.menu addItem:item];}
-    [synthPresetMenu selectItemAtIndex:0];synthPresetMenu.enabled=list.count&&(engine.samples[selectedInstrument].synth||engine.samples[selectedInstrument].empty());synthSavePreset.enabled=engine.samples[selectedInstrument].synth;
+    // Then the built-in presets, under their groups.
+    [synthPresetMenu.menu addItem:NSMenuItem.separatorItem];
+    int lastGroup=-1;
+    for(int i=0;i<builtInPresetCount(page);i++){
+        const BuiltInPreset& b=builtInPresets(page)[i];
+        if(b.group!=lastGroup){lastGroup=b.group;NSMenuItem* header=[[NSMenuItem alloc]initWithTitle:[NSString stringWithFormat:@"Built-in · %s",presetGroupNames[b.group]] action:nil keyEquivalent:@""];header.enabled=NO;[synthPresetMenu.menu addItem:header];}
+        NSMenuItem* item=[[NSMenuItem alloc]initWithTitle:@(b.name) action:nil keyEquivalent:@""];item.indentationLevel=1;item.representedObject=[NSString stringWithFormat:@"builtin:%d:%d",page,i];[synthPresetMenu.menu addItem:item];
+    }
+    [synthPresetMenu selectItemAtIndex:0];synthPresetMenu.enabled=engine.samples[selectedInstrument].synth||engine.samples[selectedInstrument].empty();synthSavePreset.enabled=engine.samples[selectedInstrument].synth;
 }

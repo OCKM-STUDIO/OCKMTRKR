@@ -48,9 +48,13 @@ target_compile_features(ockm_core INTERFACE cxx_std_17)
 add_executable(voice_bench bench/voice_bench.cpp)
 target_link_libraries(voice_bench PRIVATE ockm_core)
 
+# Renders every built-in synth preset to WAV for listening (see bench/preset_render.cpp).
+add_executable(preset_render bench/preset_render.cpp)
+target_link_libraries(preset_render PRIVATE ockm_core)
+
 if(OCKM_CORE_TESTS)
   add_test(NAME core.voice_bench_smoke COMMAND voice_bench --quick)
-  foreach(test engine effects synth mixer arrangement pattern_length sample_edit voice_budget project edit)
+  foreach(test engine effects synth mixer arrangement pattern_length sample_edit voice_budget project edit presets)
     add_executable(core_${test}_test tests/${test}.cpp)
     target_link_libraries(core_${test}_test PRIVATE ockm_core)
     add_test(NAME core.${test} COMMAND core_${test}_test WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})

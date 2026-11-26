@@ -1,0 +1,130 @@
+#pragma once
+// Built-in synth presets, shared by the Mac app and the handheld. Each sets the
+// whole sound (model, controls and envelope); filter and delay send stay with
+// the instrument. `note` is where the preset sounds best when auditioned.
+// Your own presets are saved separately and never replace these.
+#include "synth/PlaitsModelInfo.hpp"
+
+namespace tracker {
+
+enum PresetGroup { PresetBass, PresetLead, PresetPad, PresetKeys, PresetPluck, PresetBell, PresetVoice, PresetDrums, PresetFX, PresetGroups };
+inline constexpr const char* presetGroupNames[] = {"Bass", "Lead", "Pad", "Keys", "Pluck", "Bell", "Voice", "Drums", "FX"};
+
+struct BuiltInPreset { const char* name; int group; int note; SynthPatch patch; };
+
+namespace preset_detail {
+// Plaits: model, harmonics, timbre, morph, then attack, decay, sustain, release.
+constexpr SynthPatch plaits(int model, int harmonics, int timbre, int morph, int a, int d, int s, int r) {
+    SynthPatch p; p.engine = PlaitsEngine; p.model = model; p.harmonics = harmonics; p.timbre = timbre; p.colour = morph;
+    p.attack = a; p.decay = d; p.sustain = s; p.release = r; return p;
+}
+// Braids: model, timbre, colour, then attack, decay, sustain, release.
+constexpr SynthPatch braids(int model, int timbre, int colour, int a, int d, int s, int r) {
+    SynthPatch p; p.engine = BraidsEngine; p.model = model; p.harmonics = 50; p.timbre = timbre; p.colour = colour;
+    p.attack = a; p.decay = d; p.sustain = s; p.release = r; return p;
+}
+} // namespace preset_detail
+
+// Envelope values: 0 = 2 ms, 30 = 21 ms, 50 = 0.1 s, 70 = 0.48 s, 80 = 1 s, 90 = 2.3 s, 100 = 5 s.
+// Drums keep sustain at 100 so the model's own decay shapes them.
+//
+// Plaits: the sounds marked * come from OCKM Plaits (the Raspberry Pi synth), where
+// they were tuned by ear. Its Shape becomes this envelope: "envelope" holds at full
+// and releases over Decay (10 ms + 3990 ms x Decay squared, converted to the value
+// here); "gate" is a pluck that dies over the same time; "drone" holds. What a
+// TRKR patch has no place for (mono, glide, unison, octave, effects, its level
+// match) is left out. The rest fill groups it didn't cover.
+inline constexpr BuiltInPreset plaitsPresets[] = {
+    {"Talking Bass",    PresetBass,  36, preset_detail::plaits(15, 30, 40, 50,  0, 50, 100, 62)},   // *
+    {"Sub Fold",        PresetBass,  36, preset_detail::plaits( 9, 20, 35, 30,  0, 50, 100, 57)},   // *
+    {"Filter Bass",     PresetBass,  36, preset_detail::plaits( 0, 40, 35, 30,  0, 50, 100, 62)},   // *
+    {"Sub Pulse",       PresetBass,  36, preset_detail::plaits( 8, 20, 20, 30,  0, 60,  70, 35)},
+    {"FM Bass",         PresetBass,  36, preset_detail::plaits(10, 25, 45, 30,  0, 50,  40, 35)},
+    {"Formant Lead",    PresetLead,  60, preset_detail::plaits(11, 45, 50, 40,  0, 50, 100, 67)},   // *
+    {"Wide Lead",       PresetLead,  60, preset_detail::plaits( 8, 30, 60, 70,  0, 50, 100, 67)},   // *
+    {"Chip Arp",        PresetLead,  60, preset_detail::plaits( 7, 40, 60, 50,  0, 74,   0, 74)},   // *
+    {"Sync Lead",       PresetLead,  60, preset_detail::plaits( 8, 70, 60, 70,  5, 60,  80, 45)},
+    {"Phase Lead",      PresetLead,  60, preset_detail::plaits( 1, 40, 60, 50,  5, 55,  75, 45)},
+    {"Warm Pad",        PresetPad,   48, preset_detail::plaits( 6, 40, 45, 50,  0, 50, 100, 90)},   // *
+    {"Swarm Pad",       PresetPad,   48, preset_detail::plaits(16, 30, 50, 60,  0, 50, 100, 88)},   // *
+    {"Wavetable Pad",   PresetPad,   48, preset_detail::plaits(13, 40, 50, 55, 65, 75,  80, 75)},
+    {"Terrain Drift",   PresetPad,   48, preset_detail::plaits( 5, 50, 40, 60, 70, 80,  80, 80)},
+    {"Glass Keys",      PresetKeys,  60, preset_detail::plaits(12, 35, 55, 40,  0, 50, 100, 77)},   // *
+    {"Glass E-Piano",   PresetKeys,  60, preset_detail::plaits( 3,  1, 50, 50,  0, 50, 100, 67)},   // *
+    {"Tine Piano",      PresetKeys,  60, preset_detail::plaits( 3,  5, 48, 52,  0, 50, 100, 68)},   // *
+    {"Warm Tines",      PresetKeys,  60, preset_detail::plaits( 3,  8, 42, 55,  0, 50, 100, 73)},   // *
+    {"Suitcase",        PresetKeys,  60, preset_detail::plaits( 3, 14, 46, 52,  0, 50, 100, 71)},   // *
+    {"Tape Chords",     PresetKeys,  60, preset_detail::plaits(14, 30, 50, 40,  0, 50, 100, 80)},   // *
+    {"Wood Tine",       PresetKeys,  60, preset_detail::plaits(19, 30, 45, 55,  0, 84,   0, 84)},   // *
+    {"Organ",           PresetKeys,  60, preset_detail::plaits(12, 50, 40, 60,  5, 50, 100, 35)},
+    {"Dark Pluck",      PresetPluck, 55, preset_detail::plaits( 8, 20, 30, 25,  0, 71,   0, 71)},   // *
+    {"Nylon Pluck",     PresetPluck, 55, preset_detail::plaits(19, 30, 50, 50,  0, 75,   0, 60)},
+    {"Marimba",         PresetPluck, 60, preset_detail::plaits(20, 40, 40, 50,  0, 72,   0, 60)},
+    {"Harp",            PresetPluck, 60, preset_detail::plaits(19, 10, 70, 60,  0, 80,   0, 70)},
+    {"Bell Tower",      PresetBell,  72, preset_detail::plaits(20, 55, 60, 70,  0, 91,   0, 91)},   // *
+    {"FM Bell",         PresetBell,  72, preset_detail::plaits(10, 70, 55, 40,  0, 82,   0, 80)},
+    {"Metal Bar",       PresetBell,  67, preset_detail::plaits(19, 80, 60, 40,  0, 80,   0, 75)},
+    {"Talker",          PresetVoice, 55, preset_detail::plaits(15, 30, 50, 40, 10, 60,  80, 50)},
+    {"Choir Grains",    PresetVoice, 55, preset_detail::plaits(11, 45, 50, 40, 60, 75,  80, 75)},
+    {"Deep Kick",       PresetDrums, 36, preset_detail::plaits(21, 40, 30, 50,  0, 50, 100, 84)},   // *
+    {"Punch Kick",      PresetDrums, 38, preset_detail::plaits(21, 70, 40, 50,  0, 90, 100, 50)},
+    {"Snare",           PresetDrums, 50, preset_detail::plaits(22, 50, 50, 60,  0, 90, 100, 50)},
+    {"Metal Hat",       PresetDrums, 60, preset_detail::plaits(23, 60, 70, 30,  0, 50, 100, 84)},   // *
+    {"Closed Hat",      PresetDrums, 60, preset_detail::plaits(23, 40, 60, 20,  0, 90, 100, 40)},
+    {"Rain",            PresetFX,    72, preset_detail::plaits(18, 50, 40, 60,  0, 50, 100, 90)},   // *
+    {"Crackle",         PresetFX,    60, preset_detail::plaits(18, 50, 50, 60,  0, 80,  80, 70)},
+    {"Clocked Noise",   PresetFX,    60, preset_detail::plaits(17, 30, 60, 50,  0, 60,  70, 50)},
+};
+
+inline constexpr BuiltInPreset braidsPresets[] = {
+    {"Saw Bass",        PresetBass,  36, preset_detail::braids( 6, 40, 70,  0, 55,  60, 30)},
+    {"Square Sub",      PresetBass,  36, preset_detail::braids( 5, 50, 75,  0, 55,  65, 30)},
+    {"Morph Bass",      PresetBass,  36, preset_detail::braids( 1, 60, 40,  0, 50,  40, 30)},
+    {"FM Bass",         PresetBass,  36, preset_detail::braids(25, 30, 20,  0, 50,  40, 30)},
+    {"Comb Bass",       PresetBass,  36, preset_detail::braids(15, 40, 50,  0, 55,  50, 35)},
+    {"CSAW Lead",       PresetLead,  60, preset_detail::braids( 0, 40, 60,  5, 60,  80, 45)},
+    {"Saw Sync",        PresetLead,  60, preset_detail::braids( 8, 60, 50,  5, 60,  80, 45)},
+    {"Square Sync",     PresetLead,  60, preset_detail::braids( 7, 45, 50,  5, 60,  80, 45)},
+    {"Buzz Lead",       PresetLead,  60, preset_detail::braids( 4, 50, 40,  5, 60,  80, 45)},
+    {"Feedback FM",     PresetLead,  60, preset_detail::braids(26, 40, 40,  5, 60,  75, 45)},
+    {"Saw Swarm",       PresetPad,   48, preset_detail::braids(14, 50, 30, 65, 75,  85, 75)},
+    {"Triple Saw",      PresetPad,   48, preset_detail::braids( 9, 70, 55, 60, 75,  85, 75)},
+    {"Paraphonic",      PresetPad,   48, preset_detail::braids(40, 50, 50, 60, 75,  85, 75)},
+    {"Wave Map Pad",    PresetPad,   48, preset_detail::braids(38, 40, 60, 65, 75,  85, 80)},
+    {"Bowed",           PresetPad,   48, preset_detail::braids(29, 50, 50, 50, 70,  90, 70)},
+    {"Organ",           PresetKeys,  60, preset_detail::braids(24, 40, 50,  2, 50, 100, 30)},
+    {"Sine Keys",       PresetKeys,  60, preset_detail::braids( 3, 30, 30,  2, 65,  45, 50)},
+    {"Wavetable Keys",  PresetKeys,  60, preset_detail::braids(37, 50, 40,  2, 65,  50, 50)},
+    {"Pluck",           PresetPluck, 55, preset_detail::braids(28, 50, 50,  0, 75,   0, 60)},
+    {"Short Pluck",     PresetPluck, 55, preset_detail::braids(28, 20, 70,  0, 55,   0, 40)},
+    {"Digital Pluck",   PresetPluck, 55, preset_detail::braids(17, 60, 50,  0, 50,   0, 40)},
+    {"Struck Bell",     PresetBell,  72, preset_detail::braids(32, 60, 50,  0, 85,   0, 85)},
+    {"Ring Mod Bell",   PresetBell,  67, preset_detail::braids(13, 60, 40,  0, 80,   0, 75)},
+    {"FM Bell",         PresetBell,  72, preset_detail::braids(25, 60, 75,  0, 80,   0, 80)},
+    {"Vowel",           PresetVoice, 55, preset_detail::braids(22, 50, 50,  5, 60,  70, 50)},
+    {"VOSIM",           PresetVoice, 55, preset_detail::braids(21, 50, 50,  5, 60,  70, 50)},
+    {"Kick",            PresetDrums, 36, preset_detail::braids(34, 50, 40,  0, 90, 100, 60)},
+    {"Snare",           PresetDrums, 50, preset_detail::braids(36, 50, 60,  0, 90, 100, 50)},
+    {"Cymbal",          PresetDrums, 72, preset_detail::braids(35, 60, 50,  0, 70,   0, 50)},
+    {"Metal Drum",      PresetDrums, 48, preset_detail::braids(33, 50, 50,  0, 90, 100, 60)},
+    {"Toy",             PresetFX,    60, preset_detail::braids(16, 50, 50,  0, 60,  70, 40)},
+    {"Clocked Noise",   PresetFX,    60, preset_detail::braids(43, 40, 60,  0, 60,  70, 50)},
+    {"Particles",       PresetFX,    72, preset_detail::braids(45, 50, 50, 20, 80,  90, 80)},
+    {"Granular Cloud",  PresetFX,    60, preset_detail::braids(44, 50, 60, 60, 80,  90, 85)},
+    {"Chaos",           PresetFX,    48, preset_detail::braids(27, 50, 50, 30, 75,  85, 70)},
+    {"Wind",            PresetFX,    72, preset_detail::braids(41, 40, 50, 70, 80,  90, 85)},
+};
+
+inline constexpr int plaitsPresetCount = int(sizeof plaitsPresets / sizeof plaitsPresets[0]);
+inline constexpr int braidsPresetCount = int(sizeof braidsPresets / sizeof braidsPresets[0]);
+inline const BuiltInPreset* builtInPresets(int engine) { return engine == PlaitsEngine ? plaitsPresets : braidsPresets; }
+inline int builtInPresetCount(int engine) { return engine == PlaitsEngine ? plaitsPresetCount : braidsPresetCount; }
+
+// Whether a patch is exactly a preset's sound (to show "edited" once it isn't).
+inline bool samePatch(const SynthPatch& a, const SynthPatch& b) {
+    return a.engine == b.engine && a.model == b.model && a.timbre == b.timbre && a.colour == b.colour
+        && (a.engine != PlaitsEngine || a.harmonics == b.harmonics)
+        && a.attack == b.attack && a.decay == b.decay && a.sustain == b.sustain && a.release == b.release;
+}
+
+} // namespace tracker

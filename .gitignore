@@ -8,3 +8,4 @@ vendor/tracker-ce/
 *.dSYM/
 __pycache__/
 
+presets-to-hear/

@@ -5,6 +5,7 @@
 #include "engine/Engine.hpp"
 #include "synth/BraidsModelInfo.hpp"
 #include "synth/PlaitsModelInfo.hpp"
+#include "synth/BuiltInPresets.hpp"
 #include "engine/MidiParser.hpp"
 #include <map>
 #include <string>

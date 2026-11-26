@@ -12,7 +12,15 @@ int main(){@autoreleasepool {
     // Same model, different values are distinct sounds; copies do not share mutable state.
     v->synthPatches[4].colour=22;[v syncSynthControls];assert([v->synthPresetMenu.title containsString:@"(edited)"]);
     v->synthPatches[4].model=34;assert([v storeSynthPresetNamed:@"Soft glass" replacing:nil]);assert([v->synthPresets[0][@"patch"]isEqual:originalPatch]);
-    assert([v recallSynthPresetID:identifier]);assert([synthDictionary(v->synthPatches[4])isEqual:originalPatch]);assert(v->synthPresetMenu.numberOfItems==3);
+    assert([v recallSynthPresetID:identifier]);assert([synthDictionary(v->synthPatches[4])isEqual:originalPatch]);{int groups=0,last=-1;for(int i=0;i<braidsPresetCount;i++)if(braidsPresets[i].group!=last){last=braidsPresets[i].group;groups++;}
+     assert(v->synthPresetMenu.numberOfItems==3+1+groups+braidsPresetCount);}   // current, two saved, separator, built-ins under group headings
+    // A built-in preset recalls like a saved one, shows "(edited)" once changed, and can't be replaced.
+    {NSString* builtIn=@"builtin:0:2";assert([v recallSynthPresetID:builtIn]);assert(samePatch(v->synthPatches[4],braidsPresets[2].patch));
+     assert([v->synthPresetMenu.title containsString:@(braidsPresets[2].name)]&&![v->synthPresetMenu.title containsString:@"(edited)"]);
+     v->synthPatches[4].timbre=(v->synthPatches[4].timbre+7)%100;[v syncSynthControls];assert([v->synthPresetMenu.title containsString:@"(edited)"]);
+     assert(![v storeSynthPresetNamed:@"Overwrite" replacing:builtIn]);assert(![v recallSynthPresetID:@"builtin:1:999"]&&![v recallSynthPresetID:@"builtin:0:-1"]);
+     assert([v recallSynthPresetID:@"builtin:1:0"]&&v->synthPatches[4].engine==PlaitsEngine&&samePatch(v->synthPatches[4],plaitsPresets[0].patch));
+     assert([v recallSynthPresetID:identifier]);}
     // Recall through Favourites loads all seven fields and keeps that category active.
     [v->synthCategory selectItemAtIndex:FavouriteModels];[v synthCategoryChanged:v->synthCategory];assert(v->synthModel.numberOfItems==2);
     NSString* second=v->synthPresets[1][@"id"];[v->synthModel selectItemAtIndex:[v->synthModel indexOfItemWithRepresentedObject:second]];[v synthChanged:v->synthModel];assert(v->synthPatches[4].model==34&&v->synthPatches[4].colour==22&&v->synthPatches[4].timbre==17&&v->synthCategoryIndex==FavouriteModels);
