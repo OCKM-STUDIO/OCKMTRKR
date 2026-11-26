@@ -146,7 +146,7 @@ public:
 
     Screen screen = ScrPattern;
     int pat = 0, row = 0, lane = 0, field = 0, topRow = 0, firstLane = 0;
-    int lastNote = 60, lastInstrument = 0;
+    int lastNote = 60, lastInstrument = 0, lastNoteInstrument = -1;   // lastNoteInstrument: whose note lastNote was
     std::array<int, Instruments> lastSlice{};   // per sliced instrument: the slice last written (-1: none)
     bool selecting = false;
     Region sel;
@@ -305,13 +305,17 @@ public:
         return slice < 0 || slice >= sliceCount(c.instrument);
     }
 
+    // What A writes on an empty step for the current instrument: the last note, or this
+    // instrument's own note if the last note was another instrument's.
+    int nextNote() const { return lastInstrument == lastNoteInstrument ? lastNote : hearNote(lastInstrument); }
+
     // ---- editing ----
     void sendCell(int r, int l) { engine->push(editCommand(pat, r, lanes[size_t(l)], cellAt(pattern(), r, lanes[size_t(l)]))); }
     void audition(const Cell& c, int track) {
         if (c.note >= 0 && c.instrument >= 0) engine->push({Command::Audition, track, c.note, 100, c.instrument});
     }
     void remember(const Cell& c) {
-        if (c.note >= 0 && !sliced(c.instrument)) lastNote = c.note;
+        if (c.note >= 0 && !sliced(c.instrument)) { lastNote = c.note; lastNoteInstrument = c.instrument; }
         if (c.instrument >= 0) lastInstrument = c.instrument;
         if (c.note >= 0 && sliced(c.instrument)) lastSlice[size_t(c.instrument)] = c.note - SliceBaseNote;
     }
@@ -351,6 +355,7 @@ public:
         int note = lastNote;
         const int instrument = c.instrument >= 0 ? c.instrument : lastInstrument;
         if (sliced(instrument)) note = SliceBaseNote + (previousSlice(instrument) + 1) % sliceCount(instrument);
+        else if (instrument != lastNoteInstrument) note = hearNote(instrument);   // another instrument's note: start from this one's own
         if ((f == Field::Note || f == Field::Instrument) && insertNote(c, note, lastInstrument)) {
             remember(c);
             sendCell(row, lane);
@@ -511,7 +516,7 @@ public:
         }
     }
 
-    void hearInstrument() { engine->push({Command::Audition, lanes[size_t(lane)].track, 60, 100, inst}); }
+    void hearInstrument() { engine->push({Command::Audition, lanes[size_t(lane)].track, hearNote(), 100, inst}); }
 
     void instrumentButton(Btn b, Input& in) {
         if (chooserOpen) { chooserButton(b); return; }
@@ -702,11 +707,15 @@ public:
         sendSynth(inst);
     }
     // The note to hear an instrument on: its preset's, while it still sounds like one.
-    int hearNote() const {
-        int at = presetOf[size_t(inst)];
-        const SynthPatch& p = project.instruments[size_t(inst)].synth;
-        return at >= 0 && at < builtInPresetCount(p.engine) ? builtInPresets(p.engine)[at].note : 60;
+    // The note an instrument is heard on, everywhere: a synth preset's own note (drums are tuned
+    // by the note), a sample's ROOT (as recorded), or #01 for a sliced sample; else C-4.
+    int hearNote(int i) const {
+        const InstrumentSpec& s = project.instruments[size_t(i)];
+        if (!s.isSynth()) return s.sliceKeys ? SliceBaseNote : s.root;
+        int at = presetOf[size_t(i)];
+        return at >= 0 && at < builtInPresetCount(s.synth.engine) ? builtInPresets(s.synth.engine)[at].note : 60;
     }
+    int hearNote() const { return hearNote(inst); }
     void startHeld() {
         stopHeld();
         heldTrack = lanes[size_t(lane)].track;
@@ -1278,6 +1287,8 @@ public:
         navigateTo(b);
         if (before != screen && browsing) { stopPreview(); browsing = false; }
         if (before == ScrSound && screen != ScrSound) { stopHeld(); stopPlaying(); if (editPending) applyEdit(); presetOpen = false; presetsFromChooser = false; }
+        // Back on the Pattern screen, A writes the instrument you were just working on.
+        if ((before == ScrInstrument || before == ScrSound) && screen == ScrPattern) lastInstrument = inst;
         if (before != screen) { chooserOpen = false; browseFromChooser = false; }
         // Arriving from Pattern opens the instrument under the cursor.
         if (before == ScrPattern && screen == ScrInstrument && cell().instrument >= 0) inst = cell().instrument;
@@ -1397,7 +1408,7 @@ public:
             break;
         case X:
             if (in.held(Y)) paste();
-            else { const Cell& c = cell(); audition(c.note >= 0 ? c : Cell{lastNote, 100, lastInstrument}, lanes[size_t(lane)].track); }
+            else { const Cell& c = cell(); audition(c.note >= 0 ? c : Cell{nextNote(), 100, lastInstrument}, lanes[size_t(lane)].track); }
             break;
         case L1: jumpTrack(-1); break;
         case R1: jumpTrack(1); break;
@@ -1571,7 +1582,7 @@ public:
                                            : "SLICE " + two(c.note - SliceBaseNote + 1) + " OF " + two(sliceCount(c.instrument)) + " \x06 " + instrumentName(c.instrument);
                 else if (c.note == -1 && sliced(lastInstrument))
                     info = "EMPTY \x06 A inserts #" + two((previousSlice(lastInstrument) + 1) % sliceCount(lastInstrument) + 1) + " " + two(lastInstrument + 1);
-                else info = c.note == -1 ? "EMPTY \x06 A inserts " + noteName(lastNote) + " " + two(lastInstrument + 1) : "NOTE " + noteName(c.note) + " \x06 " + instrumentName(c.instrument);
+                else info = c.note == -1 ? "EMPTY \x06 A inserts " + noteName(nextNote()) + " " + two(lastInstrument + 1) : "NOTE " + noteName(c.note) + " \x06 " + instrumentName(c.instrument);
                 break;
             case Field::Instrument: info = c.instrument < 0 ? "NO INSTRUMENT" : "INSTRUMENT " + two(c.instrument + 1) + " \x06 " + instrumentName(c.instrument); break;
             case Field::Velocity: info = "VELOCITY " + std::to_string(c.velocity) + " OF 127"; break;
