@@ -1484,7 +1484,7 @@ int main(int argc, char** argv) {
     for (const auto& m : missing) printf("Missing sample, left silent. %s\n", m.c_str());
 
     auto engine = std::make_unique<Engine>();
-    if (budgetName == "rg40xxv") engine->budget = rg40xxvBudget();
+    if (budgetName == "rg40xxv") { engine->budget = rg40xxvBudget(); setRingsModalModes(rg40xxvRingsModes); }
     applyProject(*engine, project, std::move(samples));
     App app(std::move(project), name, std::move(engine));
     {

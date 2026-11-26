@@ -23,6 +23,10 @@ struct VoiceBudget {
 // The port must run at the `performance` CPU governor for these to hold.
 // The engine's fixed cost with no voices was 9.1%; the budget keeps the average
 // load under 70%, leaving the rest for spikes.
+// The most modes a Rings Modal note uses on the RG40XXV (Rings gives one note 60, two
+// notes 28 each). Set with setRingsModalModes() wherever rg40xxvBudget() is used.
+constexpr int rg40xxvRingsModes = 28;
+
 inline VoiceBudget rg40xxvBudget() {
     VoiceBudget b;
     b.total = 60;
@@ -35,9 +39,11 @@ inline VoiceBudget rg40xxvBudget() {
     b.plaits = {3.32f, 3.35f, 2.61f, 2.57f, 2.58f, 3.34f, 3.05f, 1.66f, 2.91f, 2.50f,
                 3.28f, 3.66f, 5.02f, 2.71f, 3.26f, 1.75f, 3.55f, 3.08f, 4.02f, 3.52f,
                 3.13f, 3.03f, 3.51f, 3.07f};
-    // Rings, measured the same way on 26 November 2026. Modal resonator is the heaviest
-    // model of any engine (60 modes at polyphony 1): about 4 voices.
-    b.rings = {12.17f, 8.08f, 3.30f, 2.75f, 8.09f, 4.67f};
+    // Rings, measured the same way on 26 November 2026. Modal resonator measured 12.17%
+    // with Rings' full 60 modes (about 4 voices). The handheld limits it to
+    // rg40xxvRingsModes, which on the Mac costs 47% of the full figure, so 5.7% is that
+    // share until it is measured on the device (voice_bench --rings-modes 28).
+    b.rings = {5.7f, 8.08f, 3.30f, 2.75f, 8.09f, 4.67f};
     return b;
 }
 

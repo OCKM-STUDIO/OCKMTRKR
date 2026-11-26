@@ -73,6 +73,8 @@ void Part::ConfigureResonators() {
     case RESONATOR_MODEL_MODAL:
       {
         int32_t resolution = 64 / polyphony_ - 4;
+        // OCKM TRKR local change: never more than the host allows.
+        resolution = min(resolution, max_modal_resolution_);
         for (int32_t i = 0; i < polyphony_; ++i) {
           resonator_[i].Init();
           resonator_[i].set_resolution(resolution);

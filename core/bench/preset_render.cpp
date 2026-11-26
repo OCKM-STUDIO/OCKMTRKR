@@ -4,6 +4,8 @@
 // suited to the preset's group), plus plaits-all.wav and braids-all.wav with
 // every preset in turn and a list of where each one starts.
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -61,9 +63,12 @@ static std::string fileName(const char* name) {
 }
 
 int main(int argc, char** argv) {
-    if (argc != 2) { fprintf(stderr, "usage: %s <out-folder>\n", argv[0]); return 2; }
+    // --rings-modes N: Rings only, its Modal resonator limited to N modes (as the handheld may be).
+    bool ringsOnly = false;
+    if (argc == 4 && !strcmp(argv[1], "--rings-modes")) { setRingsModalModes(atoi(argv[2])); ringsOnly = true; argv[1] = argv[3]; argc = 2; }
+    if (argc != 2) { fprintf(stderr, "usage: %s [--rings-modes N] <out-folder>\n", argv[0]); return 2; }
     fs::path out = argv[1];
-    for (int kind = 0; kind < 3; kind++) {
+    for (int kind = ringsOnly ? 2 : 0; kind < 3; kind++) {
         int engine = kind == 0 ? PlaitsEngine : kind == 1 ? BraidsEngine : RingsEngine;
         const char* label = kind == 0 ? "plaits" : kind == 1 ? "braids" : "rings";
         fs::create_directories(out / label);

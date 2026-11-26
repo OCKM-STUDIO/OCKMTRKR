@@ -91,6 +91,15 @@ class Part {
     dirty_ = true;
   }
   
+  // OCKM TRKR local change: an upper limit on the modal resonator's modes, so a
+  // slower machine can trade the highest partials for voices. Default: no limit.
+  inline void set_max_modal_resolution(int32_t modes) {
+    if (modes != max_modal_resolution_) {
+      max_modal_resolution_ = modes;
+      dirty_ = true;
+    }
+  }
+
   inline ResonatorModel model() const { return model_; }
   inline void set_model(ResonatorModel model) {
     if (model != model_) {
@@ -159,6 +168,7 @@ class Part {
   int32_t active_voice_;
   uint32_t step_counter_;
   int32_t polyphony_;
+  int32_t max_modal_resolution_ = kMaxModes;  // OCKM TRKR local change
   
   Resonator resonator_[kMaxPolyphony];
   String string_[kNumStrings];

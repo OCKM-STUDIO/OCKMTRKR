@@ -198,7 +198,8 @@ int main(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--rt")) rt = true;
         else if (!std::strcmp(argv[i], "--limits")) limitsOnly = true;
         else if (!std::strcmp(argv[i], "--buffer") && i + 1 < argc) bufferFrames = unsigned(std::clamp(std::atoi(argv[++i]), 32, 4096));
-        else { fprintf(stderr, "usage: %s [--quick] [--rt] [--limits] [--buffer frames]\n", argv[0]); return 2; }
+        else if (!std::strcmp(argv[i], "--rings-modes") && i + 1 < argc) setRingsModalModes(std::atoi(argv[++i]));
+        else { fprintf(stderr, "usage: %s [--quick] [--rt] [--limits] [--buffer frames] [--rings-modes 4-60]\n", argv[0]); return 2; }
     }
     if (quick) { measureSeconds = .1; warmSeconds = .02; }
 

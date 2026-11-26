@@ -21,4 +21,9 @@ public:
     // structure, brightness, damping and position are 0..100.
     float next(int note,int model,int structure,int brightness,int damping,int position);
 };
+// The most modes a Modal resonator note may use (Rings gives one note 60). Lower is
+// cheaper and loses the highest partials; the handheld sets it, the Mac keeps 60.
+// Takes effect from the next note.
+void setRingsModalModes(int modes);
+int ringsModalModes();
 }

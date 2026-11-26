@@ -140,7 +140,7 @@ int main(int argc, char** argv) {
     for (const auto& m : missing) printf("Missing sample, left silent. %s\n", m.c_str());
 
     auto engine = std::make_unique<Engine>();
-    if (budgetName == "rg40xxv") { engine->budget = rg40xxvBudget(); printf("Voice budget: RG40XXV\n"); }
+    if (budgetName == "rg40xxv") { engine->budget = rg40xxvBudget(); setRingsModalModes(rg40xxvRingsModes); printf("Voice budget: RG40XXV\n"); }
     applyProject(*engine, project, std::move(samples));
     engine->push(project.song.size() > 1 ? Command{Command::PlaySong, 0, 0} : Command{Command::Play, 0, project.song[0]});
 

@@ -63,5 +63,36 @@ int main() {
         }
     assert(quiet == 0);
     printf("PASS: every preset makes a sound within range\n");
+
+    // The handheld's Modal limit: fewer modes changes the sound, still sounds, and leaves String alone.
+    {
+        auto render = [](SynthPatch patch) {
+            auto e = std::make_unique<Engine>();
+            e->samples[0].synth = true;
+            Command c{Command::SynthParameters, 0};
+            c.patch = patch;
+            e->push(c);
+            e->push({Command::On, 0, 72, 100, 0});
+            std::vector<float> out, buf(2 * 480);
+            for (int k = 0; k < 40; k++) { e->render(buf.data(), 480); out.insert(out.end(), buf.begin(), buf.end()); }
+            return out;
+        };
+        SynthPatch modal = newSynthPatch(RingsEngine), string = modal;
+        modal.timbre = 90;   // bright: the high modes matter
+        string.model = 2;
+        assert(ringsModalModes() == 60);
+        auto fullModal = render(modal), fullString = render(string);
+        setRingsModalModes(28);
+        auto fewModal = render(modal), fewString = render(string);
+        setRingsModalModes(60);
+        double diff = 0, energy = 0;
+        for (size_t i = 0; i < fullModal.size(); i++) { diff += std::fabs(fullModal[i] - fewModal[i]); energy += double(fewModal[i]) * fewModal[i]; }
+        assert(diff > 1e-3 && energy > 1e-4);
+        // String plucks with random noise, so two renders never match exactly; their level should.
+        double a = 0, b = 0;
+        for (size_t i = 0; i < fullString.size(); i++) { a += double(fullString[i]) * fullString[i]; b += double(fewString[i]) * fewString[i]; }
+        assert(b > a * 0.7 && b < a * 1.4);
+        printf("PASS: limiting Rings' modal modes changes only the Modal resonator\n");
+    }
     return 0;
 }

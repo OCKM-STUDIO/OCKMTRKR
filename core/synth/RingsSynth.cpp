@@ -1,12 +1,16 @@
 #include "synth/RingsSynth.hpp"
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include "rings/dsp/part.h"
 static_assert(tracker::RingsModels==rings::RESONATOR_MODEL_LAST);
 
 namespace tracker {
+static std::atomic<int> modalModes{60};
+void setRingsModalModes(int modes){modalModes.store(std::clamp(modes,4,60));}
+int ringsModalModes(){return modalModes.load();}
 struct RingsVoice::Impl {
     rings::Part part;
     std::array<uint16_t,32768> reverb{};   // Rings' reverb (string-and-reverb model) runs in this
@@ -19,6 +23,7 @@ struct RingsVoice::Impl {
     void reset(){
         part.Init(reverb.data());
         part.set_polyphony(1);
+        part.set_max_modal_resolution(modalModes.load(std::memory_order_relaxed));
         model=-1;
         position=rings::kMaxBlockSize;
     }
