@@ -356,7 +356,13 @@ public:
         switch (b) {
         case A:
             if (in.held(B)) { bUsed = true; emptySlot(); say("Instrument " + two(inst + 1) + " is empty"); break; }
-            if (instList) { instList = false; break; }
+            if (instList) {
+                // Straight to the sample picker for a sample or empty slot; synths go to their settings.
+                instList = false;
+                for (size_t i = 0; i < fields.size(); i++) if (fields[i] == ISound) instRow = int(i);
+                if (!spec().isSynth()) openBrowser();
+                break;
+            }
             if (fields[size_t(instRow)] == ISound && !spec().isSynth()) openBrowser();
             else if (fields[size_t(instRow)] == IOneShot) editInstrument(IOneShot, 1, 0);
             break;
@@ -802,7 +808,7 @@ public:
         d.textAt(x, top + 16 * CellH, used ? "Used on " + std::to_string(used) + (used == 1 ? " step" : " steps") : "Not used in any pattern", pal::faint);
 
         drawInfo(d, instList ? "INSTRUMENT " + two(inst + 1) + " \x06 " + instrumentName(inst) : helpText);
-        if (instList) drawHints(d, {{"\x04\x05", "choose"}, {"\x01", "settings"}, {"X", "hear"}, {"B+A", "empty it"}, {"SEL", "help"}});
+        if (instList) drawHints(d, {{"\x04\x05", "choose"}, {"A", s.isSynth() ? "model" : "pick sample"}, {"\x01", "settings"}, {"X", "hear"}, {"B+A", "empty"}});
         else drawHints(d, {{"A+\x03\x01", "change"}, {"A", fields[size_t(instRow)] == ISound && !s.isSynth() ? "browse" : "toggle"}, {"X", "hear"}, {"L1/R1", "instrument"}, {"\x03", "list"}});
     }
     std::string helpText;
