@@ -103,6 +103,7 @@ public:
     // Whether a held modifier has been used in a combination, so its release isn't a tap.
     bool selectUsed = false, bUsed = false;
     SDL_AudioDeviceID device = 0;
+    Uint32 lastMove = 0;   // the view follows the playhead 3 s after the last cursor move or edit
 
     static constexpr int VisibleRows = 16, VisibleLanes = 3, LaneW = 16, GridX = 40, GridY = 72;
 
@@ -216,10 +217,22 @@ public:
         selecting = false;
     }
 
-    void togglePlay(bool song, bool fromCursor) {
-        if (engine->playing && !song && !fromCursor) { engine->push({Command::Stop}); return; }
-        if (song) engine->push({Command::PlaySong, 0, 0});
-        else engine->push({Command::Play, fromCursor ? row : 0, pat});
+    // Start: play this pattern; on the playing pattern, stop; on another
+    // pattern while playing, cue it to take over at the end of the current one.
+    // Select + Start plays the song; B + Start switches now, from the cursor's row.
+    void startPressed(bool song, bool now) {
+        if (song) { engine->push({Command::PlaySong, 0, 0}); say("Song"); return; }
+        if (now) { engine->push({Command::Play, row, pat}); lastMove = 0; return; }
+        if (!engine->playing) { engine->push({Command::Play, 0, pat}); lastMove = 0; return; }
+        int playing = engine->playingPattern, cued = engine->cuedPattern;
+        if (playing == pat) {
+            if (cued >= 0) { engine->push({Command::Cue, 0, -1}); say("Cue cancelled; pattern " + two(pat + 1) + " keeps playing"); }
+            else engine->push({Command::Stop});
+            return;
+        }
+        if (cued == pat) { engine->push({Command::Cue, 0, -1}); say("Cue cancelled"); return; }
+        engine->push({Command::Cue, 0, pat});
+        say("Pattern " + two(pat + 1) + " plays next");
     }
 
     // ---- input ----
@@ -241,9 +254,9 @@ public:
             bool dir = b == Up || b == Down || b == Left || b == Right;
             if (dir && in.held(Select)) { navigate(b); selectUsed = true; continue; }
             if (b == Start) {
-                if (in.held(Select)) { togglePlay(true, false); selectUsed = true; }
-                else if (in.held(B)) { togglePlay(false, true); bUsed = true; }
-                else togglePlay(false, false);
+                if (in.held(Select)) { startPressed(true, false); selectUsed = true; }
+                else if (in.held(B)) { startPressed(false, true); bUsed = true; }
+                else startPressed(false, false);
                 continue;
             }
             if (screen == ScrPattern) patternButton(b, in);
@@ -255,6 +268,7 @@ public:
     }
 
     void patternButton(Btn b, Input& in) {
+        if (b != L2 && b != R2) lastMove = SDL_GetTicks();
         int dx = b == Left ? -1 : b == Right ? 1 : 0, dy = b == Up ? -1 : b == Down ? 1 : 0;
         if (dx || dy) {
             if (in.held(A)) adjust(dx, dy);
@@ -334,6 +348,7 @@ public:
         int x = d.textAt(6, 0, "OCKM TRKR", pal::amber);
         d.textAt(x, 0, fit(" \x06 " + name, 22), pal::text);
         std::string state = engine->playing ? "\x01 P" + two(engine->playingPattern + 1) + " R" + two(engine->row) : "\x02 STOP";
+        if (engine->playing && engine->cuedPattern >= 0) state = "\x01 P" + two(engine->playingPattern + 1) + ">" + two(engine->cuedPattern + 1);
         int right = ScreenW - 6;
         float load = std::min(1.f, engine->voiceLoad.load());
         if (engine->budget.limited()) {
@@ -378,7 +393,10 @@ public:
 
     void drawPattern(Draw& d) {
         int len = length();
-        topRow = std::clamp(topRow, std::max(0, row - VisibleRows + 1), row);
+        bool playingHere = engine->playing && engine->playingPattern == pat;
+        bool follow = playingHere && (lastMove == 0 || SDL_TICKS_PASSED(SDL_GetTicks(), lastMove + 3000));
+        if (follow) topRow = engine->row / VisibleRows * VisibleRows;   // page along with the playhead
+        else topRow = std::clamp(topRow, std::max(0, row - VisibleRows + 1), row);
         topRow = std::clamp(topRow, 0, std::max(0, len - VisibleRows));
         firstLane = std::clamp(firstLane, std::max(0, lane - VisibleLanes + 1), lane);
         firstLane = std::clamp(firstLane, 0, std::max(0, int(lanes.size()) - VisibleLanes));
@@ -396,7 +414,6 @@ public:
         }
 
         Region s = normalised(sel);
-        bool playingHere = engine->playing && engine->playingPattern == pat;
         for (int i = 0; i < VisibleRows && topRow + i < len; i++) {
             int r = topRow + i, y = GridY + i * CellH;
             if (r % 4 == 0) d.fill(0, y, ScreenW, CellH, pal::beat);
@@ -428,8 +445,16 @@ public:
             d.fill(ScreenW - 4, GridY, 2, barH, pal::line);
             d.fill(ScreenW - 4, GridY + top, 2, thumb, pal::dim);
         }
-        d.textAt(6, GridY + VisibleRows * CellH + 6, "PATTERN " + two(pat + 1) + " \x06 " + std::to_string(len) + " ROWS \x06 " +
-                     std::to_string(project.patterns.size()) + (project.patterns.size() == 1 ? " PATTERN" : " PATTERNS"), pal::faint);
+        int footY = GridY + VisibleRows * CellH + 6;
+        if (engine->playing && !playingHere) {
+            std::string what = "EDITING " + two(pat + 1) + " \x06 PLAYING " + two(engine->playingPattern + 1);
+            if (engine->cuedPattern == pat) what += " \x06 CUED";
+            d.textOn(6, footY, what, pal::bg, pal::amber);
+        } else {
+            d.textAt(6, footY, "PATTERN " + two(pat + 1) + " OF " + std::to_string(project.patterns.size()), pal::faint);
+        }
+        std::string rows = "ROWS " + two(topRow) + "-" + two(std::min(len, topRow + VisibleRows) - 1) + " OF " + std::to_string(len);
+        d.textAt(ScreenW - 6 - int(rows.size()) * CellW, footY, rows, len > VisibleRows ? pal::soft : pal::faint);
 
         std::string info;
         if (selecting) {
@@ -446,6 +471,8 @@ public:
         }
         drawInfo(d, info);
         if (selecting) drawHints(d, {{"Y+A", "copy"}, {"Y+B", "cut"}, {"B+A", "clear"}, {"A+\x03\x01", "transpose"}, {"B", "done"}});
+        else if (engine->playing && !playingHere)
+            drawHints(d, {{"START", engine->cuedPattern == pat ? "uncue" : "cue next"}, {"B+START", "now"}, {"L2/R2", "pattern"}, {"SEL", "help"}});
         else drawHints(d, {{"A+\x03\x01", "\x0b""1"}, {"A+\x04\x05", "\x0b""10"}, {"B+A", "clear"}, {"X", "hear"}, {"Y", "block"}, {"SEL", "help"}});
     }
 
@@ -467,8 +494,8 @@ public:
     void drawHelp(Draw& d) {
         drawOverlayBox(d, 24, 24, 592, 432);
         const char* lines[][2] = {
-            {"D-PAD", "move"}, {"SEL + D-PAD", "change screen"}, {"START", "play / stop pattern"},
-            {"SEL + START", "play the song"}, {"B + START", "play from this row"}, {"A", "insert last note"},
+            {"D-PAD", "move"}, {"SEL + D-PAD", "change screen"}, {"START", "play / stop; cue another"},
+            {"SEL + START", "play the song"}, {"B + START", "play now from this row"}, {"A", "insert last note"},
             {"A + \x03\x01 / \x04\x05", "change by 1 / 10 (octave)"}, {"B + A", "clear (empty note: OFF)"},
             {"B + D-PAD", "jump 16 rows / a track"}, {"X", "hear the note"}, {"Y + D-PAD", "mark a block"},
             {"Y+A Y+B Y+X", "copy, cut, paste"}, {"L1 / R1", "previous / next track"}, {"L2 / R2", "previous / next pattern"},
@@ -524,6 +551,7 @@ int main(int argc, char** argv) {
     bool nintendo = true;
     int zoom = 1;
     std::string shot, script;
+    int waitMs = 0;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         auto next = [&]() -> std::string { return i + 1 < argc ? argv[++i] : std::string(); };
@@ -533,6 +561,7 @@ int main(int argc, char** argv) {
         else if (a == "--samples") sampleFolders.push_back(next());
         else if (a == "--shot") shot = next();          // save the screen to a BMP after --press, then quit
         else if (a == "--press") script = next();       // comma list of presses, e.g. "Right,A,A+Right,SELECT+Right"
+        else if (a == "--wait") waitMs = std::atoi(next().c_str());   // with --shot: milliseconds to wait after the presses
         else if (!a.empty() && a[0] != '-') arg = a;
         else { fprintf(stderr, "usage: %s [--budget rg40xxv] [--layout nintendo|xbox] [--zoom N] [--samples DIR] [project.trkr | folder]\n", argv[0]); return 2; }
     }
@@ -602,6 +631,7 @@ int main(int argc, char** argv) {
     }
     size_t step = 0;
     int frames = 0;
+    Uint32 pressesDone = 0;
     while (!app.quit && !stopRequested) {
         input.beginFrame();
         SDL_Event e;
@@ -616,7 +646,8 @@ int main(int argc, char** argv) {
             if (step < steps.size()) {
                 auto [held, press] = steps[step++];
                 input.simulate(held, press);
-            } else if (frames > int(steps.size()) + 8) capture = true;
+                pressesDone = SDL_GetTicks();
+            } else if (frames > int(steps.size()) + 8 && SDL_TICKS_PASSED(SDL_GetTicks(), pressesDone + Uint32(waitMs))) capture = true;
         }
         frames++;
         app.handle(input);

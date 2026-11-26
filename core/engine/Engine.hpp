@@ -21,7 +21,7 @@ struct TrackMix { int level=100,pan=50; bool mute=false,solo=false; };
 struct Cell { int note=-1, velocity=100, instrument=-1, effect=NoEffect, value=0; };
 using PatternData = std::array<std::array<std::array<Cell,NoteColumns>,Tracks>,Rows>;
 struct Command {
-    enum Type { On, Off, Play, Stop, Panic, Edit, Tempo, Volume, Sustain, InstrumentEffects, DelayEffects, SynthParameters, Audition, Swing, TrackMixer, SongEntry, SongLength, PlaySong, CopyPattern, PatternLength } type;
+    enum Type { On, Off, Play, Stop, Panic, Edit, Tempo, Volume, Sustain, InstrumentEffects, DelayEffects, SynthParameters, Audition, Swing, TrackMixer, SongEntry, SongLength, PlaySong, CopyPattern, PatternLength, Cue } type;
     int a=0,b=0,c=0,d=0,e=-1,f=0,g=0;
     SynthPatch patch{};
     int pattern=0,column=0;
@@ -108,12 +108,14 @@ class Engine {
         case Command::Audition: {auto before=age;on(c.a,c.b,100,c.d);if(age!=before)for(auto& v:voices)if(v.active&&v.age==age&&!v.sequence)v.auditionFrames=int(Rate*.6);break;}
         case Command::SynthParameters: if(c.a>=0&&c.a<Instruments){patches[c.a]=clampPatch(c.patch);updateEnvelopeRates(c.a);}break;
         case Command::PlaySong: songMode=true;orderPosition=std::clamp(c.b,0,songLength-1);activePattern=song[orderPosition];startPlayback(c.a);break;
-        case Command::Play: songMode=false;activePattern=std::clamp(c.b,0,MaxPatterns-1);startPlayback(c.a);break;
+        case Command::Play: songMode=false;activePattern=std::clamp(c.b,0,MaxPatterns-1);cuedPattern=-1;startPlayback(c.a);break;
+        // Play pattern b when the current one reaches its end (leaves song mode then). b = -1 cancels.
+        case Command::Cue: cuedPattern=c.b<0?-1:std::clamp(c.b,0,MaxPatterns-1);break;
         case Command::SongEntry: if(c.a>=0&&c.a<MaxSong)song[c.a]=std::clamp(c.b,0,MaxPatterns-1);break;
         case Command::SongLength: songLength=std::clamp(c.a,1,MaxSong);orderPosition=std::min(orderPosition,songLength-1);break;
         case Command::CopyPattern: if(c.a>=0&&c.a<MaxPatterns&&c.b>=0&&c.b<MaxPatterns){patterns[c.b]=patterns[c.a];patternLengths[c.b]=patternLengths[c.a];}break;
         case Command::PatternLength: if(c.a>=0&&c.a<MaxPatterns){patternLengths[c.a]=std::clamp(c.b,1,Rows);if(c.a==activePattern&&cursor>=patternLengths[c.a]){cursor=0;advancePattern=true;}}break;
-        case Command::Stop: playing=false; [[fallthrough]];
+        case Command::Stop: playing=false;cuedPattern=-1; [[fallthrough]];
         case Command::Panic: resetVoices(); sustain=false; break;
         case Command::Edit: if(c.a>=0&&c.a<Rows&&c.b>=0&&c.b<Tracks&&c.pattern>=0&&c.pattern<MaxPatterns&&c.column>=0&&c.column<NoteColumns) patterns[c.pattern][c.a][c.b][c.column]={std::clamp(c.c,-2,127),std::clamp(c.d,1,127),std::clamp(c.e,-1,Instruments-1),std::clamp(c.f,0,int(Slice)),std::clamp(c.g,0,c.f==Offset?99:c.f==Slice?MaxSlices:100)}; break;
         case Command::TrackMixer: if(c.a>=0&&c.a<Tracks){
@@ -143,7 +145,7 @@ public:
     std::atomic<int> voicesSounding{0};
     std::atomic<float> voiceLoad{0};
     std::atomic<bool> playing{false};
-    std::atomic<int> row{0},lastNote{-1},bpm{120},playingPattern{0},songPosition{-1};
+    std::atomic<int> row{0},lastNote{-1},bpm{120},playingPattern{0},songPosition{-1},cuedPattern{-1};
     std::atomic<float> peak{0};
     std::array<std::atomic<float>,Tracks> trackPeaks{};
     std::atomic<bool> overflow{false};
@@ -160,7 +162,7 @@ public:
         float p=0;std::array<float,Tracks> meterPeaks{};
         for(unsigned i=0;i<frames;i++) {
             if(playing&&untilRow<=0) {
-                if(advancePattern){if(songMode){orderPosition=(orderPosition+1)%songLength;activePattern=song[orderPosition];}advancePattern=false;}
+                if(advancePattern){if(cuedPattern>=0){songMode=false;activePattern=cuedPattern;cuedPattern=-1;}else if(songMode){orderPosition=(orderPosition+1)%songLength;activePattern=song[orderPosition];}advancePattern=false;}
                 row=cursor;playingPattern=activePattern;songPosition=songMode?orderPosition:-1;
                 for(int t=0;t<Tracks;t++)for(int col=0;col<NoteColumns;col++) {
                     const Cell& cell=patterns[activePattern][cursor][t][col];

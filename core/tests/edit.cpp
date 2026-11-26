@@ -98,5 +98,41 @@ int main() {
     for (float x : out) energy += double(x) * x;
     assert(energy > 1e-3);
     printf("PASS: edit commands reach the engine\n");
+
+    // Cueing: pattern 2 takes over exactly when pattern 1 ends, and leaves song mode.
+    {
+        Project c = newProject();
+        c.patterns.push_back(PatternData{});
+        c.patternLengths = {16, 16};
+        std::array<Sample, Instruments> cs;
+        std::vector<std::string> cm;
+        assert(loadProjectSamples(c, finder, cs, cm, error));
+        Engine ce;
+        applyProject(ce, c, std::move(cs));
+        ce.push({Command::Tempo, 120});
+        ce.push({Command::Play, 0, 0});
+        std::vector<float> buf(2 * 480);
+        ce.render(buf.data(), 480);                       // 10 ms: row 0 of pattern 1
+        ce.push({Command::Cue, 0, 1});
+        ce.render(buf.data(), 480);
+        assert(ce.cuedPattern == 1 && ce.playingPattern == 0);
+        // 16 rows at 120 BPM = 2 s. Just before the end it's still pattern 1...
+        for (int i = 0; i < 196; i++) ce.render(buf.data(), 480);
+        assert(ce.playingPattern == 0 && ce.row == 15 && ce.cuedPattern == 1);
+        // ...and the first row after it is pattern 2, row 0.
+        for (int i = 0; i < 4; i++) ce.render(buf.data(), 480);
+        assert(ce.playingPattern == 1 && ce.row == 0 && ce.cuedPattern == -1);
+        // Cancelling: cue then un-cue; the pattern keeps looping.
+        ce.push({Command::Cue, 0, 0});
+        ce.push({Command::Cue, 0, -1});
+        for (int i = 0; i < 210; i++) ce.render(buf.data(), 480);
+        assert(ce.playingPattern == 1);
+        // Stop clears a cue.
+        ce.push({Command::Cue, 0, 0});
+        ce.push({Command::Stop});
+        ce.render(buf.data(), 480);
+        assert(ce.cuedPattern == -1 && !ce.playing);
+        printf("PASS: a cued pattern takes over at the end of the current one\n");
+    }
     return 0;
 }
