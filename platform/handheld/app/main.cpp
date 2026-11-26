@@ -233,6 +233,10 @@ public:
     bool tuningPending = false;    // pitch changed: stretch once the buttons rest
     Uint32 tuningChangedAt = 0;
 
+    // Song screen: the order patterns play in.
+    int songRow = 0, songTop = 0;
+    bool aOnSong = false;   // A went down on the Song screen: letting go without a direction opens the pattern
+
     // Project screen: tempo, swing, master and the shared delay.
     enum ProjectRow { PTempo, PSwing, PMaster, PDelayTime, PFeedback, PReturn, ProjectRows };
     int projectRow = 0;
@@ -1175,6 +1179,98 @@ public:
         }
     }
 
+    // ---- song ----
+    void sendSong() {
+        engine->push({Command::SongLength, int(project.song.size())});
+        for (size_t i = 0; i < project.song.size(); i++) engine->push({Command::SongEntry, int(i), project.song[i]});
+    }
+    // A new empty pattern (or a copy of `from`); its number, or -1 if there are already 32.
+    int addPattern(int from = -1) {
+        if (int(project.patterns.size()) >= MaxPatterns) { say("32 patterns is the most"); return -1; }
+        const int n = int(project.patterns.size());
+        project.patterns.push_back(from >= 0 ? project.patterns[size_t(from)] : PatternData{});
+        project.patternLengths.push_back(from >= 0 ? project.patternLengths[size_t(from)] : Rows);
+        if (from >= 0) engine->push({Command::CopyPattern, from, n});
+        else engine->push({Command::PatternLength, n, Rows});
+        return n;
+    }
+    // Which tracks of pattern p have any notes (for the song list's little map).
+    std::array<bool, Tracks> tracksUsed(int p) const {
+        std::array<bool, Tracks> used{};
+        const PatternData& data = project.patterns[size_t(p)];
+        for (int r = 0; r < project.patternLengths[size_t(p)]; r++)
+            for (int t = 0; t < Tracks; t++)
+                for (int c = 0; c < NoteColumns; c++) if (data[size_t(r)][size_t(t)][size_t(c)].note >= 0) used[size_t(t)] = true;
+        return used;
+    }
+    void songButton(Btn b, Input& in) {
+        const int dx = b == Left ? -1 : b == Right ? 1 : 0, dy = b == Up ? -1 : b == Down ? 1 : 0;
+        int& entry = project.song[size_t(songRow)];
+        if (dx || dy) {
+            if (in.held(A)) {
+                if (dx) {   // which pattern this entry plays; past the last makes a new one
+                    int next = entry + dx;
+                    if (next < 0) return;
+                    if (next >= int(project.patterns.size())) { next = addPattern(); if (next < 0) return; say("New pattern " + two(next + 1)); }
+                    entry = next;
+                    engine->push({Command::SongEntry, songRow, entry});
+                } else {    // its length
+                    int& len = project.patternLengths[size_t(entry)];
+                    len = std::clamp(len - dy, 1, Rows);
+                    engine->push({Command::PatternLength, entry, len});
+                }
+            } else if (in.held(B)) { songRow = std::clamp(songRow + dy * 16, 0, int(project.song.size()) - 1); }
+            else if (dy) songRow = std::clamp(songRow + dy, 0, int(project.song.size()) - 1);
+            return;
+        }
+        switch (b) {
+        case X:   // add an entry below, playing the same pattern
+            if (int(project.song.size()) >= MaxSong) { say("128 entries is the most"); break; }
+            project.song.insert(project.song.begin() + songRow + 1, entry);
+            songRow++;
+            sendSong();
+            break;
+        case A:
+            if (in.held(B)) {   // remove this entry
+                bUsed = true;
+                if (project.song.size() <= 1) { say("A song needs at least one entry"); break; }
+                project.song.erase(project.song.begin() + songRow);
+                songRow = std::min(songRow, int(project.song.size()) - 1);
+                sendSong();
+            } else if (in.held(Y)) {   // a copy of this pattern, for a variation
+                const int copy = addPattern(entry);
+                if (copy < 0) break;
+                entry = copy;
+                engine->push({Command::SongEntry, songRow, entry});
+                say("Pattern " + two(copy + 1) + " is a copy to change");
+            }
+            break;
+        default: break;
+        }
+    }
+    void drawSong(Draw& d) {
+        const int top = CellH * 2 + 4, rows = 17, listY = top + CellH + 4;
+        d.textAt(8, top, "SONG \x06 " + std::to_string(project.song.size()) + (project.song.size() == 1 ? " ENTRY" : " ENTRIES"), pal::amber);
+        d.textAt(8 + 22 * CellW, top, "TRACKS 1-16", pal::faint);
+        songRow = std::clamp(songRow, 0, int(project.song.size()) - 1);
+        songTop = std::clamp(songTop, std::max(0, songRow - rows + 1), songRow);
+        const int playing = engine->playing ? engine->songPosition.load() : -1;
+        for (int i = 0; i < rows && songTop + i < int(project.song.size()); i++) {
+            const int e = songTop + i, p = project.song[size_t(e)], y = listY + i * CellH;
+            const bool cur = e == songRow;
+            if (cur) d.fill(0, y, ScreenW, CellH, pal::select);
+            if (e == playing) d.textAt(2, y, "\x01", pal::green);
+            d.textAt(8 + CellW, y, three(e + 1), cur ? pal::text : pal::faint);
+            d.textAt(8 + 5 * CellW, y, "P" + two(p + 1), cur ? pal::amber : pal::gold);
+            d.textAt(8 + 9 * CellW, y, two(project.patternLengths[size_t(p)]) + " STEPS", cur ? pal::soft : pal::dim);
+            const auto used = tracksUsed(p);
+            for (int t = 0; t < Tracks; t++) d.fill(8 + 22 * CellW + t * 13, y + 5, 10, 8, used[size_t(t)] ? (cur ? pal::amber : pal::blue) : pal::key);
+        }
+        const int p = project.song[size_t(songRow)];
+        drawInfo(d, "ENTRY " + three(songRow + 1) + " PLAYS PATTERN " + two(p + 1) + " \x06 A opens it \x06 A+\x03\x01 another \x06 A+\x04\x05 length");
+        drawHints(d, {{"START", engine->playing ? "stop" : "play from here"}, {"X", "add"}, {"B+A", "remove"}, {"Y+A", "copy pattern"}});
+    }
+
     // ---- project ----
     void projectButton(Btn b, Input& in) {
         const int dx = b == Left ? -1 : b == Right ? 1 : 0, dy = b == Up ? -1 : b == Down ? 1 : 0;
@@ -1448,6 +1544,7 @@ public:
         for (Btn b : in.pressed()) {
             // Any other button while A or B is held makes it a combination, not a tap.
             if (b != B && in.held(B)) bUsed = true;
+            if (b == A) aOnSong = screen == ScrSong && !menuOpen && !helpOpen && !in.held(B) && !in.held(Y);
             if (b == A) { aUsed = false; aOpensPresets = onPresetRow(); aInSampleEditor = screen == ScrSound && !presetOpen && !menuOpen && !helpOpen && !spec().isSynth() && !in.held(B) && !in.held(Y); }
             else if (in.held(A)) aUsed = true;
             // A then B clears too, as B then A does (on Pattern, and resets in the Synth editor).
@@ -1462,6 +1559,11 @@ public:
             bool dir = b == Up || b == Down || b == Left || b == Right;
             if (dir && in.held(Select)) { navigate(b); selectUsed = true; continue; }
             if (b == A && in.held(Select)) { follow = true; selectUsed = true; say("Following the playhead"); continue; }
+            if (b == Start && screen == ScrSong && !in.held(Select)) {   // the song, from this entry; again stops
+                if (engine->playing) engine->push({Command::Stop});
+                else { engine->push({Command::PlaySong, 0, songRow}); follow = true; }
+                continue;
+            }
             if (b == Start) {
                 if (in.held(Select)) { startPressed(true, false); selectUsed = true; }
                 else if (in.held(B)) { startPressed(false, true); bUsed = true; }
@@ -1476,7 +1578,8 @@ public:
             // A tapped on its own on PRESET opens the list (held, A + D-pad steps presets).
             if (b == A && !aUsed && aOpensPresets && onPresetRow()) openPresets();
             if (b == A && !aUsed && aInSampleEditor && screen == ScrSound && !spec().isSynth()) sampleTapA();
-            if (b == A) aInSampleEditor = false;
+            if (b == A && !aUsed && aOnSong && screen == ScrSong) { pat = project.song[size_t(songRow)]; row = std::min(row, length() - 1); screen = ScrPattern; }
+            if (b == A) { aInSampleEditor = false; aOnSong = false; }
             if (b == A) aOpensPresets = false;
         }
         collectStretches();
@@ -1496,6 +1599,7 @@ public:
         else if (screen == ScrSound) synthButton(b, in);
         else if (screen == ScrMixer) mixerButton(b, in);
         else if (screen == ScrProject) projectButton(b, in);
+        else if (screen == ScrSong) songButton(b, in);
     }
     bool onPresetRow() {
         if (screen != ScrSound || presetOpen || menuOpen || helpOpen || !spec().isSynth()) return false;
@@ -2224,7 +2328,7 @@ public:
         drawChrome(d, project.instruments[size_t(shown)].isSynth());
         switch (screen) {
         case ScrPattern: drawPattern(d); break;
-        case ScrSong: drawPlaceholder(d, "SONG", "The order of patterns, up to 128 entries."); break;
+        case ScrSong: drawSong(d); break;
         case ScrInstrument: drawInstrument(d); if (chooserOpen) drawChooser(d); break;
         case ScrSound: if (presetOpen) drawPresets(d); else if (spec().isSynth()) drawSynth(d); else drawSampleEditor(d); break;
         case ScrMixer: drawMixer(d); break;
