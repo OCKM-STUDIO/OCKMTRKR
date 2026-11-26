@@ -22,6 +22,7 @@
 #include "Draw.hpp"
 #include "Input.hpp"
 #include "edit/PatternEdit.hpp"
+#include "synth/BuiltInPresets.hpp"
 #include "synth/PlaitsModelInfo.hpp"
 
 using namespace tracker;
@@ -114,7 +115,8 @@ public:
     std::string message;
     Uint32 messageUntil = 0;
     // Whether a held modifier has been used in a combination, so its release isn't a tap.
-    bool selectUsed = false, bUsed = false;
+    bool selectUsed = false, bUsed = false, aUsed = false;   // held as part of a combination
+    bool aOpensPresets = false;   // A went down on PRESET in the Synth editor: letting go opens the list
     SDL_AudioDeviceID device = 0;
     // While playing, the view pages with the playhead until the cursor is used;
     // then it stays with the cursor until Select + A turns following back on.
@@ -128,13 +130,20 @@ public:
     bool instList = false;   // cursor on the slot list (left) or the settings (right)
 
     // Synth editor (the Sound screen for a Braids or Plaits instrument)
-    enum SynthField { SModel, SHarmonics, STimbre, SColour, SAttack, SDecay, SSustain, SRelease };
+    enum SynthField { SPreset, SModel, SHarmonics, STimbre, SColour, SAttack, SDecay, SSustain, SRelease };
     int synthRow = 0;
     bool synthHeld = false;   // X started a note that keeps sounding until X again
-    int heldTrack = 0;
+    int heldTrack = 0, heldNote = 60;
+    // The built-in preset each instrument was last set from (-1: none). Shown as
+    // "edited" once the sound no longer matches it.
+    std::array<int, Instruments> presetOf{};
+    bool presetOpen = false;   // the preset list, over the Synth editor
+    int presetRow = 0, presetTop = 0, presetBeforeIndex = -1;
+    SynthPatch presetBefore;   // put back if the list is left with B
     // Y + A copies a whole instrument, Y + X pastes it into another slot.
     std::optional<InstrumentSpec> copiedSpec;
     Sample copiedSample;
+    int copiedPreset = -1;
 
     // Sample browser, opened from the Instrument screen
     struct Entry { std::string name, path; bool dir = false, wav = false; std::string meta; };
@@ -147,7 +156,7 @@ public:
     static constexpr int VisibleRows = 16, VisibleLanes = 3, LaneW = 16, GridX = 40, GridY = 72;
 
     explicit App(Project p, std::string projectName, std::unique_ptr<Engine> e)
-        : project(std::move(p)), name(std::move(projectName)), engine(std::move(e)) { lanes = projectLanes(project); }
+        : project(std::move(p)), name(std::move(projectName)), engine(std::move(e)) { lanes = projectLanes(project); presetOf.fill(-1); }
 
     int length() const { return project.patternLengths[size_t(pat)]; }
     PatternData& pattern() { return project.patterns[size_t(pat)]; }
@@ -299,6 +308,7 @@ public:
         if (s.type == type) return;
         s.type = type; s.path.clear(); s.demo = -1; s.oneShot = false; s.root = 60; s.edit = SampleEdit{};
         s.synth = SynthPatch{};
+        presetOf[size_t(inst)] = -1;
         s.synth.engine = type == "plaits" ? PlaitsEngine : BraidsEngine;
         if (type == "plaits") { s.synth.model = 0; s.synth.timbre = 50; }
         Sample fresh;
@@ -313,6 +323,7 @@ public:
         InstrumentFX fx = s.fx;
         s = InstrumentSpec{};
         s.fx = fx;
+        presetOf[size_t(inst)] = -1;
         withAudioPaused([&] { engine->resetVoices(); engine->samples[size_t(inst)] = Sample{}; });
     }
 
@@ -388,6 +399,7 @@ public:
     void copyInstrument() {
         copiedSpec = spec();
         copiedSample = engine->samples[size_t(inst)];   // only this thread writes samples
+        copiedPreset = presetOf[size_t(inst)];
         say("Copied instrument " + two(inst + 1) + ": Y+X pastes it into another slot");
     }
     void pasteInstrument() {
@@ -395,6 +407,7 @@ public:
         stopHeld();
         Sample s = copiedSample;
         spec() = *copiedSpec;
+        presetOf[size_t(inst)] = copiedPreset;
         withAudioPaused([&] { engine->resetVoices(); engine->samples[size_t(inst)] = std::move(s); });
         if (spec().isSynth()) sendSynth(inst);
         sendEffects(inst);
@@ -403,8 +416,8 @@ public:
 
     // ---- synth editor ----
     std::vector<SynthField> synthFields() const {
-        if (project.instruments[size_t(inst)].synth.engine == PlaitsEngine) return {SModel, SHarmonics, STimbre, SColour, SAttack, SDecay, SSustain, SRelease};
-        return {SModel, STimbre, SColour, SAttack, SDecay, SSustain, SRelease};
+        if (project.instruments[size_t(inst)].synth.engine == PlaitsEngine) return {SPreset, SModel, SHarmonics, STimbre, SColour, SAttack, SDecay, SSustain, SRelease};
+        return {SPreset, SModel, STimbre, SColour, SAttack, SDecay, SSustain, SRelease};
     }
     static int& synthValue(SynthPatch& p, SynthField f) {
         switch (f) {
@@ -420,6 +433,7 @@ public:
     }
     static const char* synthLabel(SynthField f, bool plaits) {
         switch (f) {
+        case SPreset: return "PRESET";
         case SModel: return "MODEL";
         case SHarmonics: return "HARMONICS";
         case STimbre: return "TIMBRE";
@@ -435,6 +449,7 @@ public:
         const SynthPatch& p = project.instruments[size_t(inst)].synth;
         bool plaits = p.engine == PlaitsEngine;
         switch (f) {
+        case SPreset: return "Built-in sounds. A+\x03\x01 steps through them, A+\x04\x05 jumps a group, A opens the list. Each sets the model, controls and envelope.";
         case SModel: return plaits ? plaitsModelInfo[p.model].character : synthModelInfo[p.model].character;
         case SHarmonics: return plaits ? plaitsModelInfo[p.model].harmonics : "";
         case STimbre: return plaits ? plaitsModelInfo[p.model].timbre : synthModelInfo[p.model].timbre;
@@ -447,6 +462,12 @@ public:
         return "";
     }
     void editSynth(SynthField f, int delta) {
+        if (f == SPreset) {
+            int at = presetOf[size_t(inst)];
+            if (delta == 1 || delta == -1) loadPreset(at < 0 ? (delta > 0 ? 0 : builtInPresetCount(spec().synth.engine) - 1) : at + delta, true);
+            else loadPreset(groupStep(at, delta > 0 ? 1 : -1), true);
+            return;
+        }
         SynthPatch& p = spec().synth;
         if (f == SModel) p.model = std::clamp(p.model + delta, 0, (p.engine == PlaitsEngine ? PlaitsModels : SynthModels) - 1);
         else synthValue(p, f) = std::clamp(synthValue(p, f) + delta, 0, 100);
@@ -455,23 +476,87 @@ public:
     }
     // B + A: back to the value a new synth starts with.
     void resetSynth(SynthField f) {
-        if (f == SModel) return;
+        if (f == SModel || f == SPreset) return;
         SynthPatch fresh;
         if (spec().synth.engine == PlaitsEngine) fresh.timbre = 50;
         synthValue(spec().synth, f) = synthValue(fresh, f);
         sendSynth(inst);
     }
+    // The note to hear an instrument on: its preset's, while it still sounds like one.
+    int hearNote() const {
+        int at = presetOf[size_t(inst)];
+        const SynthPatch& p = project.instruments[size_t(inst)].synth;
+        return at >= 0 && at < builtInPresetCount(p.engine) ? builtInPresets(p.engine)[at].note : 60;
+    }
     void startHeld() {
         stopHeld();
         heldTrack = lanes[size_t(lane)].track;
-        engine->push({Command::On, heldTrack, 60, 100, inst});
+        heldNote = hearNote();
+        engine->push({Command::On, heldTrack, heldNote, 100, inst});
         synthHeld = true;
     }
     void stopHeld() {
-        if (synthHeld) engine->push({Command::Off, heldTrack, 60});
+        if (synthHeld) engine->push({Command::Off, heldTrack, heldNote});
         synthHeld = false;
     }
+
+    // ---- presets ----
+    void loadPreset(int i, bool hear) {
+        SynthPatch& p = spec().synth;
+        int count = builtInPresetCount(p.engine);
+        i = std::clamp(i, 0, count - 1);
+        const BuiltInPreset& b = builtInPresets(p.engine)[i];
+        p = b.patch;
+        presetOf[size_t(inst)] = i;
+        sendSynth(inst);
+        if (synthHeld) startHeld();   // the new model needs a new note
+        else if (hear) engine->push({Command::Audition, lanes[size_t(lane)].track, b.note, 100, inst});
+    }
+    // The first preset of the next (+1) or this-or-previous (-1) group.
+    int groupStep(int at, int dir) const {
+        int engineKind = project.instruments[size_t(inst)].synth.engine, count = builtInPresetCount(engineKind);
+        const BuiltInPreset* list = builtInPresets(engineKind);
+        if (at < 0) return dir > 0 ? 0 : count - 1;
+        int g = list[at].group;
+        if (dir > 0) { int i = at; while (i < count && list[i].group == g) i++; return i < count ? i : at; }
+        int i = at;
+        while (i > 0 && list[i - 1].group == g) i--;            // start of this group
+        if (i == at && i > 0) { g = list[i - 1].group; while (i > 0 && list[i - 1].group == g) i--; }   // already there: previous group
+        return i;
+    }
+    void openPresets() {
+        presetBefore = spec().synth;
+        presetBeforeIndex = presetOf[size_t(inst)];
+        presetRow = std::max(0, presetBeforeIndex);
+        presetOpen = true;
+    }
+    void closePresets(bool putBack) {
+        if (putBack) {
+            spec().synth = presetBefore;
+            presetOf[size_t(inst)] = presetBeforeIndex;
+            sendSynth(inst);
+            if (synthHeld) startHeld();
+            say("Back to the sound you had");
+        }
+        presetOpen = false;
+    }
+    void presetButton(Btn b, Input& in) {
+        int count = builtInPresetCount(spec().synth.engine);
+        if (b == Up || b == Down) {
+            int dy = b == Up ? -1 : 1;
+            if (in.held(B)) { bUsed = true; presetRow = groupStep(presetRow, dy); }
+            else presetRow = std::clamp(presetRow + dy, 0, count - 1);
+            loadPreset(presetRow, true);
+        } else if (b == A) {
+            if (presetOf[size_t(inst)] != presetRow) loadPreset(presetRow, false);
+            closePresets(false);
+            say("Instrument " + two(inst + 1) + ": " + builtInPresets(spec().synth.engine)[presetRow].name);
+        } else if (b == X) {
+            if (synthHeld) stopHeld(); else startHeld();
+        }
+    }
     void synthButton(Btn b, Input& in) {
+        if (presetOpen) { presetButton(b, in); return; }
         if (b == L1 || b == R1) { stopHeld(); inst = std::clamp(inst + (b == L1 ? -1 : 1), 0, Instruments - 1); return; }
         if (!spec().isSynth()) { if (b == X && in.held(Y)) pasteInstrument(); return; }
         auto fields = synthFields();
@@ -631,22 +716,25 @@ public:
         } else if (b == X && n) {
             const Entry& e = entries[size_t(browseRow)];
             if (previewing == e.name) stopPreview(); else preview(e);
-        } else if (b == B && !in.held(Y)) {
-            namespace fs = std::filesystem;
-            std::string up = upFrom(browseDir);
-            if (up.empty() || !fs::is_directory(up)) { stopPreview(); browsing = false; return; }
-            std::string from = browseDir;
-            listFolder(up);
-            for (size_t i = 0; i < entries.size(); i++) if (entries[i].path == from) browseRow = int(i);
         }
     }
+    // B in the browser: up a folder; at the top, close it.
+    void browseUp() {
+        std::string up = upFrom(browseDir);
+        std::error_code ec;
+        if (up.empty() || !std::filesystem::is_directory(up, ec)) { closeBrowser(); return; }
+        std::string from = browseDir;
+        listFolder(up);
+        for (size_t i = 0; i < entries.size(); i++) if (entries[i].path == from) browseRow = int(i);
+    }
+    void closeBrowser() { stopPreview(); browsing = false; }
 
     // ---- input ----
     void navigate(Btn b) {
         Screen before = screen;
         navigateTo(b);
         if (before != screen && browsing) { stopPreview(); browsing = false; }
-        if (before == ScrSound && screen != ScrSound) stopHeld();
+        if (before == ScrSound && screen != ScrSound) { stopHeld(); presetOpen = false; }
         // Arriving from Pattern opens the instrument under the cursor.
         if (before == ScrPattern && screen == ScrInstrument && cell().instrument >= 0) inst = cell().instrument;
     }
@@ -662,8 +750,17 @@ public:
 
     void handle(Input& in) {
         for (Btn b : in.pressed()) {
-            if (menuOpen) { menuButton(b); continue; }
-            if (helpOpen) { helpOpen = false; continue; }
+            // Any other button while A or B is held makes it a combination, not a tap.
+            if (b != B && in.held(B)) bUsed = true;
+            if (b == A) { aUsed = false; aOpensPresets = onPresetRow(); } else if (in.held(A)) aUsed = true;
+            // A then B clears too, as B then A does (on Pattern, and resets in the Synth editor).
+            if (b == B && in.held(A) && !menuOpen && !helpOpen && (screen == ScrPattern || (screen == ScrSound && !presetOpen))) {
+                bUsed = true;
+                screenButton(A, in);
+                continue;
+            }
+            if (menuOpen) { if (b == B) bUsed = true; menuButton(b); continue; }
+            if (helpOpen) { if (b == B) bUsed = true; helpOpen = false; continue; }
             if (b == Menu) { menuOpen = true; menuItem = 0; continue; }
             bool dir = b == Up || b == Down || b == Left || b == Right;
             if (dir && in.held(Select)) { navigate(b); selectUsed = true; continue; }
@@ -674,13 +771,47 @@ public:
                 else startPressed(false, false);
                 continue;
             }
-            if (screen == ScrPattern) patternButton(b, in);
-            else if (screen == ScrInstrument) instrumentButton(b, in);
-            else if (screen == ScrSound) synthButton(b, in);
+            screenButton(b, in);
         }
         for (Btn b : in.released()) {
             if (b == Select) { if (!selectUsed && !menuOpen) helpOpen = !helpOpen; selectUsed = false; }
-            if (b == B) { if (!bUsed && selecting) selecting = false; bUsed = false; }
+            if (b == B) { if (!bUsed && !in.held(Select)) back(); bUsed = false; }
+            // A tapped on its own on PRESET opens the list (held, A + D-pad steps presets).
+            if (b == A && !aUsed && aOpensPresets && onPresetRow()) openPresets();
+            if (b == A) aOpensPresets = false;
+        }
+        // Holding B closes the sample picker or the preset list from anywhere in it.
+        if ((browsing || presetOpen) && in.held(B) && !bUsed && in.heldFor(B) > 450) {
+            bUsed = true;
+            if (browsing) { closeBrowser(); say("Sample picker closed; instrument unchanged"); }
+            else closePresets(true);
+        }
+    }
+
+    void screenButton(Btn b, Input& in) {
+        if (screen == ScrPattern) patternButton(b, in);
+        else if (screen == ScrInstrument) instrumentButton(b, in);
+        else if (screen == ScrSound) synthButton(b, in);
+    }
+    bool onPresetRow() {
+        if (screen != ScrSound || presetOpen || menuOpen || helpOpen || !spec().isSynth()) return false;
+        auto f = synthFields();
+        return f[size_t(std::clamp(synthRow, 0, int(f.size()) - 1))] == SPreset;
+    }
+
+    // B on its own (a tap, not part of a combination): back one level.
+    void back() {
+        if (screen == ScrPattern) { selecting = false; return; }
+        if (screen == ScrInstrument) {
+            if (browsing) browseUp();
+            else if (!instList) instList = true;
+            return;
+        }
+        if (screen == ScrSound) {
+            if (presetOpen) { closePresets(true); return; }
+            stopHeld();
+            screen = ScrInstrument;
+            instList = true;
         }
     }
 
@@ -988,7 +1119,7 @@ public:
         }
         if (entries.empty()) d.textAt(6, listY, "No folders or WAV files here.", pal::dim);
         drawInfo(d, previewing.empty() ? "Choosing a sample for instrument " + two(inst + 1) : "\x07 Previewing " + previewing);
-        drawHints(d, {{"X", "preview"}, {"A", "open / use"}, {"B", "up a folder"}, {"B+\x04\x05", "page"}});
+        drawHints(d, {{"X", "preview"}, {"A", "open / use"}, {"B", "up"}, {"hold B", "close"}, {"B+\x04\x05", "page"}});
     }
 
     static std::vector<std::string> wrap(const std::string& text, size_t width) {
@@ -1034,7 +1165,16 @@ public:
             if (f == SAttack) y += 12;
             if (cur) d.textOn(labelX - 4, y, " " + std::string(synthLabel(f, plaits)) + " ", pal::bg, pal::amber);
             else d.textAt(labelX, y, synthLabel(f, plaits), pal::dim);
-            if (f == SModel) {
+            if (f == SPreset) {
+                int at = presetOf[size_t(inst)];
+                if (at < 0) d.textAt(barX, y, "none", pal::faint);
+                else {
+                    const BuiltInPreset& b = builtInPresets(p.engine)[at];
+                    int ex = d.textAt(barX, y, b.name, cur ? pal::text : pal::soft);
+                    if (!samePatch(p, b.patch)) d.textAt(ex + CellW, y, "edited", pal::amber);
+                    else d.textAt(ex + CellW, y, presetGroupNames[b.group], pal::faint);
+                }
+            } else if (f == SModel) {
                 std::string m = std::to_string(p.model + 1) + " " + plain(plaits ? plaitsModelNames[p.model] : synthModelNames[p.model]);
                 d.textAt(barX, y, fit(m, 34), cur ? pal::text : pal::soft);
             } else {
@@ -1045,16 +1185,46 @@ public:
                 if (f == SAttack || f == SDecay || f == SRelease) value += std::string(5 - value.size(), ' ') + envelopeTime(v);
                 d.textAt(valX, y, value, cur ? pal::text : pal::soft);
             }
-            y += CellH + 8;
+            y += CellH + 6;
         }
         // What the current control does on this model.
         SynthField f = fields[size_t(synthRow)];
         int ty = 312;
-        if (f != SModel) for (const auto& l : wrap(plain(synthHelp(SModel)), 51)) { if (ty > 330) break; d.textAt(16, ty, l, pal::faint); ty += 22; }
-        if (f != SModel) ty += 6;
+        bool modelLine = f != SModel && f != SPreset;
+        if (modelLine) for (const auto& l : wrap(plain(synthHelp(SModel)), 51)) { if (ty > 334) break; d.textAt(16, ty, l, pal::faint); ty += 22; }
+        if (modelLine) ty += 6;
         for (const auto& l : wrap(plain(synthHelp(f)), 51)) { if (ty > 392) break; d.textAt(16, ty, l, pal::soft); ty += 22; }
         drawInfo(d, "Y+A copies this instrument \x06 Y+X pastes one here");
-        drawHints(d, {{"A+\x03\x01/\x04\x05", "1/10"}, {"X", synthHeld ? "stop" : "play"}, {"B+A", "reset"}, {"L1/R1", "instr"}});
+        if (f == SPreset) drawHints(d, {{"A", "list"}, {"A+\x03\x01", "next"}, {"X", synthHeld ? "stop" : "play"}, {"B", "back"}, {"L1/R1", "instr"}});
+        else drawHints(d, {{"A+\x03\x01/\x04\x05", "1/10"}, {"X", synthHeld ? "stop" : "play"}, {"B+A", "reset"}, {"B", "back"}});
+    }
+
+    void drawPresets(Draw& d) {
+        const int top = CellH * 2;
+        const SynthPatch& p = spec().synth;
+        const BuiltInPreset* list = builtInPresets(p.engine);
+        int count = builtInPresetCount(p.engine);
+        presetRow = std::clamp(presetRow, 0, count - 1);
+        d.fill(0, top, ScreenW, 22, pal::panel);
+        d.textAt(6, top + 2, two(inst + 1) + " \x06 " + (p.engine == PlaitsEngine ? "PLAITS" : "BRAIDS") + " PRESETS", pal::text);
+        std::string pos = std::to_string(presetRow + 1) + " / " + std::to_string(count);
+        d.textAt(ScreenW - 6 - int(pos.size()) * CellW, top + 2, pos, pal::dim);
+        const int listY = top + 28, rows = 18;
+        presetTop = std::clamp(presetTop, std::max(0, presetRow - rows + 1), presetRow);
+        for (int i = 0; i < rows && presetTop + i < count; i++) {
+            int n = presetTop + i, y = listY + i * CellH;
+            const BuiltInPreset& b = list[n];
+            bool cur = n == presetRow;
+            if (cur) d.fill(0, y, ScreenW, CellH, pal::amber);
+            bool firstOfGroup = n == 0 || list[n - 1].group != b.group;
+            if (firstOfGroup || cur) d.textAt(6, y, presetGroupNames[b.group], cur ? pal::bg : pal::dim);
+            d.textAt(6 + 7 * CellW, y, b.name, cur ? pal::bg : pal::text);
+            const char* model = p.engine == PlaitsEngine ? plaitsModelNames[b.patch.model] : synthModelNames[b.patch.model];
+            d.textAt(6 + 25 * CellW, y, fit(plain(model), 27), cur ? pal::bg : pal::faint);
+            if (firstOfGroup && n > 0 && !cur) d.fill(6, y, ScreenW - 12, 1, pal::line);
+        }
+        drawInfo(d, "Each one plays as you move \x06 A keeps it \x06 B puts yours back");
+        drawHints(d, {{"\x04\x05", "hear"}, {"B+\x04\x05", "group"}, {"A", "keep"}, {"B", "cancel"}, {"X", synthHeld ? "stop" : "hold"}});
     }
 
     void drawPlaceholder(Draw& d, const char* title, const char* what) {
@@ -1077,7 +1247,7 @@ public:
         const char* lines[][2] = {
             {"D-PAD", "move"}, {"SEL + D-PAD", "change screen"}, {"START", "play / stop; cue another"},
             {"SEL + START", "play the song"}, {"B + START", "play now from this row"}, {"A", "insert last note"},
-            {"A + \x03\x01 / \x04\x05", "change by 1 / 10 (octave)"}, {"B + A", "clear (empty note: OFF)"},
+            {"A + \x03\x01 / \x04\x05", "change by 1 / 10 (octave)"}, {"A + B", "clear (empty step: OFF)"},
             {"B + D-PAD", "jump 16 rows / a track"}, {"X", "hear the note"}, {"Y + D-PAD", "mark a block"},
             {"Y+A Y+B Y+X", "copy, cut, paste"}, {"L1 / R1", "previous / next track"}, {"L2 / R2", "previous / next pattern"},
             {"SEL + A", "follow the playhead"}, {"MENU", "menu, quit"}};
@@ -1105,7 +1275,7 @@ public:
         case ScrPattern: drawPattern(d); break;
         case ScrSong: drawPlaceholder(d, "SONG", "The order of patterns, up to 128 entries."); break;
         case ScrInstrument: drawInstrument(d); break;
-        case ScrSound: drawSynth(d); break;
+        case ScrSound: if (presetOpen) drawPresets(d); else drawSynth(d); break;
         case ScrMixer: drawPlaceholder(d, "MIXER", "16 tracks: level, pan, mute, solo."); break;
         case ScrProject: drawPlaceholder(d, "PROJECT", "Tempo, swing, delay, files."); break;
         }
@@ -1212,7 +1382,7 @@ int main(int argc, char** argv) {
     input.nintendo = nintendo;
     SDL_PauseAudioDevice(device, 0);
     Uint32 lastLog = SDL_GetTicks();
-    // Scripted presses for --shot: each item is BUTTON or HELD+BUTTON.
+    // Scripted presses for --shot: each item is BUTTON, HELD+BUTTON or - (a pause).
     std::vector<std::pair<int, int>> steps;
     auto btnOf = [](std::string s) { for (auto& ch : s) ch = char(toupper(ch)); for (int b = 0; b < BtnCount; b++) if (s == btnName(Btn(b))) return b; return -1; };
     for (size_t at = 0; !script.empty() && at <= script.size();) {
@@ -1220,6 +1390,7 @@ int main(int argc, char** argv) {
         std::string item = script.substr(at, end - at); size_t plus = item.find('+');
         int held = plus == std::string::npos ? -1 : btnOf(item.substr(0, plus)), press = btnOf(plus == std::string::npos ? item : item.substr(plus + 1));
         if (press >= 0) steps.push_back({held, press});
+        else if (item == "-") steps.push_back({-1, -1});   // a pause: one frame with nothing pressed
         at = end + 1;
     }
     size_t step = 0;
@@ -1238,7 +1409,7 @@ int main(int argc, char** argv) {
         if (!shot.empty() && frames > 2) {
             if (step < steps.size()) {
                 auto [held, press] = steps[step++];
-                input.simulate(held, press);
+                if (press >= 0) input.simulate(held, press);
                 pressesDone = SDL_GetTicks();
             } else if (frames > int(steps.size()) + 8 && SDL_TICKS_PASSED(SDL_GetTicks(), pressesDone + Uint32(waitMs))) capture = true;
         }
