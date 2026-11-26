@@ -93,7 +93,7 @@ static NSDictionary* normalizePatternProject(id p,int maxEffect=int(Colour),bool
 static NSDictionary* sampleEditDictionary(SampleEdit e){NSMutableArray* chops=[NSMutableArray array];for(int marker:e.chops)[chops addObject:@(marker)];return @{@"start":@(e.start),@"end":@(e.end),@"fadeIn":@(e.fadeIn),@"fadeOut":@(e.fadeOut),@"reverse":@(e.reverse),@"normalize":@(e.normalize),@"chops":chops};}
 static SampleEdit sampleEditFromDictionary(NSDictionary* e){SampleEdit edit;edit.start=[e[@"start"]intValue];edit.end=[e[@"end"]intValue];edit.fadeIn=[e[@"fadeIn"]intValue];edit.fadeOut=[e[@"fadeOut"]intValue];edit.reverse=[e[@"reverse"]boolValue];edit.normalize=[e[@"normalize"]boolValue];id chops=e[@"chops"];if([chops isKindOfClass:NSArray.class])for(id marker in chops)edit.chops.push_back([marker intValue]);return edit;}
 static NSDictionary* normalizeProject(id p){
-    if(![p isKindOfClass:NSDictionary.class]||!projectInteger(p[@"version"],1,15))return nil;
+    if(![p isKindOfClass:NSDictionary.class]||!projectInteger(p[@"version"],1,16))return nil;
     int version=[p[@"version"]intValue];
     BOOL edits=version>=9;NSMutableDictionary* input=[p mutableCopy];if(edits)input[@"version"]=@8;
     // Before version 14 the tenth effect was SLC (pick a slice). Slices are now chosen by notes, and the
@@ -134,10 +134,12 @@ static NSDictionary* normalizeProject(id p){
             if(!(value==0||(value>=30&&value<=300))||!projectInteger(inst[@"sync"],0,1)||!projectInteger(inst[@"stretch"],0,1))return nil;
             if(![inst[@"type"]isEqual:@"sample"]&&(value!=0||[inst[@"sync"]intValue]||[inst[@"stretch"]intValue]))return nil;
         }else{inst[@"bpm"]=@0.;inst[@"sync"]=@0;inst[@"stretch"]=@0;}
+        // Version 16: each instrument's level in dB.
+        if(version>=16){if(!projectInteger(inst[@"level"],MinLevel,MaxLevel))return nil;}else inst[@"level"]=@0;
         [instruments addObject:inst];
     }
     NSMutableArray* lengths=[NSMutableArray array];
     if([p[@"version"]intValue]>=10){id inputLengths=p[@"patternLengths"];if(![inputLengths isKindOfClass:NSArray.class]||[inputLengths count]!=[result[@"patterns"]count])return nil;for(id length in inputLengths){if(!projectInteger(length,1,Rows))return nil;[lengths addObject:length];}}
     else for(NSUInteger i=0;i<[result[@"patterns"]count];i++)[lengths addObject:@(Rows)];
-    result[@"patternLengths"]=lengths;result[@"instruments"]=instruments;result[@"version"]=@15;return result;
+    result[@"patternLengths"]=lengths;result[@"instruments"]=instruments;result[@"version"]=@16;return result;
 }

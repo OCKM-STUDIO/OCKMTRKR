@@ -1,6 +1,6 @@
 #pragma once
 // OCKM TRKR projects (.trkr; .trackermac before 26 November 2026) in plain C++: read, find samples, load into the Engine.
-// Reads versions 8 to 15, as saved by the Mac app since patterns gained a bank and
+// Reads versions 8 to 16, as saved by the Mac app since patterns gained a bank and
 // note columns. Older projects: open and save them once on the Mac.
 // The checks mirror the Mac's normalizeProject (platform/mac/src/ProjectFormat.hpp).
 #include <array>
@@ -12,6 +12,7 @@
 #include <vector>
 #include "engine/Engine.hpp"
 #include "engine/Stretch.hpp"
+#include "engine/Loudness.hpp"
 #include "project/Json.hpp"
 #include "project/Wav.hpp"
 
@@ -33,7 +34,7 @@ struct InstrumentSpec {
 };
 
 struct Project {
-    int version = 15, bpm = 120, volume = 80, swing = 50;
+    int version = 16, bpm = 120, volume = 80, swing = 50;
     DelaySettings delay;
     std::array<TrackMix, Tracks> mixer{};
     std::array<InstrumentSpec, Instruments> instruments{};
@@ -52,7 +53,7 @@ inline bool parseProject(const std::string& text, Project& out, std::string& err
     Json p;
     std::string why;
     if (!parseJson(text, p, why)) return fail(error, "That file isn't valid JSON (" + why + ").");
-    if (!p.isObject() || !p["version"].isInt(1, 15)) return fail(error, "That isn't an OCKM TRKR project (supported versions: 8 to 15).");
+    if (!p.isObject() || !p["version"].isInt(1, 16)) return fail(error, "That isn't an OCKM TRKR project (supported versions: 8 to 16).");
     const int version = p["version"].toInt();
     if (version < 8) return fail(error, "This project is from an older OCKM TRKR (version " + std::to_string(version) + "). Open it on the Mac and save it once to update it.");
     const int maxEffect = version >= 11 ? LastEffect : int(Colour);   // 9 was SLC before version 14, K since
@@ -90,6 +91,10 @@ inline bool parseProject(const std::string& text, Project& out, std::string& err
             if (!keys.isString() || (keys.string != "pitch" && keys.string != "slices")) return fail(error, where + " has an unknown keys setting.");
             if (!in["tune"].isInt(-MaxTune, MaxTune) || !in["fine"].isInt(-MaxFine, MaxFine)) return fail(error, where + " has its tuning out of range.");
             s.sliceKeys = keys.string == "slices"; s.tune = in["tune"].toInt(); s.fine = in["fine"].toInt();
+        }
+        if (version >= 16) {
+            if (!in["level"].isInt(MinLevel, MaxLevel)) return fail(error, where + " has its level out of range.");
+            s.fx.level = in["level"].toInt();
         }
         if (version >= 15) {
             const Json& bpm = in["bpm"];
@@ -290,6 +295,7 @@ inline void applyProject(Engine& e, const Project& p, std::array<Sample, Instrum
         e.push(c);
         const auto& fx = p.instruments[size_t(i)].fx;
         e.push({Command::InstrumentEffects, i, fx.filter, fx.cutoff, fx.send});
+        e.push({Command::InstrumentLevel, i, fx.level});
     }
     for (int t = 0; t < Tracks; t++) {
         const auto& m = p.mixer[size_t(t)];

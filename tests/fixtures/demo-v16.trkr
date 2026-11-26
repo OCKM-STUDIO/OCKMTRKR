@@ -1,5 +1,5 @@
 {
- "version": 15,
+ "version": 16,
  "patternLengths": [
   32,
   16
@@ -150,7 +150,8 @@
    "fine": 0,
    "bpm": 120,
    "sync": 1,
-   "stretch": 1
+   "stretch": 1,
+   "level": 0
   },
   {
    "path": "",
@@ -187,7 +188,8 @@
    "fine": 0,
    "bpm": 0,
    "sync": 0,
-   "stretch": 0
+   "stretch": 0,
+   "level": -3
   },
   {
    "path": "",
@@ -224,7 +226,8 @@
    "fine": 0,
    "bpm": 0,
    "sync": 0,
-   "stretch": 0
+   "stretch": 0,
+   "level": 0
   },
   {
    "path": "",
@@ -261,7 +264,8 @@
    "fine": 0,
    "bpm": 0,
    "sync": 0,
-   "stretch": 0
+   "stretch": 0,
+   "level": 0
   },
   {
    "path": "",
@@ -298,7 +302,8 @@
    "fine": 0,
    "bpm": 0,
    "sync": 0,
-   "stretch": 0
+   "stretch": 0,
+   "level": 0
   },
   {
    "path": "",
@@ -335,7 +340,8 @@
    "fine": 0,
    "bpm": 0,
    "sync": 0,
-   "stretch": 0
+   "stretch": 0,
+   "level": 0
   },
   {
    "path": "",
@@ -372,7 +378,8 @@
    "fine": 0,
    "bpm": 0,
    "sync": 0,
-   "stretch": 0
+   "stretch": 0,
+   "level": 0
   },
   {
    "path": "",
@@ -409,7 +416,8 @@
    "fine": 0,
    "bpm": 0,
    "sync": 0,
-   "stretch": 0
+   "stretch": 0,
+   "level": 0
   },
   {
    "path": "",
@@ -446,7 +454,8 @@
    "fine": 0,
    "bpm": 0,
    "sync": 0,
-   "stretch": 0
+   "stretch": 0,
+   "level": 0
   },
   {
    "path": "",
@@ -483,7 +492,8 @@
    "fine": 0,
    "bpm": 0,
    "sync": 0,
-   "stretch": 0
+   "stretch": 0,
+   "level": 0
   },
   {
    "path": "",
@@ -520,7 +530,8 @@
    "fine": 0,
    "bpm": 0,
    "sync": 0,
-   "stretch": 0
+   "stretch": 0,
+   "level": 0
   },
   {
    "path": "",
@@ -557,7 +568,8 @@
    "fine": 0,
    "bpm": 0,
    "sync": 0,
-   "stretch": 0
+   "stretch": 0,
+   "level": 0
   },
   {
    "path": "",
@@ -594,7 +606,8 @@
    "fine": 0,
    "bpm": 0,
    "sync": 0,
-   "stretch": 0
+   "stretch": 0,
+   "level": 0
   },
   {
    "path": "",
@@ -631,7 +644,8 @@
    "fine": 0,
    "bpm": 0,
    "sync": 0,
-   "stretch": 0
+   "stretch": 0,
+   "level": 0
   },
   {
    "path": "",
@@ -668,7 +682,8 @@
    "fine": 0,
    "bpm": 0,
    "sync": 0,
-   "stretch": 0
+   "stretch": 0,
+   "level": 0
   },
   {
    "path": "",
@@ -705,7 +720,8 @@
    "fine": 0,
    "bpm": 0,
    "sync": 0,
-   "stretch": 0
+   "stretch": 0,
+   "level": 0
   },
   {
    "path": "",
@@ -742,7 +758,8 @@
    "fine": 0,
    "bpm": 0,
    "sync": 0,
-   "stretch": 0
+   "stretch": 0,
+   "level": 0
   },
   {
    "path": "",
@@ -779,7 +796,8 @@
    "fine": 0,
    "bpm": 0,
    "sync": 0,
-   "stretch": 0
+   "stretch": 0,
+   "level": 0
   },
   {
    "path": "",
@@ -816,7 +834,8 @@
    "fine": 0,
    "bpm": 0,
    "sync": 0,
-   "stretch": 0
+   "stretch": 0,
+   "level": 0
   },
   {
    "path": "",
@@ -853,7 +872,8 @@
    "fine": 0,
    "bpm": 0,
    "sync": 0,
-   "stretch": 0
+   "stretch": 0,
+   "level": 0
   },
   {
    "path": "",
@@ -890,7 +910,8 @@
    "fine": 0,
    "bpm": 0,
    "sync": 0,
-   "stretch": 0
+   "stretch": 0,
+   "level": 0
   },
   {
    "path": "",
@@ -927,7 +948,8 @@
    "fine": 0,
    "bpm": 0,
    "sync": 0,
-   "stretch": 0
+   "stretch": 0,
+   "level": 0
   },
   {
    "path": "",
@@ -964,7 +986,8 @@
    "fine": 0,
    "bpm": 0,
    "sync": 0,
-   "stretch": 0
+   "stretch": 0,
+   "level": 0
   },
   {
    "path": "",
@@ -1001,7 +1024,8 @@
    "fine": 0,
    "bpm": 0,
    "sync": 0,
-   "stretch": 0
+   "stretch": 0,
+   "level": 0
   },
   {
    "path": "",
@@ -1038,7 +1062,8 @@
    "fine": 0,
    "bpm": 0,
    "sync": 0,
-   "stretch": 0
+   "stretch": 0,
+   "level": 0
   },
   {
    "path": "",
@@ -1075,7 +1100,8 @@
    "fine": 0,
    "bpm": 0,
    "sync": 0,
-   "stretch": 0
+   "stretch": 0,
+   "level": 0
   },
   {
    "path": "",
@@ -1112,7 +1138,8 @@
    "fine": 0,
    "bpm": 0,
    "sync": 0,
-   "stretch": 0
+   "stretch": 0,
+   "level": 0
   },
   {
    "path": "",
@@ -1149,7 +1176,8 @@
    "fine": 0,
    "bpm": 0,
    "sync": 0,
-   "stretch": 0
+   "stretch": 0,
+   "level": 0
   },
   {
    "path": "",
@@ -1186,7 +1214,8 @@
    "fine": 0,
    "bpm": 0,
    "sync": 0,
-   "stretch": 0
+   "stretch": 0,
+   "level": 0
   },
   {
    "path": "",
@@ -1223,7 +1252,8 @@
    "fine": 0,
    "bpm": 0,
    "sync": 0,
-   "stretch": 0
+   "stretch": 0,
+   "level": 0
   },
   {
    "path": "",
@@ -1260,7 +1290,8 @@
    "fine": 0,
    "bpm": 0,
    "sync": 0,
-   "stretch": 0
+   "stretch": 0,
+   "level": 0
   },
   {
    "path": "",
@@ -1297,7 +1328,8 @@
    "fine": 0,
    "bpm": 0,
    "sync": 0,
-   "stretch": 0
+   "stretch": 0,
+   "level": 0
   },
   {
    "path": "",
@@ -1334,7 +1366,8 @@
    "fine": 0,
    "bpm": 0,
    "sync": 0,
-   "stretch": 0
+   "stretch": 0,
+   "level": 0
   },
   {
    "path": "",
@@ -1371,7 +1404,8 @@
    "fine": 0,
    "bpm": 0,
    "sync": 0,
-   "stretch": 0
+   "stretch": 0,
+   "level": 0
   },
   {
    "path": "",
@@ -1408,7 +1442,8 @@
    "fine": 0,
    "bpm": 0,
    "sync": 0,
-   "stretch": 0
+   "stretch": 0,
+   "level": 0
   },
   {
    "path": "",
@@ -1445,7 +1480,8 @@
    "fine": 0,
    "bpm": 0,
    "sync": 0,
-   "stretch": 0
+   "stretch": 0,
+   "level": 0
   },
   {
    "path": "",
@@ -1482,7 +1518,8 @@
    "fine": 0,
    "bpm": 0,
    "sync": 0,
-   "stretch": 0
+   "stretch": 0,
+   "level": 0
   },
   {
    "path": "",
@@ -1519,7 +1556,8 @@
    "fine": 0,
    "bpm": 0,
    "sync": 0,
-   "stretch": 0
+   "stretch": 0,
+   "level": 0
   },
   {
    "path": "",
@@ -1556,7 +1594,8 @@
    "fine": 0,
    "bpm": 0,
    "sync": 0,
-   "stretch": 0
+   "stretch": 0,
+   "level": 0
   },
   {
    "path": "",
@@ -1593,7 +1632,8 @@
    "fine": 0,
    "bpm": 0,
    "sync": 0,
-   "stretch": 0
+   "stretch": 0,
+   "level": 0
   },
   {
    "path": "",
@@ -1630,7 +1670,8 @@
    "fine": 0,
    "bpm": 0,
    "sync": 0,
-   "stretch": 0
+   "stretch": 0,
+   "level": 0
   },
   {
    "path": "",
@@ -1667,7 +1708,8 @@
    "fine": 0,
    "bpm": 0,
    "sync": 0,
-   "stretch": 0
+   "stretch": 0,
+   "level": 0
   },
   {
    "path": "",
@@ -1704,7 +1746,8 @@
    "fine": 0,
    "bpm": 0,
    "sync": 0,
-   "stretch": 0
+   "stretch": 0,
+   "level": 0
   },
   {
    "path": "",
@@ -1741,7 +1784,8 @@
    "fine": 0,
    "bpm": 0,
    "sync": 0,
-   "stretch": 0
+   "stretch": 0,
+   "level": 0
   },
   {
    "path": "",
@@ -1778,7 +1822,8 @@
    "fine": 0,
    "bpm": 0,
    "sync": 0,
-   "stretch": 0
+   "stretch": 0,
+   "level": 0
   },
   {
    "path": "",
@@ -1815,7 +1860,8 @@
    "fine": 0,
    "bpm": 0,
    "sync": 0,
-   "stretch": 0
+   "stretch": 0,
+   "level": 0
   },
   {
    "path": "",
@@ -1852,7 +1898,8 @@
    "fine": 0,
    "bpm": 0,
    "sync": 0,
-   "stretch": 0
+   "stretch": 0,
+   "level": 0
   },
   {
    "path": "",
@@ -1889,7 +1936,8 @@
    "fine": 0,
    "bpm": 0,
    "sync": 0,
-   "stretch": 0
+   "stretch": 0,
+   "level": 0
   }
  ],
  "patterns": [

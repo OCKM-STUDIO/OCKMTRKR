@@ -72,7 +72,7 @@ static NSString* presetsKey(int kind){return kind==PlaitsEngine?@"plaitsPresetsV
     if(!preset)return NO;
     if(!engine.samples[selectedInstrument].synth){if(!engine.samples[selectedInstrument].empty())return NO;if(![self createSynthAtSlot:selectedInstrument engine:soundEngine])return NO;}
     SynthPatch sound=synthFromDictionary(preset[@"patch"]);sound.engine=soundEngine;synthPatches[selectedInstrument]=clampPatch(sound);synthPresetOrigins[@(selectedInstrument)]=preset[@"id"];synthPage=soundEngine;
-    [self sendSynthPatch:selectedInstrument];names[selectedInstrument]=[self synthSlotName:synthPatches[selectedInstrument]];[self markChanged];[self syncControls];return YES;
+    [self sendSynthPatch:selectedInstrument];names[selectedInstrument]=[self synthSlotName:synthPatches[selectedInstrument]];[self matchLevel:selectedInstrument];[self markChanged];[self syncControls];return YES;
 }
 -(void)synthPresetChanged:(id)sender {[self recallSynthPresetID:synthPresetMenu.selectedItem.representedObject];}
 -(void)syncSynthPresetMenu {

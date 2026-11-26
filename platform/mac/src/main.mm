@@ -10,6 +10,7 @@
 #include "engine/MidiParser.hpp"
 #include "engine/Stretch.hpp"
 #include "engine/PitchDetect.hpp"
+#include "engine/Loudness.hpp"
 #include <map>
 #include <string>
 #include <cstdio>
@@ -100,7 +101,7 @@ static bool testMode=false;
     PatternSlider* swingControl;NSTextField* swingLabel;
     NSPopUpButton* midiMenu; NSSlider* volume; NSStepper* tempo; NSTextField* bpmLabel;
     NSPopUpButton* instrumentMenu; NSSegmentedControl* pages;
-    NSPopUpButton* rootMenu; NSButton* oneShot; NSButton* sliceKeys; NSButton* recordButton; NSTextField* statusLabel;
+    NSPopUpButton* rootMenu; NSButton* oneShot; NSButton* sliceKeys; NSSlider* levelControl; NSTextField* levelLabel; NSButton* recordButton; NSTextField* statusLabel;
     MidiParser parser; std::map<unsigned short,int> heldKeys;
     bool audioOK; BOOL loading; NSTimer* timer;
     NSURL* recoveryURL; NSURL* projectURL; NSDictionary* freshProject;
@@ -360,6 +361,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     const double pitch=detectPitch(sample.pcm);sample.root=pitch<0?60:std::clamp(int(std::lround(pitch)),0,127);
     sample.bpm10=guessBpm10(url.lastPathComponent.UTF8String,int(sample.pcm.size()/2),(int)tempo.integerValue);   // its own tempo, guessed
     [self pauseAudio];engine.samples[i]=std::move(sample);sampleGenerations[i]++;[self resumeAudio];names[i]=url.lastPathComponent;paths[i]=url.path;demoIDs[i]=@(-1);selectedInstrument=(int)i;[self syncControls];[self markChanged];
+    [self matchLevel:(int)i];
     [self message:[NSString stringWithFormat:@"Loaded instrument %02ld: %@ (%@). Choose a step, then play with Write notes on or click Use on step.",(long)i+1,url.lastPathComponent,pitch<0?@"no clear pitch: C4 plays it as recorded":[NSString stringWithFormat:@"it's %@",noteName(engine.samples[i].root)]]];
     return YES;
 }
@@ -399,12 +401,12 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     [self markChanged];[self syncControls];[self message:@"Demo pattern ready. Press Play. Instruments 01–04, tracks 01–04."];
 }
 -(NSDictionary*)project {
-    NSMutableArray* instruments=[NSMutableArray array];for(int i=0;i<Instruments;i++){NSString* kind=!engine.samples[i].synth?@"sample":synthPatches[i].engine==PlaitsEngine?@"plaits":synthPatches[i].engine==RingsEngine?@"rings":@"braids";[instruments addObject:@{@"path":paths[i],@"root":@(engine.samples[i].root),@"oneShot":@(engine.samples[i].oneShot),@"demo":demoIDs[i],@"filter":@(instrumentEffects[i].filter),@"cutoff":@(instrumentEffects[i].cutoff),@"send":@(instrumentEffects[i].send),@"sampleEdit":sampleEditDictionary(engine.samples[i].edit),@"type":kind,@"synth":synthDictionary(synthPatches[i]),@"keys":engine.samples[i].sliceKeys?@"slices":@"pitch",@"tune":@(engine.samples[i].tune),@"fine":@(engine.samples[i].fine),@"bpm":@(engine.samples[i].bpm10/10.),@"sync":@(engine.samples[i].sync?1:0),@"stretch":@(engine.samples[i].stretch?1:0)}];}
+    NSMutableArray* instruments=[NSMutableArray array];for(int i=0;i<Instruments;i++){NSString* kind=!engine.samples[i].synth?@"sample":synthPatches[i].engine==PlaitsEngine?@"plaits":synthPatches[i].engine==RingsEngine?@"rings":@"braids";[instruments addObject:@{@"path":paths[i],@"root":@(engine.samples[i].root),@"oneShot":@(engine.samples[i].oneShot),@"demo":demoIDs[i],@"filter":@(instrumentEffects[i].filter),@"cutoff":@(instrumentEffects[i].cutoff),@"send":@(instrumentEffects[i].send),@"level":@(instrumentEffects[i].level),@"sampleEdit":sampleEditDictionary(engine.samples[i].edit),@"type":kind,@"synth":synthDictionary(synthPatches[i]),@"keys":engine.samples[i].sliceKeys?@"slices":@"pitch",@"tune":@(engine.samples[i].tune),@"fine":@(engine.samples[i].fine),@"bpm":@(engine.samples[i].bpm10/10.),@"sync":@(engine.samples[i].sync?1:0),@"stretch":@(engine.samples[i].stretch?1:0)}];}
     patterns[selectedPattern]=cells;NSMutableArray* bank=[NSMutableArray array];for(const auto& pattern:patterns)[bank addObject:patternDictionary(pattern)];
     NSMutableArray* counts=[NSMutableArray array];for(int count:columnCounts)[counts addObject:@(count)];
     NSMutableArray* mix=[NSMutableArray array];for(auto m:trackMix)[mix addObject:@{@"level":@(m.level),@"pan":@(m.pan),@"mute":@(m.mute),@"solo":@(m.solo)}];
     NSMutableArray* lengths=[NSMutableArray array];for(int length:patternLengths)[lengths addObject:@(length)];
-    return @{@"version":@15,@"patternLengths":lengths,@"mixer":mix,@"swing":@(swingControl.integerValue),@"delay":@{@"division":@(delaySettings.division),@"feedback":@(delaySettings.feedback),@"mix":@(delaySettings.mix)},@"bpm":@(tempo.integerValue),@"volume":@(volume.integerValue),@"instruments":instruments,@"patterns":bank,@"columns":counts,@"song":songOrder};
+    return @{@"version":@16,@"patternLengths":lengths,@"mixer":mix,@"swing":@(swingControl.integerValue),@"delay":@{@"division":@(delaySettings.division),@"feedback":@(delaySettings.feedback),@"mix":@(delaySettings.mix)},@"bpm":@(tempo.integerValue),@"volume":@(volume.integerValue),@"instruments":instruments,@"patterns":bank,@"columns":counts,@"song":songOrder};
 }
 -(void)markChanged {changed=YES;recoveryPending=YES;self.window.documentEdited=YES;}
 -(BOOL)write:(NSDictionary*)p to:(NSURL*)url {
@@ -453,7 +455,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     [self message:@"Project saved. Keep its sample files in place."];return YES;
 }
 -(BOOL)restoreProject:(id)input {
-    NSDictionary* p=normalizeProject(input);if(!p){[self message:@"That is not a valid OCKM TRKR project (supported versions: 1–15)."];return NO;}
+    NSDictionary* p=normalizeProject(input);if(!p){[self message:@"That is not a valid OCKM TRKR project (supported versions: 1–16)."];return NO;}
     std::array<Sample,Instruments> samples;NSMutableArray* newNames=[NSMutableArray array];NSMutableArray* newPaths=[NSMutableArray array];NSMutableArray* newDemos=[NSMutableArray array];
     for(int i=0;i<Instruments;i++){
         id inst=p[@"instruments"][i];NSString* path=inst[@"path"];int demoID=[inst[@"demo"]intValue];NSString* error=nil;
@@ -469,7 +471,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
         [newPaths addObject:path];[newDemos addObject:@(demoID)];
     }
     engine.push({Command::Stop});[self pauseAudio];engine.samples=std::move(samples);for(auto& generation:sampleGenerations)generation++;names=newNames;paths=newPaths;demoIDs=newDemos;
-    for(int i=0;i<Instruments;i++){id fx=p[@"instruments"][i];SynthPatch patch=synthFromDictionary(fx[@"synth"]);if([fx[@"type"]isEqual:@"plaits"])patch.engine=PlaitsEngine;else if([fx[@"type"]isEqual:@"rings"])patch.engine=RingsEngine;else if([fx[@"type"]isEqual:@"braids"])patch.engine=BraidsEngine;synthPatches[i]=patch;[self sendSynthPatch:i];instrumentEffects[i]={[fx[@"filter"]intValue],[fx[@"cutoff"]intValue],[fx[@"send"]intValue]};[self sendInstrumentEffects:i];}
+    for(int i=0;i<Instruments;i++){id fx=p[@"instruments"][i];SynthPatch patch=synthFromDictionary(fx[@"synth"]);if([fx[@"type"]isEqual:@"plaits"])patch.engine=PlaitsEngine;else if([fx[@"type"]isEqual:@"rings"])patch.engine=RingsEngine;else if([fx[@"type"]isEqual:@"braids"])patch.engine=BraidsEngine;synthPatches[i]=patch;[self sendSynthPatch:i];instrumentEffects[i]={[fx[@"filter"]intValue],[fx[@"cutoff"]intValue],[fx[@"send"]intValue],[fx[@"level"]intValue]};[self sendInstrumentEffects:i];}
     for(int t=0;t<Tracks;t++){id m=p[@"mixer"][t];trackMix[t]={[m[@"level"]intValue],[m[@"pan"]intValue],[m[@"mute"]boolValue],[m[@"solo"]boolValue]};[self sendTrackMix:t];}
     id d=p[@"delay"];delaySettings={[d[@"division"]intValue],[d[@"feedback"]intValue],[d[@"mix"]intValue]};[self sendDelayEffects];
     patterns.clear();for(id pattern in p[@"patterns"])patterns.push_back(patternFromDictionary(pattern));patternLengths.clear();for(NSNumber* length in p[@"patternLengths"])patternLengths.push_back(length.intValue);selectedPattern=0;selectedNoteColumn=0;cells=patterns[0];

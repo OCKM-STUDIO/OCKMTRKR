@@ -3,7 +3,7 @@
 #include <cmath>
 #include <vector>
 namespace tracker {
-struct InstrumentFX { int filter=0, cutoff=70, send=0; };
+struct InstrumentFX { int filter=0, cutoff=70, send=0, level=0; };   // level: dB, -24..+12, on every note
 struct DelaySettings { int division=1, feedback=35, mix=40; };
 inline double cutoffHz(int value){return 30.*std::pow(600.,std::clamp(value,0,100)/100.);}
 inline float filterCoefficient(int value){return float(1.-std::exp(-2.*3.141592653589793*cutoffHz(value)/48000.));}

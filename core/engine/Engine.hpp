@@ -25,7 +25,7 @@ struct TrackMix { int level=100,pan=50; bool mute=false,solo=false; };
 struct Cell { int note=-1, velocity=100, instrument=-1, effect=NoEffect, value=0; };
 using PatternData = std::array<std::array<std::array<Cell,NoteColumns>,Tracks>,Rows>;
 struct Command {
-    enum Type { On, Off, Play, Stop, Panic, Edit, Tempo, Volume, Sustain, InstrumentEffects, DelayEffects, SynthParameters, Audition, Swing, TrackMixer, SongEntry, SongLength, PlaySong, CopyPattern, PatternLength, Cue } type;
+    enum Type { On, Off, Play, Stop, Panic, Edit, Tempo, Volume, Sustain, InstrumentEffects, DelayEffects, SynthParameters, Audition, Swing, TrackMixer, SongEntry, SongLength, PlaySong, CopyPattern, PatternLength, Cue, InstrumentLevel } type;
     int a=0,b=0,c=0,d=0,e=-1,f=0,g=0;
     SynthPatch patch{};
     int pattern=0,column=0;
@@ -48,6 +48,7 @@ class Engine {
     double untilRow=0; int cursor=0,swing=50; float volume=.45f; uint64_t age=0;
     std::array<InstrumentFX,Instruments> effects{};
     std::array<float,Instruments> coefficients{};
+    std::array<float,Instruments> levelGains=[]{std::array<float,Instruments> g;g.fill(1.f);return g;}();   // each instrument's LEVEL as a gain
     DelaySettings delaySettings;StereoDelay delay;
     std::array<TrackMix,Tracks> mixer{};
     std::array<float,Tracks> mixGain{},mixLeft{},mixRight{};
@@ -68,7 +69,7 @@ class Engine {
         if(budget.limited())makeRoom(cost);
         auto it=std::find_if(voices.begin(),voices.end(),[](auto& v){return !v.active;});
         if(it==voices.end()) it=std::min_element(voices.begin(),voices.end(),[](auto&a,auto&b){return a.age<b.age;});
-        *it={track,note,instrument,0,std::pow(2.,semitones/12.)*speed,velocity/127.f,0,float(1./(.035*Rate)),true,false,false,sequence,++age};
+        *it={track,note,instrument,0,std::pow(2.,semitones/12.)*speed,velocity/127.f*levelGains[instrument],0,float(1./(.035*Rate)),true,false,false,sequence,++age};
         it->column=column;it->synth=sound.synth;it->cost=cost;it->transpose=it->synth?shift:0;
         if(it->synth){auto slot=it-voices.begin();const int kind=patches[instrument].engine;if(kind==PlaitsEngine)plaitsVoices[slot].start(patches[instrument].model);else if(kind==RingsEngine)ringsVoices[slot].start(patches[instrument].model);else synthVoices[slot].start(patches[instrument].model);}
         if(effect==Timbre)it->timbreOverride=value;
@@ -141,6 +142,7 @@ class Engine {
         case Command::Swing: swing=std::clamp(c.a,50,75);break;
         case Command::Tempo: bpm=std::clamp(c.a,40,240);delay.configure(delaySettings,bpm.load()); break;
         case Command::Volume: volume=std::clamp(c.a,0,100)/100.f; break;
+        case Command::InstrumentLevel: if(c.a>=0&&c.a<Instruments)levelGains[c.a]=std::pow(10.f,std::clamp(c.b,-24,12)/20.f);break;
         case Command::InstrumentEffects: if(c.a>=0&&c.a<Instruments){effects[c.a]={std::clamp(c.b,0,2),std::clamp(c.c,0,100),std::clamp(c.d,0,100)};coefficients[c.a]=filterCoefficient(effects[c.a].cutoff);}break;
         case Command::DelayEffects: delaySettings={std::clamp(c.a,0,4),std::clamp(c.b,0,85),std::clamp(c.c,0,100)};delay.configure(delaySettings,bpm.load());break;
         case Command::Sustain: sustain=c.a; if(!sustain) for(auto& v:voices) if(v.held&&!v.releasing){v.held=false;v.releasing=true;v.releaseRate=v.synth?releaseRates[v.instrument]:float(1./(.035*Rate));} break;
@@ -152,6 +154,7 @@ void startPlayback(int start){for(auto& v:voices)if(v.sequence)v.active=false;pl
 public:
     // The master volume (0..1), so a preview outside the engine can match a note's level.
     float masterVolume() const {return volume;}
+    float instrumentGain(int i) const {return i>=0&&i<Instruments?levelGains[size_t(i)]:1.f;}
     // Call only with audio stopped. Drain queued controls before replacing the bank.
     void installPatterns(const std::vector<PatternData>& bank,const std::vector<int>& lengths={}){float scratch[2];render(scratch,0);playing=false;resetVoices();for(int i=0;i<MaxPatterns;i++){patterns[i]=i<int(bank.size())?bank[i]:PatternData{};patternLengths[i]=i<int(lengths.size())?std::clamp(lengths[i],1,Rows):Rows;}advancePattern=false;}
     Engine(){patternLengths.fill(Rows);mixGain.fill(1);mixLeft.fill(1);mixRight.fill(1);for(auto& meter:trackPeaks)meter.store(0);for(int i=0;i<Instruments;i++)updateEnvelopeRates(i);coefficients.fill(filterCoefficient(70));delay.configure(delaySettings,120);delay.clear();}

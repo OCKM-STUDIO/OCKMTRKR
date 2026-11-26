@@ -29,6 +29,7 @@
 #include "synth/BuiltInPresets.hpp"
 #include "engine/Stretch.hpp"
 #include "engine/PitchDetect.hpp"
+#include "engine/Loudness.hpp"
 #include "synth/PlaitsModelInfo.hpp"
 #include "synth/RingsModelInfo.hpp"
 
@@ -103,11 +104,13 @@ struct Audio {
     // with the audio device locked.
     std::vector<float> preview;
     size_t previewPos = 0;
+    float previewLevel = 1;   // the level the previewed sample would be matched to
     // The sample editor's playback: the instrument's original audio, read in place from
     // playFrame up to playEnd. playFrame is the playhead (-1 when stopped). playSource and
     // playEnd change only with the device locked; playFrame is read by the screen.
     std::shared_ptr<const std::vector<float>> playSource;
     int playEnd = 0;
+    float playLevel = 1;   // the instrument's LEVEL
     std::atomic<int> playFrame{-1};
 };
 
@@ -120,16 +123,16 @@ void audioCallback(void* user, Uint8* stream, int bytes) {
     // Previews play at the level a note will: through the master volume, at the default velocity (100).
     const float gain = a->engine->masterVolume() * (100.f / 127.f);
     for (unsigned i = 0; i < frames && a->previewPos + 1 < a->preview.size(); i++, a->previewPos += 2) {
-        out[i * 2] = std::tanh(out[i * 2] + gain * a->preview[a->previewPos]);
-        out[i * 2 + 1] = std::tanh(out[i * 2 + 1] + gain * a->preview[a->previewPos + 1]);
+        out[i * 2] = std::tanh(out[i * 2] + gain * a->previewLevel * a->preview[a->previewPos]);
+        out[i * 2 + 1] = std::tanh(out[i * 2 + 1] + gain * a->previewLevel * a->preview[a->previewPos + 1]);
     }
     int pf = a->playFrame.load(std::memory_order_relaxed);
     if (pf >= 0 && a->playSource) {
         const std::vector<float>& src = *a->playSource;
         const int end = std::min(a->playEnd, int(src.size() / 2));
         for (unsigned i = 0; i < frames && pf < end; i++, pf++) {
-            out[i * 2] = std::tanh(out[i * 2] + gain * src[size_t(pf) * 2]);
-            out[i * 2 + 1] = std::tanh(out[i * 2 + 1] + gain * src[size_t(pf) * 2 + 1]);
+            out[i * 2] = std::tanh(out[i * 2] + gain * a->playLevel * src[size_t(pf) * 2]);
+            out[i * 2 + 1] = std::tanh(out[i * 2 + 1] + gain * a->playLevel * src[size_t(pf) * 2 + 1]);
         }
         a->playFrame.store(pf >= end ? -1 : pf, std::memory_order_relaxed);
     }
@@ -152,7 +155,8 @@ public:
     int lastNote = 60, lastInstrument = 0, lastNoteInstrument = -1;
     // How each sample's ROOT was set this session: by hand, detected, or found to have no pitch.
     enum RootFrom { RootByHand, RootDetected, RootUnpitched };
-    std::array<RootFrom, Instruments> rootFrom{};   // lastNoteInstrument: whose note lastNote was
+    std::array<RootFrom, Instruments> rootFrom{};
+    std::array<bool, Instruments> levelMatched{};   // LEVEL set by matching (shown as MATCHED until changed by hand)   // lastNoteInstrument: whose note lastNote was
     std::array<int, Instruments> lastSlice{};   // per sliced instrument: the slice last written (-1: none)
     bool selecting = false;
     Region sel;
@@ -172,7 +176,7 @@ public:
     std::string samplesRoot, projectDir;   // the browser's top folder; the open project's folder
 
     // Instrument screen
-    enum InstField { IType, ISound, IKeys, IRoot, ITune, IFine, IOneShot, IFilter, ICutoff, ISend };
+    enum InstField { IType, ISound, ILevel, IKeys, IRoot, ITune, IFine, IOneShot, IFilter, ICutoff, ISend };
     int inst = 0, instTop = 0, instRow = 0;
     bool instList = false;   // cursor on the slot list (left) or the settings (right)
 
@@ -443,8 +447,8 @@ public:
     // ---- instrument screen ----
     InstrumentSpec& spec() { return project.instruments[size_t(inst)]; }
     std::vector<InstField> instFields() const {
-        if (project.instruments[size_t(inst)].isSynth()) return {IType, ISound, IFilter, ICutoff, ISend};
-        return {IType, ISound, IKeys, IRoot, ITune, IFine, IOneShot, IFilter, ICutoff, ISend};
+        if (project.instruments[size_t(inst)].isSynth()) return {IType, ISound, ILevel, IFilter, ICutoff, ISend};
+        return {IType, ISound, ILevel, IKeys, IRoot, ITune, IFine, IOneShot, IFilter, ICutoff, ISend};
     }
     template <class F> void withAudioPaused(F f) {
         if (device) SDL_LockAudioDevice(device);
@@ -507,6 +511,11 @@ public:
             rootFrom[size_t(inst)] = RootByHand;
             withAudioPaused([&] { engine->samples[size_t(inst)].root = s.root; });
             break;
+        case ILevel:
+            s.fx.level = std::clamp(s.fx.level + (dx ? dx : -dy * 6), MinLevel, MaxLevel);
+            levelMatched[size_t(inst)] = false;
+            engine->push({Command::InstrumentLevel, inst, s.fx.level});
+            break;
         case IKeys:
             s.sliceKeys = !s.sliceKeys;
             withAudioPaused([&] { engine->samples[size_t(inst)].sliceKeys = s.sliceKeys; });
@@ -546,6 +555,7 @@ public:
             if (instList) { openChooser(); break; }
             if (fields[size_t(instRow)] == ISound) { if (spec().isSynth()) { screen = ScrSound; synthRow = 0; } else openBrowser(); }
             else if (fields[size_t(instRow)] == IOneShot || fields[size_t(instRow)] == IKeys) editInstrument(fields[size_t(instRow)], 1, 0);
+            else if (fields[size_t(instRow)] == ILevel) { matchLevel(inst); say("Level matched: " + std::string(spec().fx.level > 0 ? "+" : "") + std::to_string(spec().fx.level) + " dB"); }
             else if (fields[size_t(instRow)] == IRoot) { detectRoot(inst); say(rootFrom[size_t(inst)] == RootDetected ? "It's " + noteName(spec().root) : "No clear pitch: C-4 plays it as recorded"); }
             break;
         case X: if (in.held(Y)) pasteInstrument(); else hearInstrument(); break;
@@ -746,6 +756,7 @@ public:
             p = initPatch(p.engine);
             presetOf[size_t(inst)] = -1;
             sendSynth(inst);
+            matchLevel(inst);
             if (synthHeld) startHeld();
             else if (hear) engine->push({Command::Audition, lanes[size_t(lane)].track, 60, 100, inst});
             return;
@@ -755,6 +766,7 @@ public:
         p = b.patch;
         presetOf[size_t(inst)] = i;
         sendSynth(inst);
+        matchLevel(inst);   // each preset at the common loudness
         if (synthHeld) startHeld();   // the new model needs a new note
         else if (hear) engine->push({Command::Audition, lanes[size_t(lane)].track, b.note, 100, inst});
     }
@@ -870,6 +882,16 @@ public:
     }
     void pushUndo() { undoEdits.push_back(spec().edit); if (undoEdits.size() > 64) undoEdits.erase(undoEdits.begin()); }
 
+    // LEVEL that brings instrument i to the common loudness (engine/Loudness.hpp).
+    void matchLevel(int i) {
+        InstrumentSpec& sp = project.instruments[size_t(i)];
+        const Sample& es = engine->samples[size_t(i)];
+        if (es.empty()) return;
+        sp.fx.level = matchedLevel(sp.isSynth() ? synthLoudness(sp.synth, hearNote(i)) : sampleLoudness(es));
+        levelMatched[size_t(i)] = true;
+        engine->push({Command::InstrumentLevel, i, sp.fx.level});
+    }
+
     // ROOT from the sample's real pitch: its nearest note if it has one, else C-4 (unpitched).
     void detectRoot(int i) {
         InstrumentSpec& sp = project.instruments[size_t(i)];
@@ -979,7 +1001,7 @@ public:
         auto src = sampleSourceOf(inst);
         if (!audio || !src) return;
         stopPreview();
-        withAudioPaused([&] { audio->playSource = src; audio->playEnd = to; audio->playFrame.store(from); });
+        withAudioPaused([&] { audio->playSource = src; audio->playEnd = to; audio->playLevel = engine->instrumentGain(inst); audio->playFrame.store(from); });
     }
     void stopPlaying() { if (audio && audio->playFrame.load() >= 0) withAudioPaused([&] { audio->playFrame.store(-1); }); }
 
@@ -1246,7 +1268,8 @@ public:
         Sample s;
         std::string why;
         if (!loadWav(e.path, s, why)) { say(why); return; }
-        withAudioPaused([&] { audio->preview = std::move(s.pcm); audio->previewPos = 0; });
+        const float level = std::pow(10.f, matchedLevel(gatedLoudness(s.pcm)) / 20.f);   // as it will be once loaded
+        withAudioPaused([&] { audio->preview = std::move(s.pcm); audio->previewPos = 0; audio->previewLevel = level; });
         previewing = e.name;
     }
     void loadIntoSlot(const Entry& e) {
@@ -1268,6 +1291,7 @@ public:
         browsing = false;
         browseFromChooser = false;
         detectRoot(inst);   // ROOT is the note it really is, so notes are real pitches
+        matchLevel(inst);   // and LEVEL brings it in line with the others
         say(rootFrom[size_t(inst)] == RootDetected ? "Loaded " + e.name + ": it's " + noteName(sp.root) : "Loaded " + e.name + " (no clear pitch)");
     }
     void browserButton(Btn b, Input& in) {
@@ -1661,6 +1685,7 @@ public:
                 if (s.isSynth()) { label = "MODEL"; value = std::to_string(s.synth.model + 1) + " " + plain(modelName(s.synth.engine, s.synth.model)); help = "A+\x03\x01 one model, A+\x04\x05 ten"; }
                 else { label = "SAMPLE"; value = s.path.empty() ? (s.demo >= 0 ? instrumentName(inst) : "none") : s.path.substr(s.path.find_last_of('/') + 1); help = "A browses " + samplesRoot; }
                 break;
+            case ILevel: label = "LEVEL"; value = (s.fx.level > 0 ? "+" : "") + std::to_string(s.fx.level) + " dB" + (levelMatched[size_t(inst)] ? " \x06 MATCHED" : ""); help = "Its loudness \x06 A matches it to the others \x06 A+\x04\x05 6 dB"; break;
             case IKeys: label = "KEYS"; value = s.sliceKeys ? "SLICES" : "PITCH"; help = s.sliceKeys ? "Notes choose slices: C-4 is slice 1 (#01)" : "Notes play the sample higher or lower"; break;
             case IRoot: label = "ROOT"; value = rootText(inst); help = s.sliceKeys ? "Not used while notes choose slices" : "The note it really is \x06 A detects \x06 A+\x04\x05 an octave"; break;
             case ITune: label = "PITCH"; value = s.tune ? signedTwo(s.tune) + " semitones" : "0"; help = s.stretch ? "The whole sample, tempo unchanged (STRETCH on)" : "The whole sample, turntable style \x06 A+\x04\x05 an octave"; break;
@@ -1684,7 +1709,7 @@ public:
             bool cur = !instList && int(i) == instRow;
             if (cur) d.textOn(valX, y, value, pal::bg, pal::amber); else d.textAt(valX, y, value, pal::text);
             if (int(i) == instRow) helpText = help;
-            y += CellH + 4;
+            y += CellH + 2;   // eleven rows for a sample
         }
         int used = usedSteps(inst);
         if (s.isSynth() || !s.path.empty() || s.demo >= 0) d.textAt(x, top + 15 * CellH, "X PLAYS " + (sliced(inst) ? std::string("#01") : noteName(hearNote())), pal::soft);
@@ -1692,7 +1717,7 @@ public:
 
         drawInfo(d, instList ? "INSTRUMENT " + two(inst + 1) + " \x06 " + instrumentName(inst) : helpText);
         if (instList) drawHints(d, {{"\x04\x05", "choose"}, {"A", "sound"}, {"\x01", "settings"}, {"X", "hear"}, {"B+A", "empty"}});
-        else drawHints(d, {{"A+\x03\x01", "change"}, {"A", fields[size_t(instRow)] == ISound ? (s.isSynth() ? "edit" : "browse") : fields[size_t(instRow)] == IRoot ? "detect" : "toggle"}, {"X", "hear"}, {"L1/R1", "instrument"}, {"\x03", "list"}});
+        else drawHints(d, {{"A+\x03\x01", "change"}, {"A", fields[size_t(instRow)] == ISound ? (s.isSynth() ? "edit" : "browse") : fields[size_t(instRow)] == IRoot ? "detect" : fields[size_t(instRow)] == ILevel ? "match" : "toggle"}, {"X", "hear"}, {"L1/R1", "instrument"}, {"\x03", "list"}});
     }
     std::string helpText;
 
