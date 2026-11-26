@@ -9,7 +9,9 @@ Status: started 24 November 2026. OCKM TRKR is the first OCKM app to go onto the
 - `core/project` reads Mac projects (v8–12) and WAV samples. `ockm-play` plays "My pattern" on the device.
 - The fixed player (speaker output `sysdefault:CARD=audiocodec`, quitting by reading the buttons directly, a 10-minute timer) is copied to the device.
 
-**The open problem: started from Knulli's Ports menu, the player freezes.**
+**Update, 26 November 2026: solved by a factory reset.** After Simon reset the handheld to Knulli's factory settings, OCKM TRKR Player works from the Ports menu. The cause was probably something left over on the device from testing. The notes below are kept in case it comes back.
+
+**The earlier problem: started from Knulli's Ports menu, the player froze.**
 - Its log (`ockmtrkr/log.txt`) shows the audio never starts: the row stays at 0, there are no voices, and the worst buffer is 0%. The main loop then stops after one button press, so it can't be quit. It stayed running, holding the speaker (`/dev/snd/pcmC0D0p`).
 - Started from SSH, the same program plays. Without a window, sound is heard (earlier tests). With a window, the bars moved but there was no sound, though the stuck menu copy was still holding the speaker at the time. Starting a window from SSH while the menu is showing made the screen flicker; a reboot cleared it.
 - Both `pipewire` and `wireplumber` are running, and an `alsamixer` (process 2765) was also seen running.
