@@ -405,12 +405,35 @@ public:
         fclose(f);
         return out;
     }
-    void listFolder(const std::string& dir) {
+    // The browser only goes as far up as the Samples folder, or the project's
+    // folder when it's been opened from there; going up from the project's
+    // folder returns to the Samples folder.
+    static bool inside(const std::string& dir, const std::string& base) {
+        if (base.empty()) return false;
+        std::string rel = std::filesystem::path(dir).lexically_normal().lexically_relative(std::filesystem::path(base).lexically_normal()).string();
+        return !rel.empty() && rel.rfind("..", 0) != 0;
+    }
+    static bool same(const std::string& a, const std::string& b) {
+        return std::filesystem::path(a).lexically_normal() == std::filesystem::path(b).lexically_normal();
+    }
+    // Where B (or "..") goes from `dir`; empty means close the browser.
+    std::string upFrom(const std::string& dir) const {
+        if (same(dir, samplesRoot)) return "";
+        if (inside(dir, samplesRoot)) return std::filesystem::path(dir).lexically_normal().parent_path().string();
+        if (!projectDir.empty() && inside(dir, projectDir) && !same(dir, projectDir))
+            return std::filesystem::path(dir).lexically_normal().parent_path().string();
+        return samplesRoot;   // the project's folder, or anywhere unexpected
+    }
+    bool browsable(const std::string& dir) const {
+        return same(dir, samplesRoot) || inside(dir, samplesRoot) || (!projectDir.empty() && (same(dir, projectDir) || inside(dir, projectDir)));
+    }
+    void listFolder(std::string dir) {   // by value: callers pass paths from `entries`, which this clears
         namespace fs = std::filesystem;
         browseDir = dir;
         entries.clear();
         std::error_code ec;
-        if (fs::path(dir) != fs::path(samplesRoot)) entries.push_back({"..", fs::path(dir).parent_path().string(), true, false, ""});
+        std::string up = upFrom(dir);
+        if (!up.empty()) entries.push_back({same(up, samplesRoot) && !inside(dir, samplesRoot) ? ".. Samples" : "..", up, true, false, ""});
         else if (!projectDir.empty() && fs::path(projectDir) != fs::path(samplesRoot) && fs::is_directory(projectDir, ec))
             entries.push_back({"[ This project's folder ]", projectDir, true, false, ""});
         std::vector<Entry> dirs, files;
@@ -435,7 +458,7 @@ public:
         std::error_code ec;
         std::string start = browseDir;
         if (start.empty() && !spec().path.empty() && fs::is_directory(fs::path(spec().path).parent_path(), ec)) start = fs::path(spec().path).parent_path().string();
-        if (start.empty() || !fs::is_directory(start, ec)) start = samplesRoot;
+        if (start.empty() || !fs::is_directory(start, ec) || !browsable(start)) start = samplesRoot;
         if (!fs::is_directory(start, ec)) { say("No samples folder: " + samplesRoot); return; }
         browsing = true;
         listFolder(start);
@@ -486,9 +509,10 @@ public:
             if (previewing == e.name) stopPreview(); else preview(e);
         } else if (b == B && !in.held(Y)) {
             namespace fs = std::filesystem;
-            if (fs::path(browseDir) == fs::path(samplesRoot)) { stopPreview(); browsing = false; return; }
+            std::string up = upFrom(browseDir);
+            if (up.empty() || !fs::is_directory(up)) { stopPreview(); browsing = false; return; }
             std::string from = browseDir;
-            listFolder(fs::path(browseDir).parent_path().string());
+            listFolder(up);
             for (size_t i = 0; i < entries.size(); i++) if (entries[i].path == from) browseRow = int(i);
         }
     }
@@ -819,6 +843,8 @@ public:
         d.fill(0, top, ScreenW, 22, pal::panel);
         std::string where = browseDir;
         if (where.rfind(samplesRoot, 0) == 0) where = "samples" + where.substr(samplesRoot.size());
+        else if (!projectDir.empty() && where.rfind(projectDir, 0) == 0) where = "this project" + where.substr(projectDir.size());
+        if (where.size() > 38) where = "..." + where.substr(where.size() - 35);   // keep the end, where you are
         d.textAt(6, top + 2, fit(where, 38), pal::text);
         std::string count = std::to_string(entries.size()) + " ITEMS";
         d.textAt(ScreenW - 6 - int(count.size()) * CellW, top + 2, count, pal::dim);
