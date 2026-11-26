@@ -5,6 +5,24 @@ using namespace tracker;
 static bool projectInteger(id x,int low,int high){return [x isKindOfClass:NSNumber.class]&&std::isfinite([x doubleValue])&&[x doubleValue]==[x intValue]&&[x intValue]>=low&&[x intValue]<=high;}
 static NSDictionary* synthDictionary(SynthPatch p){return @{@"model":@(p.model),@"timbre":@(p.timbre),@"colour":@(p.colour),@"attack":@(p.attack),@"decay":@(p.decay),@"sustain":@(p.sustain),@"release":@(p.release),@"harmonics":@(p.harmonics),@"position":@(p.position),@"engine":p.engine==PlaitsEngine?@"plaits":p.engine==RingsEngine?@"rings":@"braids"};}
 static SynthPatch synthFromDictionary(NSDictionary* p){SynthPatch s;s.model=[p[@"model"]intValue];s.timbre=[p[@"timbre"]intValue];s.colour=[p[@"colour"]intValue];s.attack=[p[@"attack"]intValue];s.decay=[p[@"decay"]intValue];s.sustain=[p[@"sustain"]intValue];s.release=[p[@"release"]intValue];if(p[@"harmonics"])s.harmonics=[p[@"harmonics"]intValue];if(p[@"position"])s.position=[p[@"position"]intValue];s.engine=[p[@"engine"]isEqual:@"plaits"]?PlaitsEngine:[p[@"engine"]isEqual:@"rings"]?RingsEngine:BraidsEngine;return s;}
+// An instrument's table as saved: {"on", "speed", "length", "loop", "rows": 16 x [tsp, vol, fx1, v1, fx2, v2]}.
+static NSDictionary* tableDictionary(const InstrumentTable& t){
+    NSMutableArray* rows=[NSMutableArray array];for(const auto& r:t.rows)[rows addObject:@[@(r.transpose),@(r.volume),@(r.fx1),@(r.value1),@(r.fx2),@(r.value2)]];
+    return @{@"on":@(t.on?1:0),@"speed":@(t.speed),@"length":@(t.length),@"loop":@(t.loop),@"rows":rows};
+}
+static BOOL validTableDictionary(id t){
+    if(![t isKindOfClass:NSDictionary.class]||!projectInteger(t[@"on"],0,1)||!projectInteger(t[@"speed"],0,TableSpeeds-1)||!projectInteger(t[@"length"],1,TableRows)||!projectInteger(t[@"loop"],-1,TableRows-1))return NO;
+    id rows=t[@"rows"];if(![rows isKindOfClass:NSArray.class]||[rows count]!=TableRows)return NO;
+    for(id r in rows){if(![r isKindOfClass:NSArray.class]||[r count]!=6||!projectInteger(r[0],-MaxTableTranspose,MaxTableTranspose)||!projectInteger(r[1],0,100)||!projectInteger(r[2],0,LastEffect)||!projectInteger(r[4],0,LastEffect))return NO;
+        if(!projectInteger(r[3],0,effectMaxValue([r[2]intValue]))||!projectInteger(r[5],0,effectMaxValue([r[4]intValue])))return NO;}
+    return YES;
+}
+static InstrumentTable tableFromDictionary(NSDictionary* t){
+    InstrumentTable out;if(!validTableDictionary(t))return out;
+    out.on=[t[@"on"]intValue];out.speed=[t[@"speed"]intValue];out.length=[t[@"length"]intValue];out.loop=[t[@"loop"]intValue];
+    for(int i=0;i<TableRows;i++){NSArray* r=t[@"rows"][i];out.rows[i]={[r[0]intValue],[r[1]intValue],[r[2]intValue],[r[3]intValue],[r[4]intValue],[r[5]intValue]};}
+    return out;
+}
 // Validates before allocation or audio state changes; migrates original 4-track projects.
 static NSDictionary* normalizeLegacyProject(id p,bool allowPlaits=false,bool allowRings=false){
     if(![p isKindOfClass:NSDictionary.class]||!projectInteger(p[@"version"],1,7)||!projectInteger(p[@"bpm"],40,240)||!projectInteger(p[@"volume"],0,100))return nil;
@@ -93,7 +111,7 @@ static NSDictionary* normalizePatternProject(id p,int maxEffect=int(Colour),bool
 static NSDictionary* sampleEditDictionary(SampleEdit e){NSMutableArray* chops=[NSMutableArray array];for(int marker:e.chops)[chops addObject:@(marker)];return @{@"start":@(e.start),@"end":@(e.end),@"fadeIn":@(e.fadeIn),@"fadeOut":@(e.fadeOut),@"reverse":@(e.reverse),@"normalize":@(e.normalize),@"chops":chops};}
 static SampleEdit sampleEditFromDictionary(NSDictionary* e){SampleEdit edit;edit.start=[e[@"start"]intValue];edit.end=[e[@"end"]intValue];edit.fadeIn=[e[@"fadeIn"]intValue];edit.fadeOut=[e[@"fadeOut"]intValue];edit.reverse=[e[@"reverse"]boolValue];edit.normalize=[e[@"normalize"]boolValue];id chops=e[@"chops"];if([chops isKindOfClass:NSArray.class])for(id marker in chops)edit.chops.push_back([marker intValue]);return edit;}
 static NSDictionary* normalizeProject(id p){
-    if(![p isKindOfClass:NSDictionary.class]||!projectInteger(p[@"version"],1,17))return nil;
+    if(![p isKindOfClass:NSDictionary.class]||!projectInteger(p[@"version"],1,18))return nil;
     int version=[p[@"version"]intValue];
     BOOL edits=version>=9;NSMutableDictionary* input=[p mutableCopy];if(edits)input[@"version"]=@8;
     // Before version 14 the tenth effect was SLC (pick a slice). Slices are now chosen by notes, and the
@@ -142,16 +160,19 @@ static NSDictionary* normalizeProject(id p){
             if(!known||!projectInteger(inst[@"drive"],0,100)||!projectInteger(inst[@"reverb"],0,100)||!projectInteger(inst[@"eqFreq"],0,100))return nil;
             for(NSString* k in @[@"eqLow",@"eqMid",@"eqHigh"])if(!projectInteger(inst[k],-MaxEqGain,MaxEqGain))return nil;
         }else{inst[@"drive"]=@0;inst[@"driveType"]=@"soft";inst[@"reverb"]=@0;inst[@"eqLow"]=@0;inst[@"eqMid"]=@0;inst[@"eqFreq"]=@50;inst[@"eqHigh"]=@0;}
+        // Version 18: each instrument's table.
+        if(version>=18){if(!validTableDictionary(inst[@"table"]))return nil;}else inst[@"table"]=tableDictionary(InstrumentTable{});
         [instruments addObject:inst];
     }
     NSMutableArray* lengths=[NSMutableArray array];
     if([p[@"version"]intValue]>=10){id inputLengths=p[@"patternLengths"];if(![inputLengths isKindOfClass:NSArray.class]||[inputLengths count]!=[result[@"patterns"]count])return nil;for(id length in inputLengths){if(!projectInteger(length,1,Rows))return nil;[lengths addObject:length];}}
     else for(NSUInteger i=0;i<[result[@"patterns"]count];i++)[lengths addObject:@(Rows)];
+    // Version 18: tables, checked per instrument below.
     // Version 17: the shared reverb. Older projects had none, so it starts silent.
     if(version>=17){id v=p[@"reverb"];if(![v isKindOfClass:NSDictionary.class]||!projectInteger(v[@"size"],0,100)||!projectInteger(v[@"tone"],0,100)||!projectInteger(v[@"mix"],0,100))return nil;
         result[@"reverb"]=@{@"size":v[@"size"],@"tone":v[@"tone"],@"mix":v[@"mix"]};}
     else result[@"reverb"]=@{@"size":@60,@"tone":@60,@"mix":@0};
-    result[@"patternLengths"]=lengths;result[@"instruments"]=instruments;result[@"version"]=@17;return result;
+    result[@"patternLengths"]=lengths;result[@"instruments"]=instruments;result[@"version"]=@18;return result;
 }
 
 // A project's sample on this Mac: at its saved path; else relative to the project's folder (an

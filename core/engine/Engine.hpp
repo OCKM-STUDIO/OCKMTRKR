@@ -7,6 +7,7 @@
 #include <vector>
 #include "engine/AudioEffects.hpp"
 #include "engine/Reverb.hpp"
+#include "engine/Table.hpp"
 #include "engine/SampleEditing.hpp"
 #include "engine/VoiceBudget.hpp"
 #include "synth/BraidsSynth.hpp"
@@ -30,7 +31,9 @@ struct Command {
         InstrumentDrive,    // a instrument, b drive 0..100, c DriveType, d reverb send 0..100
         InstrumentEQ,       // a instrument, b low, c mid, d mid frequency 0..100, e high (dB)
         ReverbEffects,      // a size, b tone, c level, 0..100
-        Live                // a LiveEffect bits held, b the tracks they apply to (bit per track)
+        Live,               // a LiveEffect bits held, b the tracks they apply to (bit per track)
+        TableSettings,      // a instrument, b on, c speed, d length, e loop row (-1 off)
+        TableRowEdit        // a instrument, b row, c transpose, d volume, e fx1, f value1, g fx2, column value2
     } type;
     int a=0,b=0,c=0,d=0,e=-1,f=0,g=0;
     SynthPatch patch{};
@@ -38,7 +41,9 @@ struct Command {
 };
 // One producer (main/UI thread), one consumer (audio callback). Never blocks audio.
 class Engine {
-    struct Voice { int track=0,note=0,instrument=0; double pos=0,step=1; float gain=0,env=0,releaseRate=float(1./(.035*Rate)); bool active=false,releasing=false,held=false,sequence=false; uint64_t age=0; float left=1,right=1,targetLeft=1,targetRight=1; int filterOverride=-1; float cutoffOverride=1,sendOverride=-1,send=0; VoiceFilter filter{}; int timbreOverride=-1,colourOverride=-1,envelopeStage=0,auditionFrames=0; bool synth=false,releaseStarted=false; int column=0; bool sliced=false,sliceReverse=false; int sliceStart=0,sliceEnd=0,sliceLength=0,sliceFadeIn=0,sliceFadeOut=0; float sliceGain=1; float cost=0; int transpose=0; float reverbOverride=-1,reverbSend=0; DriveState drive{}; EqState eq{}; };
+    struct Voice { int track=0,note=0,instrument=0; double pos=0,step=1; float gain=0,env=0,releaseRate=float(1./(.035*Rate)); bool active=false,releasing=false,held=false,sequence=false; uint64_t age=0; float left=1,right=1,targetLeft=1,targetRight=1; int filterOverride=-1; float cutoffOverride=1,sendOverride=-1,send=0; VoiceFilter filter{}; int timbreOverride=-1,colourOverride=-1,envelopeStage=0,auditionFrames=0; bool synth=false,releaseStarted=false; int column=0; bool sliced=false,sliceReverse=false; int sliceStart=0,sliceEnd=0,sliceLength=0,sliceFadeIn=0,sliceFadeOut=0; float sliceGain=1; float cost=0; int transpose=0; float reverbOverride=-1,reverbSend=0; DriveState drive{}; EqState eq{};
+        // The instrument's table, as this note runs it.
+        bool table=false; int tableRow=0,tableTranspose=0; double tableFrames=0,baseStep=1; float tableVolume=1,tableGain=1; };
     std::array<Voice,Voices> voices{};
     std::unique_ptr<BraidsVoice[]> synthVoices{new BraidsVoice[Voices]};
     std::unique_ptr<PlaitsVoice[]> plaitsVoices{new PlaitsVoice[Voices]};
@@ -58,6 +63,7 @@ class Engine {
     std::array<EqShape,Instruments> eqs{};
     ReverbSettings reverbSettings;SharedReverb reverb;
     LiveBus live;int liveTracks=0xFFFF;
+    std::array<InstrumentTable,Instruments> tables{};
     std::array<float,Instruments> levelGains=[]{std::array<float,Instruments> g;g.fill(1.f);return g;}();   // each instrument's LEVEL as a gain
     DelaySettings delaySettings;StereoDelay delay;
     std::array<TrackMix,Tracks> mixer{};
@@ -80,7 +86,7 @@ class Engine {
         auto it=std::find_if(voices.begin(),voices.end(),[](auto& v){return !v.active;});
         if(it==voices.end()) it=std::min_element(voices.begin(),voices.end(),[](auto&a,auto&b){return a.age<b.age;});
         *it={track,note,instrument,0,std::pow(2.,semitones/12.)*speed,velocity/127.f*levelGains[instrument],0,float(1./(.035*Rate)),true,false,false,sequence,++age};
-        it->column=column;it->synth=sound.synth;it->cost=cost;it->transpose=it->synth?shift:0;
+        it->column=column;it->synth=sound.synth;it->cost=cost;it->transpose=it->synth?shift:0;it->baseStep=it->step;
         if(it->synth){auto slot=it-voices.begin();const int kind=patches[instrument].engine;if(kind==PlaitsEngine)plaitsVoices[slot].start(patches[instrument].model);else if(kind==RingsEngine)ringsVoices[slot].start(patches[instrument].model);else synthVoices[slot].start(patches[instrument].model);}
         if(effect==Timbre)it->timbreOverride=value;
         if(effect==Colour)it->colourOverride=value;
@@ -99,6 +105,7 @@ class Engine {
         if(effect==ReverbSend)it->reverbOverride=value/100.f;
         it->reverbSend=it->reverbOverride>=0?it->reverbOverride:fx.reverb/100.f;
         it->filter.prepare(mode,coefficient);
+        if(tables[instrument].on&&tables[instrument].length>0){it->table=true;it->tableRow=0;applyTableRow(*it);it->tableGain=it->tableVolume;}
         lastNote.store(note);
     }
     float voiceCost(int instrument) const {
@@ -120,17 +127,39 @@ class Engine {
             victim->active=false;used-=victim->cost;
         }
     }
+    // An effect on a note that's already sounding: from a step with no note, or its table.
+    static void effectOnVoice(Voice& v,int effect,int value){
+        if(effect==Pan){v.targetLeft=std::min(1.f,(100-value)/50.f);v.targetRight=std::min(1.f,value/50.f);}
+        if(effect==LowPass||effect==HighPass){v.filterOverride=effect==LowPass?1:2;v.cutoffOverride=filterCoefficient(value);}
+        if(effect==DelaySend)v.sendOverride=value/100.f;
+        if(effect==ReverbSend)v.reverbOverride=value/100.f;
+        if(v.synth&&effect==Timbre)v.timbreOverride=value;
+        if(v.synth&&effect==Colour)v.colourOverride=value;
+    }
     void automate(int track,int effect,int value,int column) {
         if(effect!=Pan&&effect!=LowPass&&effect!=HighPass&&effect!=DelaySend&&effect!=ReverbSend&&effect!=Timbre&&effect!=Colour)return;
-        float coefficient=(effect==LowPass||effect==HighPass)?filterCoefficient(value):1;
-        for(auto& v:voices)if(v.active&&v.sequence&&v.track==track&&v.column==column){
-            if(effect==Pan){v.targetLeft=std::min(1.f,(100-value)/50.f);v.targetRight=std::min(1.f,value/50.f);}
-            if(effect==LowPass||effect==HighPass){v.filterOverride=effect==LowPass?1:2;v.cutoffOverride=coefficient;}
-            if(effect==DelaySend)v.sendOverride=value/100.f;
-            if(effect==ReverbSend)v.reverbOverride=value/100.f;
-            if(v.synth&&effect==Timbre)v.timbreOverride=value;
-            if(v.synth&&effect==Colour)v.colourOverride=value;
-        }
+        for(auto& v:voices)if(v.active&&v.sequence&&v.track==track&&v.column==column)effectOnVoice(v,effect,value);
+    }
+    // A note's table moves to its row: transpose (K in the row adds to it), volume, effects.
+    void applyTableRow(Voice& v){
+        const auto& t=tables[v.instrument];const TableRow& r=t.rows[size_t(std::clamp(v.tableRow,0,TableRows-1))];
+        int semitones=std::clamp(r.transpose,-MaxTableTranspose,MaxTableTranspose);
+        for(int k=0;k<2;k++){const int fx=k?r.fx2:r.fx1,value=k?r.value2:r.value1;
+            if(fx==Pitch)semitones+=std::clamp(value,0,2*PitchCentre)-PitchCentre;
+            else if(fx==Offset&&!v.synth){const double n=v.sliced?v.sliceLength:double(samples[v.instrument].pcm.size()/2);v.pos=n*std::clamp(value,0,99)/100.;}
+            else if(fx)effectOnVoice(v,fx,value);}
+        if(v.synth){v.transpose+=semitones-v.tableTranspose;}else v.step=v.baseStep*std::pow(2.,semitones/12.);
+        v.tableTranspose=semitones;
+        v.tableVolume=std::clamp(r.volume,0,100)/100.f;
+        v.tableFrames+=Rate*60./bpm.load()*tableSpeedBeats(t.speed);
+    }
+    void advanceTable(Voice& v){
+        const auto& t=tables[v.instrument];
+        if(!t.on){v.table=false;return;}
+        if(--v.tableFrames>0)return;
+        int next=v.tableRow+1;
+        if(next>=std::clamp(t.length,1,TableRows)){if(t.loop<0||t.loop>=t.length){v.tableFrames=1e18;return;}next=t.loop;}   // off: stays on its last row
+        v.tableRow=next;applyTableRow(v);
     }
     void command(const Command& c) {
         switch(c.type) {
@@ -160,6 +189,10 @@ class Engine {
         case Command::InstrumentEffects: if(c.a>=0&&c.a<Instruments){auto& fx=effects[c.a];fx.filter=std::clamp(c.b,0,2);fx.cutoff=std::clamp(c.c,0,100);fx.send=std::clamp(c.d,0,100);coefficients[c.a]=filterCoefficient(fx.cutoff);}break;
         case Command::InstrumentDrive: if(c.a>=0&&c.a<Instruments){auto& fx=effects[c.a];fx.drive=std::clamp(c.b,0,100);fx.driveType=std::clamp(c.c,0,DriveTypes-1);fx.reverb=std::clamp(c.d,0,100);drives[c.a].prepare(fx.drive,fx.driveType);}break;
         case Command::InstrumentEQ: if(c.a>=0&&c.a<Instruments){auto& fx=effects[c.a];fx.eqLow=std::clamp(c.b,-MaxEqGain,MaxEqGain);fx.eqMid=std::clamp(c.c,-MaxEqGain,MaxEqGain);fx.eqFreq=std::clamp(c.d,0,100);fx.eqHigh=std::clamp(c.e,-MaxEqGain,MaxEqGain);eqs[c.a].prepare(fx.eqLow,fx.eqMid,fx.eqFreq,fx.eqHigh);}break;
+        case Command::TableSettings: if(c.a>=0&&c.a<Instruments){auto& t=tables[c.a];t.on=c.b!=0;t.speed=std::clamp(c.c,0,TableSpeeds-1);t.length=std::clamp(c.d,1,TableRows);t.loop=std::clamp(c.e,-1,TableRows-1);}break;
+        case Command::TableRowEdit: if(c.a>=0&&c.a<Instruments&&c.b>=0&&c.b<TableRows){
+            const int f1=std::clamp(c.e,0,LastEffect),f2=std::clamp(c.g,0,LastEffect);
+            tables[c.a].rows[c.b]={std::clamp(c.c,-MaxTableTranspose,MaxTableTranspose),std::clamp(c.d,0,100),f1,std::clamp(c.f,0,effectMaxValue(f1)),f2,std::clamp(c.column,0,effectMaxValue(f2))};}break;
         case Command::Live: liveTracks=c.b&0xFFFF;live.set(c.a&(LiveFilter|LiveRepeat|LiveTapeStop|LiveReverb),bpm.load());break;
         case Command::ReverbEffects: reverbSettings={std::clamp(c.a,0,100),std::clamp(c.b,0,100),std::clamp(c.c,0,100)};reverb.configure(reverbSettings);break;
         case Command::DelayEffects: delaySettings={std::clamp(c.a,0,4),std::clamp(c.b,0,85),std::clamp(c.c,0,100)};delay.configure(delaySettings,bpm.load());break;
@@ -232,6 +265,7 @@ public:
                     else v.env+=(sustainLevel-v.env)*.002f;
                 }else v.env=std::min(1.f,v.env+float(1./(.002*Rate)));
                 v.left+=(v.targetLeft-v.left)*.002f;v.right+=(v.targetRight-v.right)*.002f;
+                if(v.table){advanceTable(v);v.tableGain+=(v.tableVolume-v.tableGain)*.02f;}   // about 1 ms, so a gate is crisp but doesn't click
                 float vl,vr;
                 if(v.synth){
                     const auto& patch=patches[v.instrument];
@@ -258,6 +292,7 @@ public:
                 }
                 const auto& fx=effects[v.instrument];
                 v.filter.process(vl,vr,v.filterOverride>=0?v.filterOverride:fx.filter,v.filterOverride>=0?v.cutoffOverride:coefficients[v.instrument]);
+                if(v.table){vl*=v.tableGain;vr*=v.tableGain;}
                 drives[v.instrument].process(vl,vr,v.drive);
                 processEq(eqs[v.instrument],v.eq,vl,vr);
                 v.send+=((v.sendOverride>=0?v.sendOverride:fx.send/100.f)-v.send)*.002f;
@@ -289,6 +324,17 @@ public:
         voicesSounding.store(sounding,std::memory_order_relaxed);voiceLoad.store(budget.limited()?used/budget.total:0.f,std::memory_order_relaxed);
     }
 };
+// An instrument's table, into the engine.
+inline void sendTable(Engine& e, int i, const InstrumentTable& t) {
+    e.push({Command::TableSettings, i, t.on ? 1 : 0, t.speed, t.length, t.loop});
+    for (int r = 0; r < TableRows; r++) {
+        const TableRow& row = t.rows[size_t(r)];
+        Command c{Command::TableRowEdit, i, r, row.transpose, row.volume, row.fx1, row.value1, row.fx2};
+        c.column = row.value2;
+        e.push(c);
+    }
+}
+
 inline Sample demo(int track) {
     Sample s;s.oneShot=(track==1||track==2);s.pcm.resize(static_cast<size_t>(Rate*(track==2?.15:1.8))*2);
     uint32_t noise=12345;

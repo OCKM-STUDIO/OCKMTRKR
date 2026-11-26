@@ -1,5 +1,5 @@
 #pragma once
-// Writes a Project as a .trkr file (version 17), the same keys and shapes the Mac writes,
+// Writes a Project as a .trkr file (version 18), the same keys and shapes the Mac writes,
 // so the Mac opens what the handheld saves and the handheld reads it back unchanged.
 #include <cmath>
 #include <cstdio>
@@ -37,7 +37,7 @@ inline std::string number(double v) {
 inline std::string writeProject(const Project& p) {
     using namespace project_writer;
     std::ostringstream o;
-    o << "{\n \"version\": 17,\n \"bpm\": " << p.bpm << ",\n \"volume\": " << p.volume << ",\n \"swing\": " << p.swing << ",\n";
+    o << "{\n \"version\": 18,\n \"bpm\": " << p.bpm << ",\n \"volume\": " << p.volume << ",\n \"swing\": " << p.swing << ",\n";
     o << " \"delay\": {\"division\": " << p.delay.division << ", \"feedback\": " << p.delay.feedback << ", \"mix\": " << p.delay.mix << "},\n";
     o << " \"reverb\": {\"size\": " << p.reverb.size << ", \"tone\": " << p.reverb.tone << ", \"mix\": " << p.reverb.mix << "},\n";
     o << " \"mixer\": [";
@@ -65,6 +65,12 @@ inline std::string writeProject(const Project& p) {
           << ",\n   \"synth\": {\"engine\": " << quoted(y.engine == PlaitsEngine ? "plaits" : y.engine == RingsEngine ? "rings" : "braids") << ", \"model\": " << y.model
           << ", \"timbre\": " << y.timbre << ", \"colour\": " << y.colour << ", \"harmonics\": " << y.harmonics << ", \"position\": " << y.position
           << ", \"attack\": " << y.attack << ", \"decay\": " << y.decay << ", \"sustain\": " << y.sustain << ", \"release\": " << y.release << "}"
+          << ",\n   \"table\": {\"on\": " << (s.table.on ? 1 : 0) << ", \"speed\": " << s.table.speed << ", \"length\": " << s.table.length << ", \"loop\": " << s.table.loop << ", \"rows\": [";
+        for (int r = 0; r < TableRows; r++) {
+            const TableRow& t = s.table.rows[size_t(r)];
+            o << (r ? ", " : "") << "[" << t.transpose << ", " << t.volume << ", " << t.fx1 << ", " << t.value1 << ", " << t.fx2 << ", " << t.value2 << "]";
+        }
+        o << "]}"
           << ",\n   \"sampleEdit\": {\"start\": " << e.start << ", \"end\": " << e.end << ", \"fadeIn\": " << e.fadeIn << ", \"fadeOut\": " << e.fadeOut
           << ", \"reverse\": " << (e.reverse ? 1 : 0) << ", \"normalize\": " << (e.normalize ? 1 : 0) << ", \"chops\": [";
         for (size_t c = 0; c < e.chops.size(); c++) o << (c ? ", " : "") << e.chops[c];

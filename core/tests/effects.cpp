@@ -103,5 +103,28 @@ int main(){
          Engine f;f.samples[0].pcm.assign(4800*2,.4f);f.push({Command::ReverbEffects,70,60,100});f.push({Command::On,0,60,127,0});f.render(b.data(),24000);assert(rms(b,8000,20000)==0);}
         std::cout<<"PASS: live filter sweep, tape stop, repeat and reverb throw act on chosen tracks only and let go cleanly\n";
     }
+    {   // Tables. 120 BPM, SPEED 1/16: a row every 6000 frames.
+        auto crossings=[](const std::vector<float>& v,int from,int to){int n=0;for(int i=from+1;i<to;i++)n+=(v[size_t(i)*2]>0)!=(v[size_t(i-1)*2]>0);return n;};
+        auto run=[](std::vector<TableRow> rows,int length,int loop,int frames){
+            Engine e;e.samples[0]=sine(440);
+            e.push({Command::TableSettings,0,1,4,length,loop});
+            for(size_t r=0;r<rows.size();r++){Command c{Command::TableRowEdit,0,int(r),rows[r].transpose,rows[r].volume,rows[r].fx1,rows[r].value1,rows[r].fx2};c.column=rows[r].value2;e.push(c);}
+            e.push({Command::On,0,60,127,0});std::vector<float> b(size_t(frames)*2);e.render(b.data(),unsigned(frames));return b;};
+        // An octave arpeggio, looping: row 0 at the note, row 1 an octave up, then row 0 again.
+        auto arp=run({{0,100},{12,100}},2,0,24000);
+        const int low=crossings(arp,500,5500),high=crossings(arp,6500,11500);
+        assert(high>low*1.8&&high<low*2.2&&std::abs(crossings(arp,12500,17500)-low)<=2);
+        // A gate: volume 100 then 0.
+        auto gate=run({{0,100},{0,0}},2,0,24000);assert(rms(gate,1000,5500)>.05&&rms(gate,7000,11500)<.001&&rms(gate,13000,17500)>.05);
+        // LOOP off: stays on its last row (here the octave).
+        auto once=run({{0,100},{12,100}},2,-1,24000);assert(crossings(once,18500,23500)>low*1.8);
+        // Effects in a row: P (pan) to the left on row 1.
+        auto pan=run({{0,100},{0,100,Pan,0}},2,-1,24000);assert(rms(pan,20000,23000,1)<rms(pan,20000,23000,0)*.05);
+        // K in a row adds to its transpose: TSP +7 with K +5 is an octave.
+        auto k=run({{0,100},{7,100,Pitch,PitchCentre+5}},2,-1,24000);assert(std::abs(crossings(k,18500,23500)-high)<=3);
+        // Off: the note plays plain.
+        {Engine e;e.samples[0]=sine(440);Command c{Command::TableRowEdit,0,0,12,0};c.column=0;e.push(c);e.push({Command::On,0,60,127,0});std::vector<float> b(12000*2);e.render(b.data(),12000);assert(std::abs(crossings(b,500,5500)-low)<=2&&rms(b,1000,5000)>.05);}
+        std::cout<<"PASS: tables: arpeggio loops, gate, loop off holds the last row, effects and K in rows, off plays plain\n";
+    }
     std::cout<<"PASS: low/high-pass frequency response, row filter overrides, timed echoes, stereo feedback decay, tempo sync, row delay sends, zero-send override, Stop/Panic/reset clearing tails, bounded parameter sweeps, blank-row filter/pan/delay automation, lane isolation, no retrigger, new-note defaults\n";
 }

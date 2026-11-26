@@ -94,7 +94,7 @@ int main(){@autoreleasepool {
     // Nondestructive sample edits survive project/recovery round trips and never write the WAV.
     NSData* fileBefore=[NSData dataWithContentsOfURL:wav];assert([b loadLibraryURL:wav instrument:0]);auto raw=b->engine.samples[0].pcm;
     uint64_t revision=b->sampleGenerations[0];SampleEdit edit{128,1024,64,96,true,true};edit.chops={256,512,768};assert([b applySampleEdit:edit slot:0 generation:revision]);assert(b->engine.samples[0].edit==edit&&b->engine.samples[0].slices.size()==4&&b->engine.samples[0].pcm.size()==(1024-128)*2&&*b->engine.samples[0].original==raw);
-    NSDictionary* edited=[b project];assert([edited[@"version"]intValue]==17);assert([a restoreProject:edited]);assert([[a project]isEqual:edited]);assert(a->engine.samples[0].pcm==b->engine.samples[0].pcm&&a->engine.samples[0].slices.size()==4);assert([[NSData dataWithContentsOfURL:wav]isEqual:fileBefore]);
+    NSDictionary* edited=[b project];assert([edited[@"version"]intValue]==18);assert([a restoreProject:edited]);assert([[a project]isEqual:edited]);assert(a->engine.samples[0].pcm==b->engine.samples[0].pcm&&a->engine.samples[0].slices.size()==4);assert([[NSData dataWithContentsOfURL:wav]isEqual:fileBefore]);
     assert(![b applySampleEdit:SampleEdit{} slot:0 generation:revision]); // stale editor cannot overwrite a replaced instrument
     assert([a applySampleEdit:SampleEdit{} slot:0 generation:a->sampleGenerations[0]]);assert(a->engine.samples[0].pcm==raw);
     assert([a restoreProject:edited]);NSDictionary* safe=[a project];
@@ -106,7 +106,7 @@ int main(){@autoreleasepool {
     NSMutableDictionary* badSlice=[edited mutableCopy];NSMutableArray* slicePatterns=[edited[@"patterns"]mutableCopy];NSMutableArray* sliceRows=[slicePatterns[0]mutableCopy];NSMutableArray* sliceRow=[sliceRows[0]mutableCopy];NSMutableArray* sliceTracks=[sliceRow[0]mutableCopy];sliceTracks[0]=@[@60,@100,@0,@9,@1];sliceRow[0]=sliceTracks;sliceRows[0]=sliceRow;slicePatterns[0]=sliceRows;badSlice[@"patterns"]=slicePatterns;badSlice[@"version"]=@10;assert(![a restoreProject:badSlice]);
     assert([a restoreProject:edited]);assert([a loadLibraryURL:wav instrument:0]);assert(a->engine.samples[0].edit==SampleEdit{}&&!a->engine.samples[0].original);assert([[NSData dataWithContentsOfURL:wav]isEqual:fileBefore]);
     b->recoveryURL=[dir URLByAppendingPathComponent:@"Edited.trackermac"];assert([b writeRecovery]);c->recoveryURL=b->recoveryURL;c->recoveryBlocked=NO;[c restoreSession];assert(c->engine.samples[0].edit==edit&&c->engine.samples[0].pcm==b->engine.samples[0].pcm);
-    NSMutableDictionary* v11=[edited mutableCopy];v11[@"version"]=@11;assert([a restoreProject:v11]);assert([[a project][@"version"] intValue]==17);assert(a->engine.samples[0].pcm==b->engine.samples[0].pcm&&a->engine.samples[0].edit.chops.size()==3);
+    NSMutableDictionary* v11=[edited mutableCopy];v11[@"version"]=@11;assert([a restoreProject:v11]);assert([[a project][@"version"] intValue]==18);assert(a->engine.samples[0].pcm==b->engine.samples[0].pcm&&a->engine.samples[0].edit.chops.size()==3);
     // Version 14: slices on keys, tune and fine save and load; a synth can't have them; old SLC steps lose their effect.
     {a->engine.samples[0].sliceKeys=true;a->engine.samples[0].tune=-5;a->engine.samples[0].fine=17;
      NSDictionary* sliced=[a project];assert([sliced[@"instruments"][0][@"keys"]isEqual:@"slices"]&&[sliced[@"instruments"][0][@"tune"]intValue]==-5&&[sliced[@"instruments"][0][@"fine"]intValue]==17);
@@ -157,20 +157,20 @@ int main(){@autoreleasepool {
     // The shared fixture that core/tests/project.cpp reads must be a project the Mac accepts,
     // and saving it again must give back the same project.
     {TrackerView* f=[[TrackerView alloc]initWithFrame:NSMakeRect(0,0,1000,800)];f->recoveryURL=[dir URLByAppendingPathComponent:@"Fixture.trackermac"];
-     NSDictionary* fixture=[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfFile:@"tests/fixtures/demo-v17.trkr"] options:0 error:nil];assert(fixture);
+     NSDictionary* fixture=[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfFile:@"tests/fixtures/demo-v18.trkr"] options:0 error:nil];assert(fixture);
      assert([f restoreProject:fixture]);assert([[f project]isEqual:fixture]);
      // What the handheld writes (core/project/ProjectWriter.hpp) opens on the Mac as the same project.
-     {Project core;std::string why;std::ifstream in("tests/fixtures/demo-v17.trkr");std::stringstream text;text<<in.rdbuf();assert(parseProject(text.str(),core,why));
+     {Project core;std::string why;std::ifstream in("tests/fixtures/demo-v18.trkr");std::stringstream text;text<<in.rdbuf();assert(parseProject(text.str(),core,why));
       const std::string written=writeProject(core);NSDictionary* handheld=[NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:written.data() length:written.size()] options:0 error:nil];
       assert(handheld);TrackerView* g=[[TrackerView alloc]initWithFrame:NSMakeRect(0,0,1000,800)];g->recoveryURL=[dir URLByAppendingPathComponent:@"Handheld.trkr"];
       assert([g restoreProject:handheld]);assert([[g project]isEqual:fixture]);[g shutdown];}
-     [f shutdown];puts("PASS: tests/fixtures/demo-v17.trkr (Rings included) opens on the Mac and saves back unchanged");}
+     [f shutdown];puts("PASS: tests/fixtures/demo-v18.trkr (Rings and tables included) opens on the Mac and saves back unchanged");}
     // A handheld export (project + Samples/, relative paths) opens from its own folder, and a
     // handheld path that isn't on this Mac is found by file name next to the project.
     {namespace fs=std::filesystem;const fs::path root=fs::path(dir.path.UTF8String)/"export-test";fs::create_directories(root/"src");
      std::vector<float> tone(48000*2);for(size_t i=0;i<tone.size();i++)tone[i]=.3f*float(std::sin(double(i/2)*.05));
      assert(writeWav((root/"src"/"Kick.wav").string(),tone));
-     Project core;std::string why;std::ifstream in("tests/fixtures/demo-v17.trkr");std::stringstream text;text<<in.rdbuf();assert(parseProject(text.str(),core,why));
+     Project core;std::string why;std::ifstream in("tests/fixtures/demo-v18.trkr");std::stringstream text;text<<in.rdbuf();assert(parseProject(text.str(),core,why));
      core.instruments[1].type="sample";core.instruments[1].path=(root/"src"/"Kick.wav").string();core.instruments[1].demo=-1;core.instruments[1].edit=SampleEdit{};core.instruments[1].sliceKeys=false;
      SampleFinder finder;std::vector<std::string> missing;assert(exportProject(core,finder,(root/"out").string(),"Exported",missing,why)&&missing.empty());
      fs::remove_all(root/"src");
@@ -183,9 +183,18 @@ int main(){@autoreleasepool {
      NSMutableDictionary* moved=[exported mutableCopy];NSMutableArray* insts=[moved[@"instruments"] mutableCopy];NSMutableDictionary* one=[insts[1] mutableCopy];one[@"path"]=@"/userdata/samples/Drums/Kick.wav";insts[1]=one;moved[@"instruments"]=insts;
      g->openingFolder=out;assert([g restoreProject:moved]);g->openingFolder=nil;assert([g->paths[1] hasSuffix:@"/out/Samples/Kick.wav"]);
      [g shutdown];fs::remove_all(root);puts("PASS: a handheld export opens on the Mac from its own folder; missing paths are found by name");}
+    // The Table window edits the selected instrument's table; K shows as signed semitones; it saves.
+    {TrackerView* t=[[TrackerView alloc]initWithFrame:NSMakeRect(0,0,1000,800)];t->recoveryURL=[dir URLByAppendingPathComponent:@"Table.trkr"];t->selectedInstrument=2;[t showTable:nil];
+     t->tableOn.state=NSControlStateValueOn;[t->tableLength selectItemAtIndex:2];[t->tableLoop selectItemAtIndex:0];
+     [(NSTextField*)t->tableCells[1][0] setStringValue:@"+7"];[(NSPopUpButton*)t->tableCells[1][2] selectItemAtIndex:Pitch];[t tableChanged:nil];
+     assert(t->instrumentTables[2].on&&t->instrumentTables[2].length==3&&t->instrumentTables[2].loop==-1&&t->instrumentTables[2].rows[1].transpose==7&&t->instrumentTables[2].rows[1].fx1==Pitch&&t->instrumentTables[2].rows[1].value1==PitchCentre);
+     [(NSTextField*)t->tableCells[1][3] setStringValue:@"-5"];[t tableChanged:nil];assert(t->instrumentTables[2].rows[1].value1==PitchCentre-5);
+     assert([[(NSTextField*)t->tableCells[1][3] stringValue] isEqual:@"-5"]);
+     NSDictionary* saved=[t project];TrackerView* u=[[TrackerView alloc]initWithFrame:NSMakeRect(0,0,1000,800)];u->recoveryURL=t->recoveryURL;assert([u restoreProject:saved]);assert(u->instrumentTables[2]==t->instrumentTables[2]);
+     [t->tableWindow orderOut:nil];[t shutdown];[u shutdown];puts("PASS: the Table window edits a table, shows K in semitones, and it saves and loads");}
     // Projects were .trackermac before .trkr: an old recovery file is carried over once and kept.
     {NSURL* legacy=[dir URLByAppendingPathComponent:@"Moved.trackermac"],*current=[dir URLByAppendingPathComponent:@"Moved.trkr"];
-     NSDictionary* fixture=[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfFile:@"tests/fixtures/demo-v17.trkr"] options:0 error:nil];
+     NSDictionary* fixture=[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfFile:@"tests/fixtures/demo-v18.trkr"] options:0 error:nil];
      TrackerView* m=[[TrackerView alloc]initWithFrame:NSMakeRect(0,0,1000,800)];m->recoveryURL=current;assert([m write:fixture to:legacy]);
      [m restoreSession];assert(!m->recoveryBlocked);assert([[m project]isEqual:fixture]);
      assert([NSFileManager.defaultManager fileExistsAtPath:current.path]&&[NSFileManager.defaultManager fileExistsAtPath:legacy.path]);

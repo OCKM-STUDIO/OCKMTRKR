@@ -30,11 +30,12 @@ struct InstrumentSpec {
     InstrumentFX fx;
     SynthPatch synth;
     SampleEdit edit;
+    InstrumentTable table;
     bool isSynth() const { return type != "sample"; }
 };
 
 struct Project {
-    int version = 17, bpm = 120, volume = 80, swing = 50;
+    int version = 18, bpm = 120, volume = 80, swing = 50;
     DelaySettings delay;
     ReverbSettings reverb;
     std::array<TrackMix, Tracks> mixer{};
@@ -54,7 +55,7 @@ inline bool parseProject(const std::string& text, Project& out, std::string& err
     Json p;
     std::string why;
     if (!parseJson(text, p, why)) return fail(error, "That file isn't valid JSON (" + why + ").");
-    if (!p.isObject() || !p["version"].isInt(1, 17)) return fail(error, "That isn't an OCKM TRKR project (supported versions: 8 to 17).");
+    if (!p.isObject() || !p["version"].isInt(1, 18)) return fail(error, "That isn't an OCKM TRKR project (supported versions: 8 to 18).");
     const int version = p["version"].toInt();
     if (version < 8) return fail(error, "This project is from an older OCKM TRKR (version " + std::to_string(version) + "). Open it on the Mac and save it once to update it.");
     const int maxEffect = version >= 17 ? LastEffect : version >= 11 ? int(Pitch) : int(Colour);   // 9 was SLC before version 14, K since; R from 17
@@ -111,6 +112,22 @@ inline bool parseProject(const std::string& text, Project& out, std::string& err
                 return fail(error, where + " has its EQ out of range.");
             s.fx.drive = in["drive"].toInt(); s.fx.driveType = t; s.fx.reverb = in["reverb"].toInt();
             s.fx.eqLow = in["eqLow"].toInt(); s.fx.eqMid = in["eqMid"].toInt(); s.fx.eqFreq = in["eqFreq"].toInt(); s.fx.eqHigh = in["eqHigh"].toInt();
+        }
+        if (version >= 18) {
+            const Json& t = in["table"];
+            if (!t["on"].isInt(0, 1) || !t["speed"].isInt(0, TableSpeeds - 1) || !t["length"].isInt(1, TableRows) || !t["loop"].isInt(-1, TableRows - 1))
+                return fail(error, where + " has its table settings out of range.");
+            const Json& rows = t["rows"];
+            if (!rows.isArray() || rows.size() != size_t(TableRows)) return fail(error, where + "'s table needs 16 rows.");
+            s.table.on = t["on"].toInt() != 0; s.table.speed = t["speed"].toInt(); s.table.length = t["length"].toInt(); s.table.loop = t["loop"].toInt();
+            for (int r = 0; r < TableRows; r++) {
+                const Json& row = rows.array[size_t(r)];
+                if (!row.isArray() || row.size() != 6 || !row.array[0].isInt(-MaxTableTranspose, MaxTableTranspose) || !row.array[1].isInt(0, 100) ||
+                    !row.array[2].isInt(0, LastEffect) || !row.array[4].isInt(0, LastEffect) ||
+                    !row.array[3].isInt(0, effectMaxValue(row.array[2].toInt())) || !row.array[5].isInt(0, effectMaxValue(row.array[4].toInt())))
+                    return fail(error, where + "'s table row " + std::to_string(r + 1) + " is out of range.");
+                s.table.rows[size_t(r)] = {row.array[0].toInt(), row.array[1].toInt(), row.array[2].toInt(), row.array[3].toInt(), row.array[4].toInt(), row.array[5].toInt()};
+            }
         }
         if (version >= 15) {
             const Json& bpm = in["bpm"];
@@ -317,6 +334,7 @@ inline void applyProject(Engine& e, const Project& p, std::array<Sample, Instrum
         e.push({Command::InstrumentLevel, i, fx.level});
         e.push({Command::InstrumentDrive, i, fx.drive, fx.driveType, fx.reverb});
         e.push({Command::InstrumentEQ, i, fx.eqLow, fx.eqMid, fx.eqFreq, fx.eqHigh});
+        sendTable(e, i, p.instruments[size_t(i)].table);
     }
     for (int t = 0; t < Tracks; t++) {
         const auto& m = p.mixer[size_t(t)];
