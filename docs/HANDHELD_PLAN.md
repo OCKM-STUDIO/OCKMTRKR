@@ -94,7 +94,7 @@ Why Knulli: the port brief assumes it, it has a proper ports folder, its SDL2 is
 - **What Knulli accepts in ports** (its `_info.txt`, checked 24 November 2026): `.sh` and `.squashfs` files. Only those show up in the menu. A `.squashfs` is a single read-only file system image that keeps Linux permissions and links, which exFAT can't, so it's worth considering for releases. A plain folder plus a `.sh` launcher is simpler while developing.
 - **Reference: GrainBrick,** a free granular synth by ETRNLIAM ([GitHub](https://github.com/ETRNLIAM/GrainBrick)), tested on Knulli on the TrimUI Brick and this device. It installs as `grainbrick-beta2/` plus `GrainBrick BETA 2.0.sh` in the ports folder. Follow its layout and PortMaster's conventions after checking them on the device.
 - **Selling ready-made devices** would need either Knulli's permission or an OCKM system image built only from openly licensed parts. That's a later decision.
-- **Licences:** Braids, Plaits and stmlib are MIT, so commercial use is fine, provided `THIRD_PARTY_NOTICES.md` ships with every build. This is a reading of the projects' published terms, not legal advice.
+- **Licences:** Braids, Plaits, Rings and stmlib are MIT, so commercial use is fine, provided `THIRD_PARTY_NOTICES.md` ships with every build. This is a reading of the projects' published terms, not legal advice.
 
 ## Building for the device
 
@@ -111,7 +111,7 @@ Why Knulli: the port brief assumes it, it has a proper ports folder, its SDL2 is
 | 3 | Headless Linux: SDL2 audio out, the project format, a WAV loader; plays a Mac project | Done 24 November 2026: `core/project` (JSON, `.trkr` and older `.trackermac` projects, v8–12, WAV, sample finder) and `ockm-play`. Plays "My pattern" on the RG40XXV: 5–6 voices, 12–14% of the budget, worst audio buffer 19–29% (once 44%). SDL 2.32.8 chose ALSA audio and the Mali video driver, and recognises the "Anbernic RG40XX-V Controller" |
 | 4 | Device benchmark, packaged as a Knulli port, used to set voice limits | Not started |
 | 5 | UX design: button map and screen mock-ups, for Simon to review before any UI is built | Approved 26 November 2026 (design canvas). Shoulders chop samples; QWERTY keyboard for names |
-| 6 | Handheld UI v1 in `platform/handheld/` (SDL2, 640×480, buttons only) | Started 26 November 2026 on branch `handheld/ui`: `ockm-trkr` with the screen framework, the Pattern screen (editing, blocks, play), help and menu. Other screens are placeholders; saving comes next |
+| 6 | Handheld UI v1 in `platform/handheld/` (SDL2, 640×480, buttons only) | Started 26 November 2026 on branch `handheld/ui`. Done: the screen framework, the Pattern screen (editing, blocks, play, follow and cue), the Instrument screen with its "what goes here?" menu and sample picker, the Synth editor with built-in presets (Plaits, Braids and, since 26 November, Rings), B as back, help and menu. Still to come, in order: Song, Mixer, Project, the naming keyboard, the Sample editor, then saving and Export with samples |
 | 7 | Later: granular instrument, USB audio input | Not started |
 
 ### Sound output on Knulli

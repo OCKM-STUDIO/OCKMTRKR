@@ -4,6 +4,7 @@
 // the instrument. `note` is where the preset sounds best when auditioned.
 // Your own presets are saved separately and never replace these.
 #include "synth/PlaitsModelInfo.hpp"
+#include "synth/RingsModelInfo.hpp"
 
 namespace tracker {
 
@@ -21,6 +22,11 @@ constexpr SynthPatch plaits(int model, int harmonics, int timbre, int morph, int
 // Braids: model, timbre, colour, then attack, decay, sustain, release.
 constexpr SynthPatch braids(int model, int timbre, int colour, int a, int d, int s, int r) {
     SynthPatch p; p.engine = BraidsEngine; p.model = model; p.harmonics = 50; p.timbre = timbre; p.colour = colour;
+    p.attack = a; p.decay = d; p.sustain = s; p.release = r; return p;
+}
+// Rings: model, structure, brightness, damping, position, then attack, decay, sustain, release.
+constexpr SynthPatch rings(int model, int structure, int brightness, int damping, int position, int a, int d, int s, int r) {
+    SynthPatch p; p.engine = RingsEngine; p.model = model; p.harmonics = structure; p.timbre = brightness; p.colour = damping; p.position = position;
     p.attack = a; p.decay = d; p.sustain = s; p.release = r; return p;
 }
 } // namespace preset_detail
@@ -115,15 +121,44 @@ inline constexpr BuiltInPreset braidsPresets[] = {
     {"Wind",            PresetFX,    72, preset_detail::braids(41, 40, 50, 70, 80,  90, 85)},
 };
 
+// Rings: the resonator's Damping sets how long it rings, so the envelope mostly holds at
+// full and releases slowly. Models: 0 modal, 1 sympathetic strings, 2 string, 3 FM,
+// 4 sympathetic in key, 5 string and reverb.
+inline constexpr BuiltInPreset ringsPresets[] = {
+    {"Plucked Bass",    PresetBass,  36, preset_detail::rings(2, 25, 35, 55, 30,  0, 50, 100, 70)},
+    {"Wood Bass",       PresetBass,  36, preset_detail::rings(0, 15, 30, 50, 45,  0, 50, 100, 65)},
+    {"Sitar Drone",     PresetPad,   48, preset_detail::rings(1, 30, 60, 85, 15,  0, 50, 100, 88)},
+    {"Ringing Strings", PresetPad,   48, preset_detail::rings(1, 70, 45, 90, 50,  0, 50, 100, 90)},
+    {"Harp Chord",      PresetPad,   55, preset_detail::rings(4, 40, 55, 80, 40,  0, 50, 100, 85)},
+    {"Cathedral",       PresetPad,   55, preset_detail::rings(5, 25, 45, 70, 50,  0, 50, 100, 90)},
+    {"Marimba",         PresetKeys,  60, preset_detail::rings(0, 10, 35, 55, 50,  0, 50, 100, 70)},
+    {"Vibes",           PresetKeys,  60, preset_detail::rings(0, 20, 50, 75, 35,  0, 50, 100, 80)},
+    {"FM Tine",         PresetKeys,  60, preset_detail::rings(3, 30, 40, 65, 20,  0, 50, 100, 75)},
+    {"Nylon String",    PresetPluck, 55, preset_detail::rings(2, 25, 40, 60, 30,  0, 50, 100, 75)},
+    {"Steel String",    PresetPluck, 55, preset_detail::rings(2, 25, 75, 75, 15,  0, 50, 100, 80)},
+    {"Koto",            PresetPluck, 60, preset_detail::rings(2, 40, 65, 65, 10,  0, 50, 100, 75)},
+    {"Muted Pluck",     PresetPluck, 55, preset_detail::rings(2, 25, 25, 30, 50,  0, 50, 100, 55)},
+    {"Kalimba",         PresetPluck, 72, preset_detail::rings(0, 20, 45, 55, 70,  0, 50, 100, 70)},
+    {"Glass Bell",      PresetBell,  72, preset_detail::rings(0, 30, 70, 80, 30,  0, 50, 100, 85)},
+    {"Tubular Bell",    PresetBell,  67, preset_detail::rings(0, 60, 55, 85, 25,  0, 50, 100, 90)},
+    {"Gamelan",         PresetBell,  67, preset_detail::rings(0, 75, 60, 75, 60,  0, 50, 100, 85)},
+    {"Wood Block",      PresetDrums, 72, preset_detail::rings(0,  5, 55, 35, 30,  0, 50, 100, 60)},
+    {"Metal Hit",       PresetDrums, 60, preset_detail::rings(0, 85, 80, 50, 70,  0, 50, 100, 70)},
+    {"FM Metal",        PresetFX,    48, preset_detail::rings(3, 80, 85, 70, 70,  0, 50, 100, 80)},
+    {"Shimmer",         PresetFX,    72, preset_detail::rings(5, 60, 80, 85, 70,  0, 50, 100, 90)},
+};
+
 inline constexpr int plaitsPresetCount = int(sizeof plaitsPresets / sizeof plaitsPresets[0]);
 inline constexpr int braidsPresetCount = int(sizeof braidsPresets / sizeof braidsPresets[0]);
-inline const BuiltInPreset* builtInPresets(int engine) { return engine == PlaitsEngine ? plaitsPresets : braidsPresets; }
-inline int builtInPresetCount(int engine) { return engine == PlaitsEngine ? plaitsPresetCount : braidsPresetCount; }
+inline constexpr int ringsPresetCount = int(sizeof ringsPresets / sizeof ringsPresets[0]);
+inline const BuiltInPreset* builtInPresets(int engine) { return engine == PlaitsEngine ? plaitsPresets : engine == RingsEngine ? ringsPresets : braidsPresets; }
+inline int builtInPresetCount(int engine) { return engine == PlaitsEngine ? plaitsPresetCount : engine == RingsEngine ? ringsPresetCount : braidsPresetCount; }
 
 // Whether a patch is exactly a preset's sound (to show "edited" once it isn't).
 inline bool samePatch(const SynthPatch& a, const SynthPatch& b) {
     return a.engine == b.engine && a.model == b.model && a.timbre == b.timbre && a.colour == b.colour
-        && (a.engine != PlaitsEngine || a.harmonics == b.harmonics)
+        && (a.engine == BraidsEngine || a.harmonics == b.harmonics)
+        && (a.engine != RingsEngine || a.position == b.position)
         && a.attack == b.attack && a.decay == b.decay && a.sustain == b.sustain && a.release == b.release;
 }
 

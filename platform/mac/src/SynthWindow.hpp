@@ -12,6 +12,7 @@
         // Shift is not stripped, so Shift-Command-4 arrives as "$" (key code 21), not "4".
         if(event.keyCode==21||[key isEqual:@"4"]){[NSApp sendAction:shift?@selector(useBraidsEngine:):@selector(showBraidsPage:) to:self.synthTarget from:self];return YES;}
         if(event.keyCode==23||[key isEqual:@"5"]){[NSApp sendAction:shift?@selector(usePlaitsEngine:):@selector(showPlaitsPage:) to:self.synthTarget from:self];return YES;}
+        if(event.keyCode==22||[key isEqual:@"6"]){[NSApp sendAction:shift?@selector(useRingsEngine:):@selector(showRingsPage:) to:self.synthTarget from:self];return YES;}
         if([key isEqual:@"f"]&&shift){[NSApp sendAction:@selector(toggleSynthFavourite:) to:self.synthTarget from:self];return YES;}
         if([key isEqual:@"p"]&&shift){[NSApp sendAction:@selector(saveSynthPreset:) to:self.synthTarget from:self];return YES;}
         if([key isEqual:@"p"]){[NSApp sendAction:@selector(synthAudition:) to:self.synthTarget from:self];return YES;}

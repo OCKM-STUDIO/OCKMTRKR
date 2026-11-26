@@ -1,6 +1,6 @@
 // Renders every built-in synth preset to WAV, for listening before they ship.
 //   preset_render <out-folder>
-// Writes <out>/plaits/NN Name.wav and <out>/braids/NN Name.wav (a short phrase
+// Writes <out>/plaits/, <out>/braids/ and <out>/rings/NN Name.wav (a short phrase
 // suited to the preset's group), plus plaits-all.wav and braids-all.wav with
 // every preset in turn and a list of where each one starts.
 #include <cstdio>
@@ -63,9 +63,9 @@ static std::string fileName(const char* name) {
 int main(int argc, char** argv) {
     if (argc != 2) { fprintf(stderr, "usage: %s <out-folder>\n", argv[0]); return 2; }
     fs::path out = argv[1];
-    for (int kind = 0; kind < 2; kind++) {
-        int engine = kind ? BraidsEngine : PlaitsEngine;
-        const char* label = kind ? "braids" : "plaits";
+    for (int kind = 0; kind < 3; kind++) {
+        int engine = kind == 0 ? PlaitsEngine : kind == 1 ? BraidsEngine : RingsEngine;
+        const char* label = kind == 0 ? "plaits" : kind == 1 ? "braids" : "rings";
         fs::create_directories(out / label);
         std::vector<float> all;
         std::string list;
@@ -77,7 +77,7 @@ int main(int argc, char** argv) {
             if (!writeWav((out / label / (base + ".wav")).string(), audio)) { fprintf(stderr, "could not write %s\n", base.c_str()); return 1; }
             double start = double(all.size() / 2) / Rate;
             char line[160];
-            const char* modelName = engine == PlaitsEngine ? plaitsModelNames[p.patch.model] : synthModelNames[p.patch.model];
+            const char* modelName = engine == PlaitsEngine ? plaitsModelNames[p.patch.model] : engine == RingsEngine ? ringsModelNames[p.patch.model] : synthModelNames[p.patch.model];
             snprintf(line, sizeof line, "%d:%04.1f  %s  %-16s %-6s  %s\n", int(start) / 60, start - 60 * (int(start) / 60), num, p.name, presetGroupNames[p.group], modelName);
             list += line;
             all.insert(all.end(), audio.begin(), audio.end());

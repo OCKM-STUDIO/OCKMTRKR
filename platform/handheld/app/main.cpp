@@ -24,6 +24,7 @@
 #include "edit/PatternEdit.hpp"
 #include "synth/BuiltInPresets.hpp"
 #include "synth/PlaitsModelInfo.hpp"
+#include "synth/RingsModelInfo.hpp"
 
 using namespace tracker;
 using namespace ui;
@@ -68,6 +69,17 @@ const char* effectName(int e) {
     static const char* names[] = {"NO EFFECT", "PAN", "SAMPLE OFFSET", "CHANCE", "LOW-PASS CUTOFF", "HIGH-PASS CUTOFF", "DELAY SEND", "TIMBRE", "COLOUR / MORPH", "SLICE"};
     return e >= 0 && e <= int(Slice) ? names[e] : "?";
 }
+
+// The synth engines: Braids 0, Plaits 1, Rings 2.
+int engineOf(const std::string& type) { return type == "plaits" ? PlaitsEngine : type == "rings" ? RingsEngine : BraidsEngine; }
+const char* engineType(int engine) { return engine == PlaitsEngine ? "plaits" : engine == RingsEngine ? "rings" : "braids"; }
+const char* engineTitle(int engine) { return engine == PlaitsEngine ? "Plaits" : engine == RingsEngine ? "Rings" : "Braids"; }
+int modelCount(int engine) { return engine == PlaitsEngine ? PlaitsModels : engine == RingsEngine ? RingsModels : SynthModels; }
+const char* modelName(int engine, int model) {
+    model = std::clamp(model, 0, modelCount(engine) - 1);
+    return engine == PlaitsEngine ? plaitsModelNames[model] : engine == RingsEngine ? ringsModelNames[model] : synthModelNames[model];
+}
+std::string upper(std::string s) { for (auto& c : s) c = char(toupper(static_cast<unsigned char>(c))); return s; }
 
 enum Screen { ScrSong, ScrPattern, ScrInstrument, ScrSound, ScrMixer, ScrProject };
 
@@ -129,8 +141,8 @@ public:
     int inst = 0, instTop = 0, instRow = 0;
     bool instList = false;   // cursor on the slot list (left) or the settings (right)
 
-    // Synth editor (the Sound screen for a Braids or Plaits instrument)
-    enum SynthField { SPreset, SModel, SHarmonics, STimbre, SColour, SAttack, SDecay, SSustain, SRelease };
+    // Synth editor (the Sound screen for a Braids, Plaits or Rings instrument)
+    enum SynthField { SPreset, SModel, SHarmonics, STimbre, SColour, SPosition, SAttack, SDecay, SSustain, SRelease };
     int synthRow = 0;
     bool synthHeld = false;   // X started a note that keeps sounding until X again
     int heldTrack = 0, heldNote = 60;
@@ -146,7 +158,7 @@ public:
     int copiedPreset = -1;
 
     // The "what goes here?" menu: A on the instrument list.
-    enum Choice { CEdit, CSample, CPlaits, CBraids, CEmpty };
+    enum Choice { CEdit, CSample, CPlaits, CBraids, CRings, CEmpty };
     bool chooserOpen = false;
     int chooserItem = 0;
     // While a sample or preset is being chosen from that menu, B returns to it,
@@ -178,8 +190,7 @@ public:
     std::string instrumentName(int i) const {
         if (i < 0 || i >= Instruments) return "";
         const InstrumentSpec& s = project.instruments[size_t(i)];
-        if (s.type == "plaits") return std::string("Plaits \x06 ") + plaitsModelNames[s.synth.model];
-        if (s.type == "braids") return std::string("Braids \x06 ") + synthModelNames[s.synth.model];
+        if (s.isSynth()) return std::string(engineTitle(s.synth.engine)) + " \x06 " + modelName(s.synth.engine, s.synth.model);
         if (!s.path.empty()) { std::string f = s.path.substr(s.path.find_last_of('/') + 1); return f.substr(0, f.find_last_of('.')); }
         static const char* demos[] = {"Glass (demo)", "Kick (demo)", "Hat (demo)", "Bass (demo)"};
         if (s.demo >= 0 && s.demo < 4) return demos[s.demo];
@@ -313,15 +324,14 @@ public:
         return n;
     }
 
-    // Switch the slot between sample, Braids and Plaits. A sample slot starts empty.
+    // Switch the slot between sample, Braids, Plaits and Rings. A sample slot starts empty.
     void setType(const std::string& type) {
         InstrumentSpec& s = spec();
         if (s.type == type) return;
         s.type = type; s.path.clear(); s.demo = -1; s.oneShot = false; s.root = 60; s.edit = SampleEdit{};
         s.synth = SynthPatch{};
         presetOf[size_t(inst)] = -1;
-        s.synth.engine = type == "plaits" ? PlaitsEngine : BraidsEngine;
-        if (type == "plaits") { s.synth.model = 0; s.synth.timbre = 50; }
+        s.synth = newSynthPatch(engineOf(type));
         Sample fresh;
         fresh.synth = type != "sample";
         withAudioPaused([&] { engine->resetVoices(); engine->samples[size_t(inst)] = std::move(fresh); });
@@ -343,15 +353,15 @@ public:
         int step = dx ? dx : -dy;   // +1 / -1 for cycling fields
         switch (f) {
         case IType: {
-            static const char* types[] = {"sample", "braids", "plaits"};
-            int t = s.type == "braids" ? 1 : s.type == "plaits" ? 2 : 0;
-            setType(types[(t + step + 3) % 3]);
+            static const char* types[] = {"sample", "braids", "plaits", "rings"};
+            int t = s.type == "braids" ? 1 : s.type == "plaits" ? 2 : s.type == "rings" ? 3 : 0;
+            setType(types[(t + step + 4) % 4]);
             break;
         }
         case ISound:
             if (!s.isSynth()) break;
             {
-                int count = s.synth.engine == PlaitsEngine ? PlaitsModels : SynthModels;
+                int count = modelCount(s.synth.engine);
                 s.synth.model = std::clamp(s.synth.model + (dx ? dx : -dy * 10), 0, count - 1);
                 sendSynth(inst);
             }
@@ -407,8 +417,8 @@ public:
         return s.isSynth() || !s.path.empty() || s.demo >= 0;
     }
     std::vector<Choice> choices() const {
-        if (!slotUsed()) return {CSample, CPlaits, CBraids};
-        return {CEdit, CSample, CPlaits, CBraids, CEmpty};
+        if (!slotUsed()) return {CSample, CPlaits, CBraids, CRings};
+        return {CEdit, CSample, CPlaits, CBraids, CRings, CEmpty};
     }
     void openChooser() { chooserOpen = true; chooserItem = 0; }
     void chooserButton(Btn b) {
@@ -427,18 +437,19 @@ public:
             case CSample: browseFromChooser = true; openBrowser(); if (!browsing) chooserOpen = true; break;
             case CPlaits: choosePreset(PlaitsEngine); break;
             case CBraids: choosePreset(BraidsEngine); break;
+            case CRings: choosePreset(RingsEngine); break;
             case CEmpty: emptySlot(); say("Instrument " + two(inst + 1) + " is empty"); break;
             }
         }
         // B closes it: handled as "back" when B is let go.
     }
-    // Plaits or Braids from the menu: make the slot that synth for now and open
+    // Plaits, Braids or Rings from the menu: make the slot that synth for now and open
     // its presets; B puts the slot back as it was.
     void choosePreset(int engineKind) {
         backupSpec = spec();
         backupSample = engine->samples[size_t(inst)];
         backupPreset = presetOf[size_t(inst)];
-        const std::string type = engineKind == PlaitsEngine ? "plaits" : "braids";
+        const std::string type = engineType(engineKind);
         bool same = spec().type == type;
         if (!same) setType(type);
         presetsFromChooser = true;
@@ -477,7 +488,9 @@ public:
 
     // ---- synth editor ----
     std::vector<SynthField> synthFields() const {
-        if (project.instruments[size_t(inst)].synth.engine == PlaitsEngine) return {SPreset, SModel, SHarmonics, STimbre, SColour, SAttack, SDecay, SSustain, SRelease};
+        const int engineKind = project.instruments[size_t(inst)].synth.engine;
+        if (engineKind == RingsEngine) return {SPreset, SModel, SHarmonics, STimbre, SColour, SPosition, SAttack, SDecay, SSustain, SRelease};
+        if (engineKind == PlaitsEngine) return {SPreset, SModel, SHarmonics, STimbre, SColour, SAttack, SDecay, SSustain, SRelease};
         return {SPreset, SModel, STimbre, SColour, SAttack, SDecay, SSustain, SRelease};
     }
     static int& synthValue(SynthPatch& p, SynthField f) {
@@ -485,6 +498,7 @@ public:
         case SHarmonics: return p.harmonics;
         case STimbre: return p.timbre;
         case SColour: return p.colour;
+        case SPosition: return p.position;
         case SAttack: return p.attack;
         case SDecay: return p.decay;
         case SSustain: return p.sustain;
@@ -492,13 +506,15 @@ public:
         default: return p.model;
         }
     }
-    static const char* synthLabel(SynthField f, bool plaits) {
+    static const char* synthLabel(SynthField f, int engineKind) {
+        const bool rings = engineKind == RingsEngine, plaits = engineKind == PlaitsEngine;
         switch (f) {
         case SPreset: return "PRESET";
         case SModel: return "MODEL";
-        case SHarmonics: return "HARMONICS";
-        case STimbre: return "TIMBRE";
-        case SColour: return plaits ? "MORPH" : "COLOUR";
+        case SHarmonics: return rings ? "STRUCTURE" : "HARMONICS";
+        case STimbre: return rings ? "BRIGHTNESS" : "TIMBRE";
+        case SColour: return rings ? "DAMPING" : plaits ? "MORPH" : "COLOUR";
+        case SPosition: return "POSITION";
         case SAttack: return "ATTACK";
         case SDecay: return "DECAY";
         case SSustain: return "SUSTAIN";
@@ -509,12 +525,24 @@ public:
     std::string synthHelp(SynthField f) const {
         const SynthPatch& p = project.instruments[size_t(inst)].synth;
         bool plaits = p.engine == PlaitsEngine;
+        if (p.engine == RingsEngine && f != SPreset && f < SAttack) {
+            const RingsModelInfo& r = ringsModelInfo[std::clamp(p.model, 0, RingsModels - 1)];
+            switch (f) {
+            case SModel: return r.character;
+            case SHarmonics: return r.structure;
+            case STimbre: return r.brightness;
+            case SColour: return r.damping;
+            case SPosition: return r.position;
+            default: return "";
+            }
+        }
         switch (f) {
         case SPreset: return "Built-in sounds. A+\x03\x01 steps through them, A+\x04\x05 jumps a group, A opens the list. Each sets the model, controls and envelope.";
         case SModel: return plaits ? plaitsModelInfo[p.model].character : synthModelInfo[p.model].character;
         case SHarmonics: return plaits ? plaitsModelInfo[p.model].harmonics : "";
         case STimbre: return plaits ? plaitsModelInfo[p.model].timbre : synthModelInfo[p.model].timbre;
         case SColour: return plaits ? plaitsModelInfo[p.model].morph : synthModelInfo[p.model].colour;
+        case SPosition: return "";
         case SAttack: return "Attack - how long the note takes to reach full level.";
         case SDecay: return "Decay - how long it takes to fall to the sustain level.";
         case SSustain: return "Sustain - the level held while the note is on.";
@@ -530,7 +558,7 @@ public:
             return;
         }
         SynthPatch& p = spec().synth;
-        if (f == SModel) p.model = std::clamp(p.model + delta, 0, (p.engine == PlaitsEngine ? PlaitsModels : SynthModels) - 1);
+        if (f == SModel) p.model = std::clamp(p.model + delta, 0, modelCount(p.engine) - 1);
         else synthValue(p, f) = std::clamp(synthValue(p, f) + delta, 0, 100);
         sendSynth(inst);
         if (f == SModel && synthHeld) startHeld();   // a sounding note keeps the model it started with
@@ -538,8 +566,7 @@ public:
     // B + A: back to the value a new synth starts with.
     void resetSynth(SynthField f) {
         if (f == SModel || f == SPreset) return;
-        SynthPatch fresh;
-        if (spec().synth.engine == PlaitsEngine) fresh.timbre = 50;
+        SynthPatch fresh = newSynthPatch(spec().synth.engine);
         synthValue(spec().synth, f) = synthValue(fresh, f);
         sendSynth(inst);
     }
@@ -563,12 +590,7 @@ public:
 
     // ---- presets ----
     // A blank sound: what a new Braids or Plaits starts as.
-    static SynthPatch initPatch(int engineKind) {
-        SynthPatch p;
-        p.engine = engineKind;
-        if (engineKind == PlaitsEngine) { p.model = 0; p.timbre = 50; }
-        return p;
-    }
+    static SynthPatch initPatch(int engineKind) { return newSynthPatch(engineKind); }
     void loadPreset(int i, bool hear) {
         SynthPatch& p = spec().synth;
         int count = builtInPresetCount(p.engine);
@@ -1122,7 +1144,7 @@ public:
         else drawHints(d, {{"A+\x03\x01", "\x0b""1"}, {"A+\x04\x05", "\x0b""10"}, {"B+A", "clear"}, {"X", "hear"}, {"Y", "block"}, {"SEL", "help"}});
     }
 
-    static std::string badge(const InstrumentSpec& s) { return s.type == "plaits" ? "P" : s.type == "braids" ? "B" : (s.path.empty() && s.demo < 0) ? " " : "S"; }
+    static std::string badge(const InstrumentSpec& s) { return s.type == "plaits" ? "P" : s.type == "braids" ? "B" : s.type == "rings" ? "R" : (s.path.empty() && s.demo < 0) ? " " : "S"; }
 
     void drawInstrument(Draw& d) {
         if (browsing) { drawBrowser(d); return; }
@@ -1152,9 +1174,9 @@ public:
         for (size_t i = 0; i < fields.size(); i++) {
             std::string label, value;
             switch (fields[i]) {
-            case IType: label = "TYPE"; value = s.type == "plaits" ? "PLAITS" : s.type == "braids" ? "BRAIDS" : "SAMPLE"; help = "Sample, Braids or Plaits \x06 A+\x03\x01 changes"; break;
+            case IType: label = "TYPE"; value = s.isSynth() ? upper(engineTitle(s.synth.engine)) : "SAMPLE"; help = "Sample, Braids, Plaits or Rings \x06 A+\x03\x01 changes"; break;
             case ISound:
-                if (s.isSynth()) { label = "MODEL"; value = std::to_string(s.synth.model + 1) + " " + plain(s.synth.engine == PlaitsEngine ? plaitsModelNames[s.synth.model] : synthModelNames[s.synth.model]); help = "A+\x03\x01 one model, A+\x04\x05 ten"; }
+                if (s.isSynth()) { label = "MODEL"; value = std::to_string(s.synth.model + 1) + " " + plain(modelName(s.synth.engine, s.synth.model)); help = "A+\x03\x01 one model, A+\x04\x05 ten"; }
                 else { label = "SAMPLE"; value = s.path.empty() ? (s.demo >= 0 ? instrumentName(inst) : "none") : s.path.substr(s.path.find_last_of('/') + 1); help = "A browses " + samplesRoot; }
                 break;
             case IRoot: label = "ROOT"; value = noteName(s.root); help = "Plays at original speed on " + noteName(s.root); break;
@@ -1239,15 +1261,14 @@ public:
             d.textAt(40, 150, two(inst + 1) + " \x06 " + fit(instrumentName(inst), 30), pal::amber);
             d.textAt(40, 186, "This instrument plays a sample.", pal::soft);
             d.textAt(40, 222, "The sample editor comes later. To make a", pal::dim);
-            d.textAt(40, 246, "synth, set TYPE to Braids or Plaits on the", pal::dim);
+            d.textAt(40, 246, "synth, press A on it in the Instrument list.", pal::dim);
             d.textAt(40, 270, "Instrument screen.", pal::dim);
             drawInfo(d, "");
             drawHints(d, {{"L1/R1", "instrument"}, {"SEL+\x03", "instrument screen"}, {"Y+X", "paste"}});
             return;
         }
         SynthPatch& p = s.synth;
-        bool plaits = p.engine == PlaitsEngine;
-        d.textAt(16, top, two(inst + 1) + " \x06 " + (plaits ? "PLAITS" : "BRAIDS"), pal::amber);
+        d.textAt(16, top, two(inst + 1) + " \x06 " + upper(engineTitle(p.engine)), pal::amber);
         if (synthHeld) d.textOn(ScreenW - 16 - 9 * CellW, top, "\x07 PLAYING", pal::bg, pal::green);
         auto fields = synthFields();
         synthRow = std::clamp(synthRow, 0, int(fields.size()) - 1);
@@ -1257,8 +1278,8 @@ public:
             SynthField f = fields[i];
             bool cur = int(i) == synthRow;
             if (f == SAttack) y += 12;
-            if (cur) d.textOn(labelX - 4, y, " " + std::string(synthLabel(f, plaits)) + " ", pal::bg, pal::amber);
-            else d.textAt(labelX, y, synthLabel(f, plaits), pal::dim);
+            if (cur) d.textOn(labelX - 4, y, " " + std::string(synthLabel(f, p.engine)) + " ", pal::bg, pal::amber);
+            else d.textAt(labelX, y, synthLabel(f, p.engine), pal::dim);
             if (f == SPreset) {
                 int at = presetOf[size_t(inst)];
                 if (at < 0) d.textAt(barX, y, "none", pal::faint);
@@ -1269,7 +1290,7 @@ public:
                     else d.textAt(ex + CellW, y, presetGroupNames[b.group], pal::faint);
                 }
             } else if (f == SModel) {
-                std::string m = std::to_string(p.model + 1) + " " + plain(plaits ? plaitsModelNames[p.model] : synthModelNames[p.model]);
+                std::string m = std::to_string(p.model + 1) + " " + plain(modelName(p.engine, p.model));
                 d.textAt(barX, y, fit(m, 34), cur ? pal::text : pal::soft);
             } else {
                 int v = synthValue(p, f);
@@ -1283,9 +1304,10 @@ public:
         }
         // What the current control does on this model.
         SynthField f = fields[size_t(synthRow)];
-        int ty = 312;
+        int ty = std::max(312, y + 4);   // below the last row: Rings has two more than Braids
+        const int modelEnd = ty + (ty > 320 ? 0 : 22);   // with less room, one line of the model's description
         bool modelLine = f != SModel && f != SPreset;
-        if (modelLine) for (const auto& l : wrap(plain(synthHelp(SModel)), 51)) { if (ty > 334) break; d.textAt(16, ty, l, pal::faint); ty += 22; }
+        if (modelLine) for (const auto& l : wrap(plain(synthHelp(SModel)), 51)) { if (ty > modelEnd) break; d.textAt(16, ty, l, pal::faint); ty += 22; }
         if (modelLine) ty += 6;
         for (const auto& l : wrap(plain(synthHelp(f)), 51)) { if (ty > 392) break; d.textAt(16, ty, l, pal::soft); ty += 22; }
         drawInfo(d, "Y+A copies this instrument \x06 Y+X pastes one here");
@@ -1300,7 +1322,7 @@ public:
         int count = builtInPresetCount(p.engine);
         presetRow = std::clamp(presetRow, -1, count - 1);
         d.fill(0, top, ScreenW, 22, pal::panel);
-        d.textAt(6, top + 2, two(inst + 1) + " \x06 " + (p.engine == PlaitsEngine ? "PLAITS" : "BRAIDS") + " PRESETS", pal::text);
+        d.textAt(6, top + 2, two(inst + 1) + " \x06 " + upper(engineTitle(p.engine)) + " PRESETS", pal::text);
         std::string pos = presetRow < 0 ? "INIT" : std::to_string(presetRow + 1) + " / " + std::to_string(count);
         d.textAt(ScreenW - 6 - int(pos.size()) * CellW, top + 2, pos, pal::dim);
         // Row 0 on screen is Init; preset n is row n + 1.
@@ -1319,7 +1341,7 @@ public:
             bool firstOfGroup = n == 0 || list[n - 1].group != b.group;
             if (firstOfGroup || cur) d.textAt(6, y, presetGroupNames[b.group], cur ? pal::bg : pal::dim);
             d.textAt(6 + 7 * CellW, y, b.name, cur ? pal::bg : pal::text);
-            const char* model = p.engine == PlaitsEngine ? plaitsModelNames[b.patch.model] : synthModelNames[b.patch.model];
+            const char* model = modelName(p.engine, b.patch.model);
             d.textAt(6 + 25 * CellW, y, fit(plain(model), 27), cur ? pal::bg : pal::faint);
             if (firstOfGroup && !cur) d.fill(6, y, ScreenW - 12, 1, pal::line);
         }
@@ -1346,6 +1368,7 @@ public:
             case CSample: label = "Sample..."; what = slotUsed() ? "replace with a sample" : "browse your samples"; break;
             case CPlaits: label = "Plaits..."; what = "pick a preset"; break;
             case CBraids: label = "Braids..."; what = "pick a preset"; break;
+            case CRings: label = "Rings..."; what = "pick a preset"; break;
             case CEmpty: label = "Empty"; what = "clear this slot"; break;
             }
             d.textAt(x + 20, ry, label, cur ? pal::bg : pal::text);

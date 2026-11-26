@@ -1,5 +1,5 @@
 // Built-in synth presets: valid values, unique names, every group covered,
-// and each one actually makes a sound that stays in range.
+// and each one actually makes a sound that stays in range. Covers Plaits, Braids and Rings.
 #include "engine/Engine.hpp"
 #include "synth/BuiltInPresets.hpp"
 #include <cassert>
@@ -15,7 +15,7 @@ using namespace tracker;
 static std::string lower(std::string s) { for (auto& c : s) c = char(tolower(c)); return s; }
 
 int main() {
-    for (int engine : {PlaitsEngine, BraidsEngine}) {
+    for (int engine : {PlaitsEngine, BraidsEngine, RingsEngine}) {
         std::set<std::string> names;
         std::set<int> groups;
         for (int i = 0; i < builtInPresetCount(engine); i++) {
@@ -29,7 +29,8 @@ int main() {
             assert(names.insert(lower(n)).second);                         // unique, ignoring case
             groups.insert(p.group);
         }
-        assert(int(groups.size()) == PresetGroups);                        // every group has something
+        if (engine != RingsEngine) assert(int(groups.size()) == PresetGroups);   // every group has something
+        else assert(groups.size() >= 6);                                    // Rings: no leads or voices
     }
     printf("PASS: presets are valid, named uniquely and cover every group\n");
 
@@ -42,7 +43,7 @@ int main() {
 
     // Every preset sounds, and stays finite and below clipping.
     int quiet = 0;
-    for (int engine : {PlaitsEngine, BraidsEngine})
+    for (int engine : {PlaitsEngine, BraidsEngine, RingsEngine})
         for (int i = 0; i < builtInPresetCount(engine); i++) {
             const BuiltInPreset& p = builtInPresets(engine)[i];
             auto e = std::make_unique<Engine>();
@@ -57,7 +58,7 @@ int main() {
                 e->render(buf.data(), 480);
                 for (float x : buf) { assert(std::isfinite(x)); energy += double(x) * x; peak = std::max(peak, double(std::fabs(x))); }
             }
-            if (energy < 1e-4) { printf("  silent: %s %s\n", engine == PlaitsEngine ? "Plaits" : "Braids", p.name); quiet++; }
+            if (energy < 1e-4) { printf("  silent: %s %s\n", engine == PlaitsEngine ? "Plaits" : engine == RingsEngine ? "Rings" : "Braids", p.name); quiet++; }
             assert(peak <= 1.0);
         }
     assert(quiet == 0);
