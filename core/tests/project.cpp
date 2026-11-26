@@ -1,6 +1,6 @@
 // Plain C++ project reading: JSON, the .trkr project format, WAV samples, finding
 // samples by name, and playing a loaded project in the engine.
-// tests/fixtures/demo-v16.trkr is checked on the Mac by platform/mac/tests/persistence.mm.
+// tests/fixtures/demo-v17.trkr is checked on the Mac by platform/mac/tests/persistence.mm.
 #include "project/Project.hpp"
 #include "project/ProjectWriter.hpp"
 #include "edit/PatternEdit.hpp"
@@ -62,10 +62,14 @@ int main() {
     // The shared fixture, saved in the Mac's format.
     Project p;
     std::string error;
-    const std::string fixture = readText("tests/fixtures/demo-v16.trkr");
+    const std::string fixture = readText("tests/fixtures/demo-v17.trkr");
     assert(!fixture.empty());
     assert(parseProject(fixture, p, error));
-    assert(p.version == 16 && p.bpm == 124 && p.volume == 80 && p.swing == 56);
+    assert(p.reverb.size == 70 && p.reverb.tone == 55 && p.reverb.mix == 40);
+    assert(p.instruments[0].fx.reverb == 30 && p.instruments[1].fx.drive == 40 && p.instruments[1].fx.driveType == DriveHard && p.instruments[1].fx.eqLow == 3 && p.instruments[1].fx.eqHigh == -2);
+    assert(p.instruments[3].fx.driveType == DriveFold && p.instruments[3].fx.eqMid == -6 && p.instruments[3].fx.eqFreq == 70);
+    assert(p.patterns[0][4][1][0].effect == ReverbSend && p.patterns[0][4][1][0].value == 60);
+    assert(p.version == 17 && p.bpm == 124 && p.volume == 80 && p.swing == 56);
     assert(p.delay.division == 1 && p.delay.feedback == 35 && p.delay.mix == 40);
     assert(p.mixer[1].level == 80 && p.mixer[1].pan == 30 && p.mixer[3].level == 120 && !p.mixer[0].mute);
     assert(p.patterns.size() == 2 && (p.patternLengths == std::vector<int>{32, 16}) && (p.song == std::vector<int>{0, 1, 0, 1}));
@@ -83,7 +87,7 @@ int main() {
     assert(p.instruments[6].type == "rings" && p.instruments[6].synth.engine == RingsEngine && p.instruments[6].synth.model == 1 && p.instruments[6].synth.position == 30 && p.instruments[6].synth.release == 75);
     assert(p.instruments[0].bpm10 == 1200 && p.instruments[0].sync && p.instruments[0].stretch && p.instruments[1].bpm10 == 0 && !p.instruments[1].stretch);
     assert(p.instruments[1].fx.level == -3 && p.instruments[0].fx.level == 0);
-    printf("PASS: reads the version 16 fixture field for field: Rings, slices on keys, pitch, K, BPM, sync, stretch and level\n");
+    printf("PASS: reads the version 17 fixture field for field: Rings, slices on keys, pitch, K, BPM, sync, stretch and level\n");
 
     // Projects the reader must refuse, with a reason.
     auto refuses = [&](std::string text, const char* from, const char* to, const char* expect) {
@@ -96,16 +100,19 @@ int main() {
         if (why.find(expect) == std::string::npos) printf("unexpected reason: %s\n", why.c_str());
         assert(why.find(expect) != std::string::npos);
     };
-    refuses(fixture, "\"version\": 16", "\"version\": 7", "Open it on the Mac");
+    refuses(fixture, "\"version\": 17", "\"version\": 7", "Open it on the Mac");
     refuses(fixture, "\"bpm\": 124", "\"bpm\": 300", "tempo");
     refuses(fixture, "\"song\": [", "\"song\": [9,", "missing pattern");
     refuses(fixture, "\"type\": \"plaits\"", "\"type\": \"organ\"", "unknown type");
-    refuses(fixture, "\"version\": 16", "\"version\": 11", "unknown type");   // Plaits needs version 12
-    refuses(fixture, "\"version\": 16", "\"version\": 12", "unknown type");   // Rings needs version 13
+    refuses(fixture, "\"version\": 17", "\"version\": 11", "unknown type");   // Plaits needs version 12
+    refuses(fixture, "\"version\": 17", "\"version\": 12", "unknown type");   // Rings needs version 13
     refuses(fixture, "\"keys\": \"slices\"", "\"keys\": \"drums\"", "keys setting");
     refuses(fixture, "\"tune\": 2", "\"tune\": 25", "tuning");
     refuses(fixture, "\"bpm\": 120", "\"bpm\": 12", "tempo settings");
     refuses(fixture, "\"level\": -3", "\"level\": 13", "level out of range");
+    refuses(fixture, "\"driveType\": \"hard\"", "\"driveType\": \"fuzz\"", "drive or reverb");
+    refuses(fixture, "\"eqLow\": 3", "\"eqLow\": 13", "EQ out of range");
+    refuses(fixture, "\"size\": 70", "\"size\": 170", "reverb settings");
     refuses(fixture, "\"position\": 30", "\"position\": 101", "Rings settings");
     { Project q; std::string why; assert(!parseProject("[1, 2]", q, why) && why.find("isn't an OCKM TRKR project") != std::string::npos); }
     refuses(fixture, "\"bpm\"", "\"bpm\" ,", "valid JSON");
@@ -180,7 +187,7 @@ int main() {
     {
         Project p0;
         std::string why;
-        assert(parseProject(readText("tests/fixtures/demo-v16.trkr"), p0, why));
+        assert(parseProject(readText("tests/fixtures/demo-v17.trkr"), p0, why));
         const std::string text = writeProject(p0);
         Project p1;
         assert(parseProject(text, p1, why));

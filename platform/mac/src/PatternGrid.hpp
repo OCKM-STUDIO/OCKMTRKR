@@ -35,7 +35,7 @@
             const bool slice=c.note>=0&&c.instrument>=0&&!engine.samples[c.instrument].synth&&engine.samples[c.instrument].sliceKeys;
             const bool missing=slice&&(c.note<SliceBaseNote||c.note-SliceBaseNote>=engine.samples[c.instrument].sliceCount());
             NSString* pitchText=c.value==PitchCentre?@" 00":[NSString stringWithFormat:@"%+03d",c.value-PitchCentre];
-            NSArray* values=@[slice?[NSString stringWithFormat:@"#%02d",c.note-SliceBaseNote+1]:noteName(c.note),c.instrument>=0?[NSString stringWithFormat:@"%02d",c.instrument+1]:@"··",[NSString stringWithFormat:@"%03d",c.velocity],@[@"···",@"PAN",@"OFF",@"CHN",@"LPF",@"HPF",@"DLY",@"TIM",@"COL",@"PIT"][std::clamp(c.effect,0,LastEffect)],c.effect==Pitch?pitchText:c.effect?[NSString stringWithFormat:@"%03d",c.value]:@"···"];
+            NSArray* values=@[slice?[NSString stringWithFormat:@"#%02d",c.note-SliceBaseNote+1]:noteName(c.note),c.instrument>=0?[NSString stringWithFormat:@"%02d",c.instrument+1]:@"··",[NSString stringWithFormat:@"%03d",c.velocity],@[@"···",@"PAN",@"OFF",@"CHN",@"LPF",@"HPF",@"DLY",@"TIM",@"COL",@"PIT",@"REV"][std::clamp(c.effect,0,LastEffect)],c.effect==Pitch?pitchText:c.effect?[NSString stringWithFormat:@"%03d",c.value]:@"···"];
             for(int f=0;f<5;f++){double fx=x+f*30;int col=lane*5+f;if(anchorRow>=0&&r>=r0&&r<=r1&&col>=c0&&col<=c1){[color(.17,.3,.28)setFill];NSRectFill(NSMakeRect(fx,y,30,17));}
                 if(r==selectedRow&&col==[self column]){[color(.25,.45,.32)setFill];NSRectFill(NSMakeRect(fx,y,30,17));[accent()setStroke];NSFrameRect(NSMakeRect(fx,y,30,17));}
                 text(values[f],fx+3,y+2,10,f==0&&missing?color(.85,.36,.3):f==0&&slice?color(.95,.76,.48):f>=3&&c.effect?accent():c.note<0?color(.42,.5,.55):ink(),true);

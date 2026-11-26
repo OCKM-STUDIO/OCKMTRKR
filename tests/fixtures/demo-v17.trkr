@@ -1,5 +1,5 @@
 {
- "version": 16,
+ "version": 17,
  "patternLengths": [
   32,
   16
@@ -151,7 +151,14 @@
    "bpm": 120,
    "sync": 1,
    "stretch": 1,
-   "level": 0
+   "level": 0,
+   "drive": 0,
+   "driveType": "soft",
+   "reverb": 30,
+   "eqLow": 0,
+   "eqMid": 0,
+   "eqFreq": 50,
+   "eqHigh": 0
   },
   {
    "path": "",
@@ -189,7 +196,14 @@
    "bpm": 0,
    "sync": 0,
    "stretch": 0,
-   "level": -3
+   "level": -3,
+   "drive": 40,
+   "driveType": "hard",
+   "reverb": 0,
+   "eqLow": 3,
+   "eqMid": 0,
+   "eqFreq": 50,
+   "eqHigh": -2
   },
   {
    "path": "",
@@ -227,7 +241,14 @@
    "bpm": 0,
    "sync": 0,
    "stretch": 0,
-   "level": 0
+   "level": 0,
+   "drive": 0,
+   "driveType": "soft",
+   "reverb": 0,
+   "eqLow": 0,
+   "eqMid": 0,
+   "eqFreq": 50,
+   "eqHigh": 0
   },
   {
    "path": "",
@@ -265,7 +286,14 @@
    "bpm": 0,
    "sync": 0,
    "stretch": 0,
-   "level": 0
+   "level": 0,
+   "drive": 0,
+   "driveType": "fold",
+   "reverb": 0,
+   "eqLow": 0,
+   "eqMid": -6,
+   "eqFreq": 70,
+   "eqHigh": 0
   },
   {
    "path": "",
@@ -303,7 +331,14 @@
    "bpm": 0,
    "sync": 0,
    "stretch": 0,
-   "level": 0
+   "level": 0,
+   "drive": 0,
+   "driveType": "soft",
+   "reverb": 0,
+   "eqLow": 0,
+   "eqMid": 0,
+   "eqFreq": 50,
+   "eqHigh": 0
   },
   {
    "path": "",
@@ -341,7 +376,14 @@
    "bpm": 0,
    "sync": 0,
    "stretch": 0,
-   "level": 0
+   "level": 0,
+   "drive": 0,
+   "driveType": "soft",
+   "reverb": 0,
+   "eqLow": 0,
+   "eqMid": 0,
+   "eqFreq": 50,
+   "eqHigh": 0
   },
   {
    "path": "",
@@ -379,7 +421,14 @@
    "bpm": 0,
    "sync": 0,
    "stretch": 0,
-   "level": 0
+   "level": 0,
+   "drive": 0,
+   "driveType": "soft",
+   "reverb": 0,
+   "eqLow": 0,
+   "eqMid": 0,
+   "eqFreq": 50,
+   "eqHigh": 0
   },
   {
    "path": "",
@@ -417,7 +466,14 @@
    "bpm": 0,
    "sync": 0,
    "stretch": 0,
-   "level": 0
+   "level": 0,
+   "drive": 0,
+   "driveType": "soft",
+   "reverb": 0,
+   "eqLow": 0,
+   "eqMid": 0,
+   "eqFreq": 50,
+   "eqHigh": 0
   },
   {
    "path": "",
@@ -455,7 +511,14 @@
    "bpm": 0,
    "sync": 0,
    "stretch": 0,
-   "level": 0
+   "level": 0,
+   "drive": 0,
+   "driveType": "soft",
+   "reverb": 0,
+   "eqLow": 0,
+   "eqMid": 0,
+   "eqFreq": 50,
+   "eqHigh": 0
   },
   {
    "path": "",
@@ -493,7 +556,14 @@
    "bpm": 0,
    "sync": 0,
    "stretch": 0,
-   "level": 0
+   "level": 0,
+   "drive": 0,
+   "driveType": "soft",
+   "reverb": 0,
+   "eqLow": 0,
+   "eqMid": 0,
+   "eqFreq": 50,
+   "eqHigh": 0
   },
   {
    "path": "",
@@ -531,7 +601,14 @@
    "bpm": 0,
    "sync": 0,
    "stretch": 0,
-   "level": 0
+   "level": 0,
+   "drive": 0,
+   "driveType": "soft",
+   "reverb": 0,
+   "eqLow": 0,
+   "eqMid": 0,
+   "eqFreq": 50,
+   "eqHigh": 0
   },
   {
    "path": "",
@@ -569,7 +646,14 @@
    "bpm": 0,
    "sync": 0,
    "stretch": 0,
-   "level": 0
+   "level": 0,
+   "drive": 0,
+   "driveType": "soft",
+   "reverb": 0,
+   "eqLow": 0,
+   "eqMid": 0,
+   "eqFreq": 50,
+   "eqHigh": 0
   },
   {
    "path": "",
@@ -607,7 +691,14 @@
    "bpm": 0,
    "sync": 0,
    "stretch": 0,
-   "level": 0
+   "level": 0,
+   "drive": 0,
+   "driveType": "soft",
+   "reverb": 0,
+   "eqLow": 0,
+   "eqMid": 0,
+   "eqFreq": 50,
+   "eqHigh": 0
   },
   {
    "path": "",
@@ -645,7 +736,14 @@
    "bpm": 0,
    "sync": 0,
    "stretch": 0,
-   "level": 0
+   "level": 0,
+   "drive": 0,
+   "driveType": "soft",
+   "reverb": 0,
+   "eqLow": 0,
+   "eqMid": 0,
+   "eqFreq": 50,
+   "eqHigh": 0
   },
   {
    "path": "",
@@ -683,7 +781,14 @@
    "bpm": 0,
    "sync": 0,
    "stretch": 0,
-   "level": 0
+   "level": 0,
+   "drive": 0,
+   "driveType": "soft",
+   "reverb": 0,
+   "eqLow": 0,
+   "eqMid": 0,
+   "eqFreq": 50,
+   "eqHigh": 0
   },
   {
    "path": "",
@@ -721,7 +826,14 @@
    "bpm": 0,
    "sync": 0,
    "stretch": 0,
-   "level": 0
+   "level": 0,
+   "drive": 0,
+   "driveType": "soft",
+   "reverb": 0,
+   "eqLow": 0,
+   "eqMid": 0,
+   "eqFreq": 50,
+   "eqHigh": 0
   },
   {
    "path": "",
@@ -759,7 +871,14 @@
    "bpm": 0,
    "sync": 0,
    "stretch": 0,
-   "level": 0
+   "level": 0,
+   "drive": 0,
+   "driveType": "soft",
+   "reverb": 0,
+   "eqLow": 0,
+   "eqMid": 0,
+   "eqFreq": 50,
+   "eqHigh": 0
   },
   {
    "path": "",
@@ -797,7 +916,14 @@
    "bpm": 0,
    "sync": 0,
    "stretch": 0,
-   "level": 0
+   "level": 0,
+   "drive": 0,
+   "driveType": "soft",
+   "reverb": 0,
+   "eqLow": 0,
+   "eqMid": 0,
+   "eqFreq": 50,
+   "eqHigh": 0
   },
   {
    "path": "",
@@ -835,7 +961,14 @@
    "bpm": 0,
    "sync": 0,
    "stretch": 0,
-   "level": 0
+   "level": 0,
+   "drive": 0,
+   "driveType": "soft",
+   "reverb": 0,
+   "eqLow": 0,
+   "eqMid": 0,
+   "eqFreq": 50,
+   "eqHigh": 0
   },
   {
    "path": "",
@@ -873,7 +1006,14 @@
    "bpm": 0,
    "sync": 0,
    "stretch": 0,
-   "level": 0
+   "level": 0,
+   "drive": 0,
+   "driveType": "soft",
+   "reverb": 0,
+   "eqLow": 0,
+   "eqMid": 0,
+   "eqFreq": 50,
+   "eqHigh": 0
   },
   {
    "path": "",
@@ -911,7 +1051,14 @@
    "bpm": 0,
    "sync": 0,
    "stretch": 0,
-   "level": 0
+   "level": 0,
+   "drive": 0,
+   "driveType": "soft",
+   "reverb": 0,
+   "eqLow": 0,
+   "eqMid": 0,
+   "eqFreq": 50,
+   "eqHigh": 0
   },
   {
    "path": "",
@@ -949,7 +1096,14 @@
    "bpm": 0,
    "sync": 0,
    "stretch": 0,
-   "level": 0
+   "level": 0,
+   "drive": 0,
+   "driveType": "soft",
+   "reverb": 0,
+   "eqLow": 0,
+   "eqMid": 0,
+   "eqFreq": 50,
+   "eqHigh": 0
   },
   {
    "path": "",
@@ -987,7 +1141,14 @@
    "bpm": 0,
    "sync": 0,
    "stretch": 0,
-   "level": 0
+   "level": 0,
+   "drive": 0,
+   "driveType": "soft",
+   "reverb": 0,
+   "eqLow": 0,
+   "eqMid": 0,
+   "eqFreq": 50,
+   "eqHigh": 0
   },
   {
    "path": "",
@@ -1025,7 +1186,14 @@
    "bpm": 0,
    "sync": 0,
    "stretch": 0,
-   "level": 0
+   "level": 0,
+   "drive": 0,
+   "driveType": "soft",
+   "reverb": 0,
+   "eqLow": 0,
+   "eqMid": 0,
+   "eqFreq": 50,
+   "eqHigh": 0
   },
   {
    "path": "",
@@ -1063,7 +1231,14 @@
    "bpm": 0,
    "sync": 0,
    "stretch": 0,
-   "level": 0
+   "level": 0,
+   "drive": 0,
+   "driveType": "soft",
+   "reverb": 0,
+   "eqLow": 0,
+   "eqMid": 0,
+   "eqFreq": 50,
+   "eqHigh": 0
   },
   {
    "path": "",
@@ -1101,7 +1276,14 @@
    "bpm": 0,
    "sync": 0,
    "stretch": 0,
-   "level": 0
+   "level": 0,
+   "drive": 0,
+   "driveType": "soft",
+   "reverb": 0,
+   "eqLow": 0,
+   "eqMid": 0,
+   "eqFreq": 50,
+   "eqHigh": 0
   },
   {
    "path": "",
@@ -1139,7 +1321,14 @@
    "bpm": 0,
    "sync": 0,
    "stretch": 0,
-   "level": 0
+   "level": 0,
+   "drive": 0,
+   "driveType": "soft",
+   "reverb": 0,
+   "eqLow": 0,
+   "eqMid": 0,
+   "eqFreq": 50,
+   "eqHigh": 0
   },
   {
    "path": "",
@@ -1177,7 +1366,14 @@
    "bpm": 0,
    "sync": 0,
    "stretch": 0,
-   "level": 0
+   "level": 0,
+   "drive": 0,
+   "driveType": "soft",
+   "reverb": 0,
+   "eqLow": 0,
+   "eqMid": 0,
+   "eqFreq": 50,
+   "eqHigh": 0
   },
   {
    "path": "",
@@ -1215,7 +1411,14 @@
    "bpm": 0,
    "sync": 0,
    "stretch": 0,
-   "level": 0
+   "level": 0,
+   "drive": 0,
+   "driveType": "soft",
+   "reverb": 0,
+   "eqLow": 0,
+   "eqMid": 0,
+   "eqFreq": 50,
+   "eqHigh": 0
   },
   {
    "path": "",
@@ -1253,7 +1456,14 @@
    "bpm": 0,
    "sync": 0,
    "stretch": 0,
-   "level": 0
+   "level": 0,
+   "drive": 0,
+   "driveType": "soft",
+   "reverb": 0,
+   "eqLow": 0,
+   "eqMid": 0,
+   "eqFreq": 50,
+   "eqHigh": 0
   },
   {
    "path": "",
@@ -1291,7 +1501,14 @@
    "bpm": 0,
    "sync": 0,
    "stretch": 0,
-   "level": 0
+   "level": 0,
+   "drive": 0,
+   "driveType": "soft",
+   "reverb": 0,
+   "eqLow": 0,
+   "eqMid": 0,
+   "eqFreq": 50,
+   "eqHigh": 0
   },
   {
    "path": "",
@@ -1329,7 +1546,14 @@
    "bpm": 0,
    "sync": 0,
    "stretch": 0,
-   "level": 0
+   "level": 0,
+   "drive": 0,
+   "driveType": "soft",
+   "reverb": 0,
+   "eqLow": 0,
+   "eqMid": 0,
+   "eqFreq": 50,
+   "eqHigh": 0
   },
   {
    "path": "",
@@ -1367,7 +1591,14 @@
    "bpm": 0,
    "sync": 0,
    "stretch": 0,
-   "level": 0
+   "level": 0,
+   "drive": 0,
+   "driveType": "soft",
+   "reverb": 0,
+   "eqLow": 0,
+   "eqMid": 0,
+   "eqFreq": 50,
+   "eqHigh": 0
   },
   {
    "path": "",
@@ -1405,7 +1636,14 @@
    "bpm": 0,
    "sync": 0,
    "stretch": 0,
-   "level": 0
+   "level": 0,
+   "drive": 0,
+   "driveType": "soft",
+   "reverb": 0,
+   "eqLow": 0,
+   "eqMid": 0,
+   "eqFreq": 50,
+   "eqHigh": 0
   },
   {
    "path": "",
@@ -1443,7 +1681,14 @@
    "bpm": 0,
    "sync": 0,
    "stretch": 0,
-   "level": 0
+   "level": 0,
+   "drive": 0,
+   "driveType": "soft",
+   "reverb": 0,
+   "eqLow": 0,
+   "eqMid": 0,
+   "eqFreq": 50,
+   "eqHigh": 0
   },
   {
    "path": "",
@@ -1481,7 +1726,14 @@
    "bpm": 0,
    "sync": 0,
    "stretch": 0,
-   "level": 0
+   "level": 0,
+   "drive": 0,
+   "driveType": "soft",
+   "reverb": 0,
+   "eqLow": 0,
+   "eqMid": 0,
+   "eqFreq": 50,
+   "eqHigh": 0
   },
   {
    "path": "",
@@ -1519,7 +1771,14 @@
    "bpm": 0,
    "sync": 0,
    "stretch": 0,
-   "level": 0
+   "level": 0,
+   "drive": 0,
+   "driveType": "soft",
+   "reverb": 0,
+   "eqLow": 0,
+   "eqMid": 0,
+   "eqFreq": 50,
+   "eqHigh": 0
   },
   {
    "path": "",
@@ -1557,7 +1816,14 @@
    "bpm": 0,
    "sync": 0,
    "stretch": 0,
-   "level": 0
+   "level": 0,
+   "drive": 0,
+   "driveType": "soft",
+   "reverb": 0,
+   "eqLow": 0,
+   "eqMid": 0,
+   "eqFreq": 50,
+   "eqHigh": 0
   },
   {
    "path": "",
@@ -1595,7 +1861,14 @@
    "bpm": 0,
    "sync": 0,
    "stretch": 0,
-   "level": 0
+   "level": 0,
+   "drive": 0,
+   "driveType": "soft",
+   "reverb": 0,
+   "eqLow": 0,
+   "eqMid": 0,
+   "eqFreq": 50,
+   "eqHigh": 0
   },
   {
    "path": "",
@@ -1633,7 +1906,14 @@
    "bpm": 0,
    "sync": 0,
    "stretch": 0,
-   "level": 0
+   "level": 0,
+   "drive": 0,
+   "driveType": "soft",
+   "reverb": 0,
+   "eqLow": 0,
+   "eqMid": 0,
+   "eqFreq": 50,
+   "eqHigh": 0
   },
   {
    "path": "",
@@ -1671,7 +1951,14 @@
    "bpm": 0,
    "sync": 0,
    "stretch": 0,
-   "level": 0
+   "level": 0,
+   "drive": 0,
+   "driveType": "soft",
+   "reverb": 0,
+   "eqLow": 0,
+   "eqMid": 0,
+   "eqFreq": 50,
+   "eqHigh": 0
   },
   {
    "path": "",
@@ -1709,7 +1996,14 @@
    "bpm": 0,
    "sync": 0,
    "stretch": 0,
-   "level": 0
+   "level": 0,
+   "drive": 0,
+   "driveType": "soft",
+   "reverb": 0,
+   "eqLow": 0,
+   "eqMid": 0,
+   "eqFreq": 50,
+   "eqHigh": 0
   },
   {
    "path": "",
@@ -1747,7 +2041,14 @@
    "bpm": 0,
    "sync": 0,
    "stretch": 0,
-   "level": 0
+   "level": 0,
+   "drive": 0,
+   "driveType": "soft",
+   "reverb": 0,
+   "eqLow": 0,
+   "eqMid": 0,
+   "eqFreq": 50,
+   "eqHigh": 0
   },
   {
    "path": "",
@@ -1785,7 +2086,14 @@
    "bpm": 0,
    "sync": 0,
    "stretch": 0,
-   "level": 0
+   "level": 0,
+   "drive": 0,
+   "driveType": "soft",
+   "reverb": 0,
+   "eqLow": 0,
+   "eqMid": 0,
+   "eqFreq": 50,
+   "eqHigh": 0
   },
   {
    "path": "",
@@ -1823,7 +2131,14 @@
    "bpm": 0,
    "sync": 0,
    "stretch": 0,
-   "level": 0
+   "level": 0,
+   "drive": 0,
+   "driveType": "soft",
+   "reverb": 0,
+   "eqLow": 0,
+   "eqMid": 0,
+   "eqFreq": 50,
+   "eqHigh": 0
   },
   {
    "path": "",
@@ -1861,7 +2176,14 @@
    "bpm": 0,
    "sync": 0,
    "stretch": 0,
-   "level": 0
+   "level": 0,
+   "drive": 0,
+   "driveType": "soft",
+   "reverb": 0,
+   "eqLow": 0,
+   "eqMid": 0,
+   "eqFreq": 50,
+   "eqHigh": 0
   },
   {
    "path": "",
@@ -1899,7 +2221,14 @@
    "bpm": 0,
    "sync": 0,
    "stretch": 0,
-   "level": 0
+   "level": 0,
+   "drive": 0,
+   "driveType": "soft",
+   "reverb": 0,
+   "eqLow": 0,
+   "eqMid": 0,
+   "eqFreq": 50,
+   "eqHigh": 0
   },
   {
    "path": "",
@@ -1937,7 +2266,14 @@
    "bpm": 0,
    "sync": 0,
    "stretch": 0,
-   "level": 0
+   "level": 0,
+   "drive": 0,
+   "driveType": "soft",
+   "reverb": 0,
+   "eqLow": 0,
+   "eqMid": 0,
+   "eqFreq": 50,
+   "eqHigh": 0
   }
  ],
  "patterns": [
@@ -3906,8 +4242,8 @@
       -1,
       100,
       -1,
-      0,
-      0
+      10,
+      60
      ],
      [
       -1,
@@ -32817,5 +33153,10 @@
   1,
   0,
   1
- ]
+ ],
+ "reverb": {
+  "size": 70,
+  "tone": 55,
+  "mix": 40
+ }
 }

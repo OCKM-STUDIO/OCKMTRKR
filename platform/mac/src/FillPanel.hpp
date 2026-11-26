@@ -15,11 +15,11 @@
     for(NSUInteger i=0;i<s.length;i++)if([s characterAtIndex:i]<'0'||[s characterAtIndex:i]>'9')return NO;
     int n=s.intValue;if(n>100)return NO;*value=n;return YES;
 }
--(int)fillEffect {return std::array<int,6>{LowPass,HighPass,DelaySend,Pan,Timbre,Colour}[fillParameter.indexOfSelectedItem];}
+-(int)fillEffect {return std::array<int,7>{LowPass,HighPass,DelaySend,Pan,Timbre,Colour,ReverbSend}[fillParameter.indexOfSelectedItem];}
 -(void)updateFill:(id)sender {
     int from=0,to=0;BOOL valid=[self readFillNumber:fillFrom value:&from]&&[self readFillNumber:fillTo value:&to];fillApply.enabled=valid;
     if(!valid){fillSummary.stringValue=@"Enter whole numbers from 0 to 100 in both boxes.";return;}
-    NSString* units=([self fillEffect]==LowPass||[self fillEffect]==HighPass)?[NSString stringWithFormat:@"%.0f Hz → %.0f Hz",cutoffHz(from),cutoffHz(to)]:[self fillEffect]==Pan?@"0 left · 50 centre · 100 right":[self fillEffect]==DelaySend?@"Delay send percentage":@"Braids parameter (0–100); sample instruments ignore this command";
+    NSString* units=([self fillEffect]==LowPass||[self fillEffect]==HighPass)?[NSString stringWithFormat:@"%.0f Hz → %.0f Hz",cutoffHz(from),cutoffHz(to)]:[self fillEffect]==Pan?@"0 left · 50 centre · 100 right":[self fillEffect]==DelaySend?@"Delay send percentage":[self fillEffect]==ReverbSend?@"Reverb send percentage":@"Braids parameter (0–100); sample instruments ignore this command";
     fillSummary.stringValue=[NSString stringWithFormat:@"%@\n%@",fillRowStart==fillRowEnd?@"One row selected: uses the From value.":[NSString stringWithFormat:@"%d rows · %03d → %03d, evenly spaced from top to bottom",fillRowEnd-fillRowStart+1,from,to],units];
 }
 -(void)controlTextDidChange:(NSNotification*)notification {if(notification.object==fillFrom||notification.object==fillTo)[self updateFill:nil];}
@@ -36,7 +36,7 @@
         fillWindow=[[EffectsWindow alloc]initWithContentRect:NSMakeRect(0,0,530,340) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];fillWindow.title=@"Fill From/To";fillWindow.releasedWhenClosed=NO;fillWindow.trackerWindow=self.window;fillWindow.cancelTarget=self;fillWindow.cancelAction=@selector(cancelFill:);fillWindow.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
         auto label=[&](NSString* title,NSRect frame){NSTextField* l=[NSTextField labelWithString:title];l.frame=frame;l.maximumNumberOfLines=3;l.lineBreakMode=NSLineBreakByWordWrapping;l.cell.wraps=YES;l.cell.scrollable=NO;[fillWindow.contentView addSubview:l];return l;};
         fillRange=label(@"",NSMakeRect(20,310,490,24));
-        label(@"Parameter",NSMakeRect(20,275,110,24));fillParameter=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(135,271,375,30) pullsDown:NO];[fillParameter addItemsWithTitles:@[@"Low-pass cutoff — LPF",@"High-pass cutoff — HPF",@"Delay send — DLY",@"Pan — PAN",@"Timbre — TIM",@"Colour / Morph — COL"]];fillParameter.target=self;fillParameter.action=@selector(updateFill:);[fillWindow.contentView addSubview:fillParameter];
+        label(@"Parameter",NSMakeRect(20,275,110,24));fillParameter=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(135,271,375,30) pullsDown:NO];[fillParameter addItemsWithTitles:@[@"Low-pass cutoff — LPF",@"High-pass cutoff — HPF",@"Delay send — DLY",@"Pan — PAN",@"Timbre — TIM",@"Colour / Morph — COL",@"Reverb send — REV"]];fillParameter.target=self;fillParameter.action=@selector(updateFill:);[fillWindow.contentView addSubview:fillParameter];
         label(@"From",NSMakeRect(20,227,60,24));label(@"To",NSMakeRect(285,227,40,24));
         fillFrom=[[NSTextField alloc]initWithFrame:NSMakeRect(85,223,150,28)];fillTo=[[NSTextField alloc]initWithFrame:NSMakeRect(330,223,180,28)];
         for(NSTextField* f in @[fillFrom,fillTo]){f.delegate=self;f.target=self;f.action=@selector(applyFill:);[fillWindow.contentView addSubview:f];}
@@ -50,7 +50,7 @@
     fillWindow.title=[NSString stringWithFormat:@"Fill rows %02d–%02d · tracks %02d–%02d",fillRowStart+1,fillRowEnd+1,fillTrackStart+1,fillTrackEnd+1];
     fillRange.stringValue=fillWindow.title;
     int effect=cells[selectedRow][selectedTrack][selectedNoteColumn].effect;if(!continuousEffect(effect))effect=LowPass;
-    [fillParameter selectItemAtIndex:effect==LowPass?0:effect==HighPass?1:effect==DelaySend?2:effect==Pan?3:effect==Timbre?4:5];
+    [fillParameter selectItemAtIndex:effect==LowPass?0:effect==HighPass?1:effect==DelaySend?2:effect==Pan?3:effect==Timbre?4:effect==ReverbSend?6:5];
     Cell a=cells[fillRowStart][fillTrackStart][0],b=cells[fillRowEnd][fillTrackStart][0];
     fillFrom.integerValue=a.effect==effect?a.value:20;fillTo.integerValue=b.effect==effect?b.value:80;
     [self updateFill:nil];[self.window beginSheet:fillWindow completionHandler:nil];[fillWindow makeFirstResponder:fillParameter];

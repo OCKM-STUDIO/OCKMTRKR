@@ -93,7 +93,7 @@ static NSDictionary* normalizePatternProject(id p,int maxEffect=int(Colour),bool
 static NSDictionary* sampleEditDictionary(SampleEdit e){NSMutableArray* chops=[NSMutableArray array];for(int marker:e.chops)[chops addObject:@(marker)];return @{@"start":@(e.start),@"end":@(e.end),@"fadeIn":@(e.fadeIn),@"fadeOut":@(e.fadeOut),@"reverse":@(e.reverse),@"normalize":@(e.normalize),@"chops":chops};}
 static SampleEdit sampleEditFromDictionary(NSDictionary* e){SampleEdit edit;edit.start=[e[@"start"]intValue];edit.end=[e[@"end"]intValue];edit.fadeIn=[e[@"fadeIn"]intValue];edit.fadeOut=[e[@"fadeOut"]intValue];edit.reverse=[e[@"reverse"]boolValue];edit.normalize=[e[@"normalize"]boolValue];id chops=e[@"chops"];if([chops isKindOfClass:NSArray.class])for(id marker in chops)edit.chops.push_back([marker intValue]);return edit;}
 static NSDictionary* normalizeProject(id p){
-    if(![p isKindOfClass:NSDictionary.class]||!projectInteger(p[@"version"],1,16))return nil;
+    if(![p isKindOfClass:NSDictionary.class]||!projectInteger(p[@"version"],1,17))return nil;
     int version=[p[@"version"]intValue];
     BOOL edits=version>=9;NSMutableDictionary* input=[p mutableCopy];if(edits)input[@"version"]=@8;
     // Before version 14 the tenth effect was SLC (pick a slice). Slices are now chosen by notes, and the
@@ -109,7 +109,7 @@ static NSDictionary* normalizeProject(id p){
             [bank addObject:rows];}
         input[@"patterns"]=bank;
     }
-    NSMutableDictionary* result=[normalizePatternProject(input,version>=11?LastEffect:int(Colour),version>=12,version>=13) mutableCopy];if(!result)return nil;
+    NSMutableDictionary* result=[normalizePatternProject(input,version>=17?LastEffect:version>=11?int(Pitch):int(Colour),version>=12,version>=13) mutableCopy];if(!result)return nil;
     NSMutableArray* instruments=[NSMutableArray array];
     for(id instrument in result[@"instruments"]){NSMutableDictionary* inst=[instrument mutableCopy];id edit=inst[@"sampleEdit"];
         if(edits){
@@ -136,12 +136,22 @@ static NSDictionary* normalizeProject(id p){
         }else{inst[@"bpm"]=@0.;inst[@"sync"]=@0;inst[@"stretch"]=@0;}
         // Version 16: each instrument's level in dB.
         if(version>=16){if(!projectInteger(inst[@"level"],MinLevel,MaxLevel))return nil;}else inst[@"level"]=@0;
+        // Version 17: drive, its type, the reverb send and the three-band EQ.
+        if(version>=17){
+            BOOL known=NO;for(int t=0;t<DriveTypes;t++)if([inst[@"driveType"]isEqual:@(driveTypeKey(t))])known=YES;
+            if(!known||!projectInteger(inst[@"drive"],0,100)||!projectInteger(inst[@"reverb"],0,100)||!projectInteger(inst[@"eqFreq"],0,100))return nil;
+            for(NSString* k in @[@"eqLow",@"eqMid",@"eqHigh"])if(!projectInteger(inst[k],-MaxEqGain,MaxEqGain))return nil;
+        }else{inst[@"drive"]=@0;inst[@"driveType"]=@"soft";inst[@"reverb"]=@0;inst[@"eqLow"]=@0;inst[@"eqMid"]=@0;inst[@"eqFreq"]=@50;inst[@"eqHigh"]=@0;}
         [instruments addObject:inst];
     }
     NSMutableArray* lengths=[NSMutableArray array];
     if([p[@"version"]intValue]>=10){id inputLengths=p[@"patternLengths"];if(![inputLengths isKindOfClass:NSArray.class]||[inputLengths count]!=[result[@"patterns"]count])return nil;for(id length in inputLengths){if(!projectInteger(length,1,Rows))return nil;[lengths addObject:length];}}
     else for(NSUInteger i=0;i<[result[@"patterns"]count];i++)[lengths addObject:@(Rows)];
-    result[@"patternLengths"]=lengths;result[@"instruments"]=instruments;result[@"version"]=@16;return result;
+    // Version 17: the shared reverb. Older projects had none, so it starts silent.
+    if(version>=17){id v=p[@"reverb"];if(![v isKindOfClass:NSDictionary.class]||!projectInteger(v[@"size"],0,100)||!projectInteger(v[@"tone"],0,100)||!projectInteger(v[@"mix"],0,100))return nil;
+        result[@"reverb"]=@{@"size":v[@"size"],@"tone":v[@"tone"],@"mix":v[@"mix"]};}
+    else result[@"reverb"]=@{@"size":@60,@"tone":@60,@"mix":@0};
+    result[@"patternLengths"]=lengths;result[@"instruments"]=instruments;result[@"version"]=@17;return result;
 }
 
 // A project's sample on this Mac: at its saved path; else relative to the project's folder (an
