@@ -32,7 +32,11 @@ int main(){@autoreleasepool {
     // Save/load includes external sample references and converted audio.
     a->paths[0]=wav.path;a->demoIDs[0]=@(-1);[a pauseAudio];a->engine.samples[0]=sample;expected=[a project];assert([a write:expected to:[dir URLByAppendingPathComponent:@"Saved.trackermac"]]);assert([b restoreProject:expected]);assert(b->engine.samples[0].pcm==sample.pcm);assert([[b project]isEqual:expected]);
     // The browser and drag/drop share the same load-to-track path.
-    b->engine.samples[2].root=48;[b loadLibraryURL:wav instrument:2];assert(b->selectedInstrument==2);assert([b->paths[2]isEqual:wav.path]);assert(b->engine.samples[2].root==48);assert(b->engine.samples[2].pcm==sample.pcm);assert(b->changed);
+    // ROOT comes from the sample itself: this 0.1 s tone is too short to judge, so C4 plays it as recorded.
+    b->engine.samples[2].root=48;[b loadLibraryURL:wav instrument:2];assert(b->selectedInstrument==2);assert([b->paths[2]isEqual:wav.path]);assert(b->engine.samples[2].root==60);
+    {NSURL* a3=[dir URLByAppendingPathComponent:@"a3.wav"];AudioFileID f3=nullptr;assert(AudioFileCreateWithURL((__bridge CFURLRef)a3,kAudioFileWAVEType,&f,kAudioFileFlags_EraseFile,&f3)==noErr);
+     std::vector<int16_t> t3(44100);for(size_t i=0;i<t3.size();i++)t3[i]=int16_t(12000*std::sin(2*3.141592653589793*220*i/44100));UInt32 n3=UInt32(t3.size()*2);assert(AudioFileWriteBytes(f3,false,0,&n3,t3.data())==noErr);AudioFileClose(f3);
+     assert([b loadLibraryURL:a3 instrument:5]);assert(b->engine.samples[5].root==57);[b loadLibraryURL:wav instrument:2];}   // a second of 220 Hz is A3assert(b->engine.samples[2].pcm==sample.pcm);assert(b->changed);
     // A note stores its own instrument; applying/changing one does not alter other rows.
     b->selectedRow=31;b->selectedTrack=15;b->selectedInstrument=2;
     [b->patternUndo removeAllActions];[b->patternUndo beginUndoGrouping];[b useInstrument:nil];[b->patternUndo endUndoGrouping];assert(b->cells[31][15][0].instrument==2&&b->cells[31][15][0].note==60);[b->patternUndo undo];assert(b->cells[31][15][0].note==-1);[b->patternUndo redo];assert(b->cells[31][15][0].instrument==2);

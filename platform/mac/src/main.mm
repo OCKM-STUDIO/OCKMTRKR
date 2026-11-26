@@ -9,6 +9,7 @@
 #include "synth/BuiltInPresets.hpp"
 #include "engine/MidiParser.hpp"
 #include "engine/Stretch.hpp"
+#include "engine/PitchDetect.hpp"
 #include <map>
 #include <string>
 #include <cstdio>
@@ -354,10 +355,12 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     int uses=[self usesOfInstrument:(int)i];
     if(uses&&!testMode){NSAlert* alert=[NSAlert new];alert.messageText=[NSString stringWithFormat:@"Replace instrument %02ld?",(long)i+1];alert.informativeText=[NSString stringWithFormat:@"%d steps use this instrument. They will all play the new sample. Choose an empty slot to keep the existing sound.",uses];[alert addButtonWithTitle:@"Replace"];[alert addButtonWithTitle:@"Cancel"];if([alert runModal]!=NSAlertFirstButtonReturn)return NO;}
     Sample sample;NSString* error=nil;if(!loadSample(url,sample,&error)){[self message:error];if(!testMode){NSAlert* alert=[NSAlert new];alert.messageText=@"Sample could not be loaded";alert.informativeText=error;[alert runModal];}return NO;}
-    sample.root=engine.samples[i].root;sample.oneShot=engine.samples[i].oneShot;   // a new sample starts unsliced and untuned
+    sample.oneShot=engine.samples[i].oneShot;   // a new sample starts unsliced and untuned
+    // ROOT is the note it really is, so notes are real pitches; no clear pitch (drums, noise): C4.
+    const double pitch=detectPitch(sample.pcm);sample.root=pitch<0?60:std::clamp(int(std::lround(pitch)),0,127);
     sample.bpm10=guessBpm10(url.lastPathComponent.UTF8String,int(sample.pcm.size()/2),(int)tempo.integerValue);   // its own tempo, guessed
     [self pauseAudio];engine.samples[i]=std::move(sample);sampleGenerations[i]++;[self resumeAudio];names[i]=url.lastPathComponent;paths[i]=url.path;demoIDs[i]=@(-1);selectedInstrument=(int)i;[self syncControls];[self markChanged];
-    [self message:[NSString stringWithFormat:@"Loaded instrument %02ld: %@. Choose a step, then play with Write notes on or click Use on step.",(long)i+1,url.lastPathComponent]];
+    [self message:[NSString stringWithFormat:@"Loaded instrument %02ld: %@ (%@). Choose a step, then play with Write notes on or click Use on step.",(long)i+1,url.lastPathComponent,pitch<0?@"no clear pitch: C4 plays it as recorded":[NSString stringWithFormat:@"it's %@",noteName(engine.samples[i].root)]]];
     return YES;
 }
 -(BOOL)loadLibraryURL:(NSURL*)url instrument:(NSInteger)i {

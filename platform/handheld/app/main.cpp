@@ -28,6 +28,7 @@
 #include "edit/PatternEdit.hpp"
 #include "synth/BuiltInPresets.hpp"
 #include "engine/Stretch.hpp"
+#include "engine/PitchDetect.hpp"
 #include "synth/PlaitsModelInfo.hpp"
 #include "synth/RingsModelInfo.hpp"
 
@@ -146,7 +147,10 @@ public:
 
     Screen screen = ScrPattern;
     int pat = 0, row = 0, lane = 0, field = 0, topRow = 0, firstLane = 0;
-    int lastNote = 60, lastInstrument = 0, lastNoteInstrument = -1;   // lastNoteInstrument: whose note lastNote was
+    int lastNote = 60, lastInstrument = 0, lastNoteInstrument = -1;
+    // How each sample's ROOT was set this session: by hand, detected, or found to have no pitch.
+    enum RootFrom { RootByHand, RootDetected, RootUnpitched };
+    std::array<RootFrom, Instruments> rootFrom{};   // lastNoteInstrument: whose note lastNote was
     std::array<int, Instruments> lastSlice{};   // per sliced instrument: the slice last written (-1: none)
     bool selecting = false;
     Region sel;
@@ -498,6 +502,7 @@ public:
             break;
         case IRoot:
             s.root = std::clamp(s.root + (dx ? dx : -dy * 12), 0, 127);
+            rootFrom[size_t(inst)] = RootByHand;
             withAudioPaused([&] { engine->samples[size_t(inst)].root = s.root; });
             break;
         case IKeys:
@@ -539,6 +544,7 @@ public:
             if (instList) { openChooser(); break; }
             if (fields[size_t(instRow)] == ISound) { if (spec().isSynth()) { screen = ScrSound; synthRow = 0; } else openBrowser(); }
             else if (fields[size_t(instRow)] == IOneShot || fields[size_t(instRow)] == IKeys) editInstrument(fields[size_t(instRow)], 1, 0);
+            else if (fields[size_t(instRow)] == IRoot) { detectRoot(inst); say(rootFrom[size_t(inst)] == RootDetected ? "It's " + noteName(spec().root) : "No clear pitch: C-4 plays it as recorded"); }
             break;
         case X: if (in.held(Y)) pasteInstrument(); else hearInstrument(); break;
         case L1: inst = std::max(0, inst - 1); break;
@@ -861,6 +867,20 @@ public:
         if (f < viewStart || f >= viewEnd) { viewStart = std::clamp(f - span / 2, 0, std::max(0, sourceFrames() - span)); viewEnd = viewStart + span; }
     }
     void pushUndo() { undoEdits.push_back(spec().edit); if (undoEdits.size() > 64) undoEdits.erase(undoEdits.begin()); }
+
+    // ROOT from the sample's real pitch: its nearest note if it has one, else C-4 (unpitched).
+    void detectRoot(int i) {
+        InstrumentSpec& sp = project.instruments[size_t(i)];
+        if (sp.isSynth()) return;
+        const double pitch = detectPitch(sampleSource(engine->samples[size_t(i)]));
+        sp.root = pitch < 0 ? 60 : std::clamp(int(std::lround(pitch)), 0, 127);
+        rootFrom[size_t(i)] = pitch < 0 ? RootUnpitched : RootDetected;
+        withAudioPaused([&] { engine->samples[size_t(i)].root = sp.root; });
+    }
+    std::string rootText(int i) const {
+        const InstrumentSpec& sp = project.instruments[size_t(i)];
+        return noteName(sp.root) + (rootFrom[size_t(i)] == RootDetected ? " \x06 DETECTED" : rootFrom[size_t(i)] == RootUnpitched ? " \x06 UNPITCHED" : "");
+    }
 
     // The loop's tempo as guessed from its file name or length (tenths of a BPM, 0: no guess).
     int guessedBpm10() {
@@ -1245,7 +1265,8 @@ public:
         stopPreview();
         browsing = false;
         browseFromChooser = false;
-        say("Loaded " + e.name + " into " + two(inst + 1));
+        detectRoot(inst);   // ROOT is the note it really is, so notes are real pitches
+        say(rootFrom[size_t(inst)] == RootDetected ? "Loaded " + e.name + ": it's " + noteName(sp.root) : "Loaded " + e.name + " (no clear pitch)");
     }
     void browserButton(Btn b, Input& in) {
         if (entries.empty() && b != B) return;
@@ -1639,7 +1660,7 @@ public:
                 else { label = "SAMPLE"; value = s.path.empty() ? (s.demo >= 0 ? instrumentName(inst) : "none") : s.path.substr(s.path.find_last_of('/') + 1); help = "A browses " + samplesRoot; }
                 break;
             case IKeys: label = "KEYS"; value = s.sliceKeys ? "SLICES" : "PITCH"; help = s.sliceKeys ? "Notes choose slices: C-4 is slice 1 (#01)" : "Notes play the sample higher or lower"; break;
-            case IRoot: label = "ROOT"; value = noteName(s.root); help = s.sliceKeys ? "Not used while notes choose slices" : "Plays at original speed on " + noteName(s.root); break;
+            case IRoot: label = "ROOT"; value = rootText(inst); help = s.sliceKeys ? "Not used while notes choose slices" : "The note it really is \x06 A detects \x06 A+\x04\x05 an octave"; break;
             case ITune: label = "PITCH"; value = s.tune ? signedTwo(s.tune) + " semitones" : "0"; help = s.stretch ? "The whole sample, tempo unchanged (STRETCH on)" : "The whole sample, turntable style \x06 A+\x04\x05 an octave"; break;
             case IFine: label = "FINE"; value = s.fine ? signedTwo(s.fine) + " cents" : "0"; help = "Fine tuning, in hundredths of a semitone"; break;
             case IOneShot: label = "ONE-SHOT"; value = s.oneShot ? "ON" : "OFF"; help = s.oneShot ? "Plays to the end, ignoring note release" : "Fades out when the note is released"; break;
@@ -1664,11 +1685,12 @@ public:
             y += CellH + 4;
         }
         int used = usedSteps(inst);
+        if (s.isSynth() || !s.path.empty() || s.demo >= 0) d.textAt(x, top + 15 * CellH, "X PLAYS " + (sliced(inst) ? std::string("#01") : noteName(hearNote())), pal::soft);
         d.textAt(x, top + 16 * CellH, used ? "Used on " + std::to_string(used) + (used == 1 ? " step" : " steps") : "Not used in any pattern", pal::faint);
 
         drawInfo(d, instList ? "INSTRUMENT " + two(inst + 1) + " \x06 " + instrumentName(inst) : helpText);
         if (instList) drawHints(d, {{"\x04\x05", "choose"}, {"A", "sound"}, {"\x01", "settings"}, {"X", "hear"}, {"B+A", "empty"}});
-        else drawHints(d, {{"A+\x03\x01", "change"}, {"A", fields[size_t(instRow)] == ISound ? (s.isSynth() ? "edit" : "browse") : "toggle"}, {"X", "hear"}, {"L1/R1", "instrument"}, {"\x03", "list"}});
+        else drawHints(d, {{"A+\x03\x01", "change"}, {"A", fields[size_t(instRow)] == ISound ? (s.isSynth() ? "edit" : "browse") : fields[size_t(instRow)] == IRoot ? "detect" : "toggle"}, {"X", "hear"}, {"L1/R1", "instrument"}, {"\x03", "list"}});
     }
     std::string helpText;
 
@@ -1731,7 +1753,11 @@ public:
         }
         SynthPatch& p = s.synth;
         d.textAt(16, top, two(inst + 1) + " \x06 " + upper(engineTitle(p.engine)), pal::amber);
-        if (synthHeld) d.textOn(ScreenW - 16 - 9 * CellW, top, "\x07 PLAYING", pal::bg, pal::green);
+        {   // the note you hear: the preset's own note, or C-4
+            const std::string playing = synthHeld ? "\x07 PLAYING " + noteName(heldNote) : "X PLAYS " + noteName(hearNote());
+            if (synthHeld) d.textOn(ScreenW - 16 - int(playing.size()) * CellW, top, playing, pal::bg, pal::green);
+            else d.textAt(ScreenW - 16 - int(playing.size()) * CellW, top, playing, pal::dim);
+        }
         auto fields = synthFields();
         synthRow = std::clamp(synthRow, 0, int(fields.size()) - 1);
         const int labelX = 16, barX = labelX + 11 * CellW, barW = 22 * CellW, valX = barX + barW + 14;
@@ -1935,8 +1961,8 @@ public:
             d.textAt(6 + 25 * CellW, y, fit(plain(model), 27), cur ? pal::bg : pal::faint);
             if (firstOfGroup && !cur) d.fill(6, y, ScreenW - 12, 1, pal::line);
         }
-        drawInfo(d, presetsFromChooser ? "Plays as you move \x06 A keeps it \x06 B goes back"
-                                       : "Plays as you move \x06 A keeps it \x06 B puts yours back");
+        const std::string on = presetRow >= 0 ? "Plays on " + noteName(list[presetRow].note) : "Plays on C-4";
+        drawInfo(d, on + (presetsFromChooser ? " \x06 A keeps it \x06 B goes back" : " \x06 A keeps it \x06 B puts yours back"));
         drawHints(d, {{"\x04\x05", "hear"}, {"B+\x04\x05", "group"}, {"A", "keep"}, {"B", "cancel"}, {"X", synthHeld ? "stop" : "hold"}});
     }
 
@@ -1964,7 +1990,7 @@ public:
             d.textAt(x + 20, ry, label, cur ? pal::bg : pal::text);
             d.textAt(x + 20 + 11 * CellW, ry, what, cur ? pal::bg : pal::dim);
         }
-        d.textAt(x + 16, y + h - 26, "A choose \x06 B close \x06 X hear", pal::faint);
+        d.textAt(x + 16, y + h - 26, std::string("A choose \x06 B close") + (slotUsed() ? " \x06 X hears " + (sliced(inst) ? std::string("#01") : noteName(hearNote())) : ""), pal::faint);
     }
 
     void drawPlaceholder(Draw& d, const char* title, const char* what) {
