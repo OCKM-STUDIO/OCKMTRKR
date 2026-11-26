@@ -3,10 +3,10 @@
 #include "engine/Engine.hpp"
 using namespace tracker;
 static bool projectInteger(id x,int low,int high){return [x isKindOfClass:NSNumber.class]&&std::isfinite([x doubleValue])&&[x doubleValue]==[x intValue]&&[x intValue]>=low&&[x intValue]<=high;}
-static NSDictionary* synthDictionary(SynthPatch p){return @{@"model":@(p.model),@"timbre":@(p.timbre),@"colour":@(p.colour),@"attack":@(p.attack),@"decay":@(p.decay),@"sustain":@(p.sustain),@"release":@(p.release),@"harmonics":@(p.harmonics),@"engine":p.engine==PlaitsEngine?@"plaits":@"braids"};}
-static SynthPatch synthFromDictionary(NSDictionary* p){SynthPatch s;s.model=[p[@"model"]intValue];s.timbre=[p[@"timbre"]intValue];s.colour=[p[@"colour"]intValue];s.attack=[p[@"attack"]intValue];s.decay=[p[@"decay"]intValue];s.sustain=[p[@"sustain"]intValue];s.release=[p[@"release"]intValue];if(p[@"harmonics"])s.harmonics=[p[@"harmonics"]intValue];s.engine=[p[@"engine"]isEqual:@"plaits"]?PlaitsEngine:BraidsEngine;return s;}
+static NSDictionary* synthDictionary(SynthPatch p){return @{@"model":@(p.model),@"timbre":@(p.timbre),@"colour":@(p.colour),@"attack":@(p.attack),@"decay":@(p.decay),@"sustain":@(p.sustain),@"release":@(p.release),@"harmonics":@(p.harmonics),@"position":@(p.position),@"engine":p.engine==PlaitsEngine?@"plaits":p.engine==RingsEngine?@"rings":@"braids"};}
+static SynthPatch synthFromDictionary(NSDictionary* p){SynthPatch s;s.model=[p[@"model"]intValue];s.timbre=[p[@"timbre"]intValue];s.colour=[p[@"colour"]intValue];s.attack=[p[@"attack"]intValue];s.decay=[p[@"decay"]intValue];s.sustain=[p[@"sustain"]intValue];s.release=[p[@"release"]intValue];if(p[@"harmonics"])s.harmonics=[p[@"harmonics"]intValue];if(p[@"position"])s.position=[p[@"position"]intValue];s.engine=[p[@"engine"]isEqual:@"plaits"]?PlaitsEngine:[p[@"engine"]isEqual:@"rings"]?RingsEngine:BraidsEngine;return s;}
 // Validates before allocation or audio state changes; migrates original 4-track projects.
-static NSDictionary* normalizeLegacyProject(id p,bool allowPlaits=false){
+static NSDictionary* normalizeLegacyProject(id p,bool allowPlaits=false,bool allowRings=false){
     if(![p isKindOfClass:NSDictionary.class]||!projectInteger(p[@"version"],1,7)||!projectInteger(p[@"bpm"],40,240)||!projectInteger(p[@"volume"],0,100))return nil;
     NSMutableArray* mix=[NSMutableArray array];
     if([p[@"version"]intValue]>=6){
@@ -30,14 +30,16 @@ static NSDictionary* normalizeLegacyProject(id p,bool allowPlaits=false){
         if(!legacy&&(!projectInteger(inst[@"demo"],-1,3)||([inst[@"path"]length]&&[inst[@"demo"]intValue]!=-1)))return nil;
         if(audioFX&&(!projectInteger(inst[@"filter"],0,2)||!projectInteger(inst[@"cutoff"],0,100)||!projectInteger(inst[@"send"],0,100)))return nil;
         if(synths){
-            BOOL plaits=[inst[@"type"]isEqual:@"plaits"],braids=[inst[@"type"]isEqual:@"braids"];
-            if(![inst[@"type"]isEqual:@"sample"]&&!braids&&!(plaits&&allowPlaits))return nil;
-            id patch=inst[@"synth"];if(![patch isKindOfClass:NSDictionary.class]||!projectInteger(patch[@"model"],0,plaits?PlaitsModels-1:SynthModels-1))return nil;
+            BOOL plaits=[inst[@"type"]isEqual:@"plaits"],braids=[inst[@"type"]isEqual:@"braids"],rings=[inst[@"type"]isEqual:@"rings"];
+            if(![inst[@"type"]isEqual:@"sample"]&&!braids&&!(plaits&&allowPlaits)&&!(rings&&allowRings))return nil;
+            id patch=inst[@"synth"];if(![patch isKindOfClass:NSDictionary.class]||!projectInteger(patch[@"model"],0,plaits?PlaitsModels-1:rings?RingsModels-1:SynthModels-1))return nil;
             for(NSString* key in @[@"timbre",@"colour",@"attack",@"decay",@"sustain",@"release"])if(!projectInteger(patch[key],0,100))return nil;
-            if(plaits&&!projectInteger(patch[@"harmonics"],0,100))return nil;
+            if((plaits||rings)&&!projectInteger(patch[@"harmonics"],0,100))return nil;
             if(patch[@"harmonics"]&&!projectInteger(patch[@"harmonics"],0,100))return nil;
-            if((plaits||braids)&&patch[@"engine"]&&![patch[@"engine"]isEqual:plaits?@"plaits":@"braids"])return nil;
-            if((braids||plaits)&&([inst[@"path"]length]||[inst[@"demo"]intValue]!=-1||[inst[@"oneShot"]boolValue]||[inst[@"root"]intValue]!=60))return nil;
+            if(rings&&!projectInteger(patch[@"position"],0,100))return nil;
+            if(patch[@"position"]&&!projectInteger(patch[@"position"],0,100))return nil;
+            if((plaits||braids||rings)&&patch[@"engine"]&&![patch[@"engine"]isEqual:plaits?@"plaits":rings?@"rings":@"braids"])return nil;
+            if((braids||plaits||rings)&&([inst[@"path"]length]||[inst[@"demo"]intValue]!=-1||[inst[@"oneShot"]boolValue]||[inst[@"root"]intValue]!=60))return nil;
         }
         NSMutableDictionary* n=[inst mutableCopy];if(!synths){n[@"type"]=@"sample";n[@"synth"]=synthDictionary(SynthPatch{});}if(!audioFX){n[@"filter"]=@0;n[@"cutoff"]=@70;n[@"send"]=@0;}if(legacy)n[@"demo"]=[inst[@"path"]length]?@(-1):@(i);[instruments addObject:n];
     }
@@ -60,7 +62,7 @@ static NSArray* patternDictionary(const PatternData& pattern){
     NSMutableArray* rows=[NSMutableArray array];for(const auto& row:pattern){NSMutableArray* tracks=[NSMutableArray array];for(const auto& track:row){NSMutableArray* columns=[NSMutableArray array];for(auto c:track)[columns addObject:@[@(c.note),@(c.velocity),@(c.instrument),@(c.effect),@(c.value)]];[tracks addObject:columns];}[rows addObject:tracks];}return rows;
 }
 static PatternData patternFromDictionary(NSArray* rows){PatternData result{};for(int r=0;r<Rows;r++)for(int t=0;t<Tracks;t++)for(int col=0;col<NoteColumns;col++){id c=rows[r][t][col];result[r][t][col]={[c[0]intValue],[c[1]intValue],[c[2]intValue],[c[3]intValue],[c[4]intValue]};}return result;}
-static NSDictionary* normalizePatternProject(id p,int maxEffect=int(Colour),bool allowPlaits=false){
+static NSDictionary* normalizePatternProject(id p,int maxEffect=int(Colour),bool allowPlaits=false,bool allowRings=false){
     if(![p isKindOfClass:NSDictionary.class]||!projectInteger(p[@"version"],1,8))return nil;
     if([p[@"version"]intValue]<8){
         NSMutableDictionary* result=[normalizeLegacyProject(p) mutableCopy];if(!result)return nil;
@@ -85,16 +87,16 @@ static NSDictionary* normalizePatternProject(id p,int maxEffect=int(Colour),bool
     // Reuse the established instrument, mixer and tempo validator.
     NSMutableDictionary* legacy=[p mutableCopy];legacy[@"version"]=@7;NSMutableArray* first=[NSMutableArray array];
     for(id row in bank[0]){NSMutableArray* tracks=[NSMutableArray array];for(id cols in row){NSMutableArray* cell=[cols[0] mutableCopy];if([cell[3]intValue]>Colour){cell[3]=@0;cell[4]=@0;}[tracks addObject:cell];}[first addObject:tracks];}legacy[@"rows"]=first;
-    NSMutableDictionary* result=[normalizeLegacyProject(legacy,allowPlaits) mutableCopy];if(!result)return nil;[result removeObjectForKey:@"rows"];result[@"version"]=@8;result[@"patterns"]=bank;result[@"columns"]=counts;result[@"song"]=song;return result;
+    NSMutableDictionary* result=[normalizeLegacyProject(legacy,allowPlaits,allowRings) mutableCopy];if(!result)return nil;[result removeObjectForKey:@"rows"];result[@"version"]=@8;result[@"patterns"]=bank;result[@"columns"]=counts;result[@"song"]=song;return result;
 }
 
 static NSDictionary* sampleEditDictionary(SampleEdit e){NSMutableArray* chops=[NSMutableArray array];for(int marker:e.chops)[chops addObject:@(marker)];return @{@"start":@(e.start),@"end":@(e.end),@"fadeIn":@(e.fadeIn),@"fadeOut":@(e.fadeOut),@"reverse":@(e.reverse),@"normalize":@(e.normalize),@"chops":chops};}
 static SampleEdit sampleEditFromDictionary(NSDictionary* e){SampleEdit edit;edit.start=[e[@"start"]intValue];edit.end=[e[@"end"]intValue];edit.fadeIn=[e[@"fadeIn"]intValue];edit.fadeOut=[e[@"fadeOut"]intValue];edit.reverse=[e[@"reverse"]boolValue];edit.normalize=[e[@"normalize"]boolValue];id chops=e[@"chops"];if([chops isKindOfClass:NSArray.class])for(id marker in chops)edit.chops.push_back([marker intValue]);return edit;}
 static NSDictionary* normalizeProject(id p){
-    if(![p isKindOfClass:NSDictionary.class]||!projectInteger(p[@"version"],1,12))return nil;
+    if(![p isKindOfClass:NSDictionary.class]||!projectInteger(p[@"version"],1,13))return nil;
     int version=[p[@"version"]intValue];
     BOOL edits=version>=9;NSMutableDictionary* input=[p mutableCopy];if(edits)input[@"version"]=@8;
-    NSMutableDictionary* result=[normalizePatternProject(input,version>=11?int(Slice):int(Colour),version>=12) mutableCopy];if(!result)return nil;
+    NSMutableDictionary* result=[normalizePatternProject(input,version>=11?int(Slice):int(Colour),version>=12,version>=13) mutableCopy];if(!result)return nil;
     NSMutableArray* instruments=[NSMutableArray array];
     for(id instrument in result[@"instruments"]){NSMutableDictionary* inst=[instrument mutableCopy];id edit=inst[@"sampleEdit"];
         if(edits){
@@ -106,12 +108,12 @@ static NSDictionary* normalizeProject(id p){
             else [editDict removeObjectForKey:@"chops"];
             inst[@"sampleEdit"]=editDict;SampleEdit e=sampleEditFromDictionary(editDict);
             if(e.end!=-1&&!validSampleEdit(e,e.end))return nil;
-            if(([inst[@"type"]isEqual:@"braids"]||[inst[@"type"]isEqual:@"plaits"]||(![inst[@"path"]length]&&[inst[@"demo"]intValue]<0))&&e!=SampleEdit{})return nil;
+            if(([inst[@"type"]isEqual:@"braids"]||[inst[@"type"]isEqual:@"plaits"]||[inst[@"type"]isEqual:@"rings"]||(![inst[@"path"]length]&&[inst[@"demo"]intValue]<0))&&e!=SampleEdit{})return nil;
         }else inst[@"sampleEdit"]=sampleEditDictionary(SampleEdit{});
         [instruments addObject:inst];
     }
     NSMutableArray* lengths=[NSMutableArray array];
     if([p[@"version"]intValue]>=10){id inputLengths=p[@"patternLengths"];if(![inputLengths isKindOfClass:NSArray.class]||[inputLengths count]!=[result[@"patterns"]count])return nil;for(id length in inputLengths){if(!projectInteger(length,1,Rows))return nil;[lengths addObject:length];}}
     else for(NSUInteger i=0;i<[result[@"patterns"]count];i++)[lengths addObject:@(Rows)];
-    result[@"patternLengths"]=lengths;result[@"instruments"]=instruments;result[@"version"]=@12;return result;
+    result[@"patternLengths"]=lengths;result[@"instruments"]=instruments;result[@"version"]=@13;return result;
 }

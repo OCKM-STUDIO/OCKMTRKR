@@ -1,6 +1,6 @@
 #pragma once
 // OCKM TRKR projects (.trkr; .trackermac before 26 November 2026) in plain C++: read, find samples, load into the Engine.
-// Reads versions 8 to 12, as saved by the Mac app since patterns gained a bank and
+// Reads versions 8 to 13, as saved by the Mac app since patterns gained a bank and
 // note columns. Older projects: open and save them once on the Mac.
 // The checks mirror the Mac's normalizeProject (platform/mac/src/ProjectFormat.hpp).
 #include <array>
@@ -17,7 +17,7 @@
 namespace tracker {
 
 struct InstrumentSpec {
-    std::string type = "sample";   // "sample", "braids" or "plaits"
+    std::string type = "sample";   // "sample", "braids", "plaits" or "rings"
     std::string path;              // where the Mac found the sample; empty for demos and synths
     int root = 60, demo = -1;
     bool oneShot = false;
@@ -28,7 +28,7 @@ struct InstrumentSpec {
 };
 
 struct Project {
-    int version = 12, bpm = 120, volume = 80, swing = 50;
+    int version = 13, bpm = 120, volume = 80, swing = 50;
     DelaySettings delay;
     std::array<TrackMix, Tracks> mixer{};
     std::array<InstrumentSpec, Instruments> instruments{};
@@ -47,7 +47,7 @@ inline bool parseProject(const std::string& text, Project& out, std::string& err
     Json p;
     std::string why;
     if (!parseJson(text, p, why)) return fail(error, "That file isn't valid JSON (" + why + ").");
-    if (!p.isObject() || !p["version"].isInt(1, 12)) return fail(error, "That isn't an OCKM TRKR project (supported versions: 8 to 12).");
+    if (!p.isObject() || !p["version"].isInt(1, 13)) return fail(error, "That isn't an OCKM TRKR project (supported versions: 8 to 13).");
     const int version = p["version"].toInt();
     if (version < 8) return fail(error, "This project is from an older OCKM TRKR (version " + std::to_string(version) + "). Open it on the Mac and save it once to update it.");
     const int maxEffect = version >= 11 ? int(Slice) : int(Colour);
@@ -81,20 +81,23 @@ inline bool parseProject(const std::string& text, Project& out, std::string& err
         if (!s.path.empty() && s.demo != -1) return fail(error, where + " has both a sample and a demo sound.");
         s.fx = {in["filter"].toInt(), in["cutoff"].toInt(), in["send"].toInt()};
         s.type = in["type"].string;
-        const bool plaits = s.type == "plaits", braids = s.type == "braids";
-        if (s.type != "sample" && !braids && !(plaits && version >= 12)) return fail(error, where + " has an unknown type.");
+        const bool plaits = s.type == "plaits", braids = s.type == "braids", rings = s.type == "rings";
+        if (s.type != "sample" && !braids && !(plaits && version >= 12) && !(rings && version >= 13)) return fail(error, where + " has an unknown type.");
         const Json& patch = in["synth"];
-        if (!patch.isObject() || !patch["model"].isInt(0, (plaits ? PlaitsModels : SynthModels) - 1)) return fail(error, where + " has an invalid synth model.");
+        if (!patch.isObject() || !patch["model"].isInt(0, (plaits ? PlaitsModels : rings ? RingsModels : SynthModels) - 1)) return fail(error, where + " has an invalid synth model.");
         for (const char* key : {"timbre", "colour", "attack", "decay", "sustain", "release"})
             if (!patch[key].isInt(0, 100)) return fail(error, where + " has synth settings out of range.");
         if (patch.has("harmonics") && !patch["harmonics"].isInt(0, 100)) return fail(error, where + " has synth settings out of range.");
         if (plaits && !patch.has("harmonics")) return fail(error, where + " is missing Plaits harmonics.");
-        if ((braids || plaits) && (!s.path.empty() || s.demo != -1 || s.oneShot || s.root != 60)) return fail(error, where + " mixes a synth with sample settings.");
+        if (rings && (!patch["harmonics"].isInt(0, 100) || !patch["position"].isInt(0, 100))) return fail(error, where + " is missing Rings settings.");
+        if (patch.has("position") && !patch["position"].isInt(0, 100)) return fail(error, where + " has synth settings out of range.");
+        if ((braids || plaits || rings) && (!s.path.empty() || s.demo != -1 || s.oneShot || s.root != 60)) return fail(error, where + " mixes a synth with sample settings.");
         SynthPatch& sp = s.synth;
         sp.model = patch["model"].toInt(); sp.timbre = patch["timbre"].toInt(); sp.colour = patch["colour"].toInt();
         sp.attack = patch["attack"].toInt(); sp.decay = patch["decay"].toInt(); sp.sustain = patch["sustain"].toInt(); sp.release = patch["release"].toInt();
         if (patch.has("harmonics")) sp.harmonics = patch["harmonics"].toInt();
-        sp.engine = plaits ? PlaitsEngine : BraidsEngine;
+        if (patch.has("position")) sp.position = patch["position"].toInt();
+        sp.engine = plaits ? PlaitsEngine : rings ? RingsEngine : BraidsEngine;
 
         if (version >= 9) {
             const Json& e = in["sampleEdit"];
