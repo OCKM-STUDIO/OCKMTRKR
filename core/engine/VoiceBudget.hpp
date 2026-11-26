@@ -44,10 +44,10 @@ inline VoiceBudget rg40xxvBudget() {
     // rg40xxvRingsModes: 6.64% at 28 modes (about 9 voices), against 12.17% at Rings'
     // full 60 (about 4).
     b.rings = {6.64f, 8.08f, 3.30f, 2.75f, 8.09f, 4.67f};
-    // Drive and EQ: `voice_bench --effects` on 26 November 2026 measured 2.03% per voice (soft
-    // drive, all three EQ bands), and the engine's fixed cost at 11.5% with the reverb. Cheaper
-    // curves then took about a fifth off on the Mac, so 1.65% until measured again.
-    b.driveEq = 1.65f;
+    // Drive and EQ, measured with `voice_bench --effects` on 26 November 2026: soft drive and
+    // all three EQ bands add 0.98% per voice (2.03% before the cheaper curves and band
+    // skipping). The engine's fixed cost with the reverb is 11.4%.
+    b.driveEq = 1.0f;
     return b;
 }
 
