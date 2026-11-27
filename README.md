@@ -228,9 +228,17 @@ Names are up to 16 characters. The naming keyboard's **X** adds a word: Intro, V
 
 The handheld's **MIXER** has the shared effects as two return strips between the tracks and MASTER: **DL** (delay) and **RV** (reverb). Their fader is the return's level. ▲▼ picks the other settings, shown under the strip: **T**ime and **F**eedback for the delay, **S**ize and **T**one for the reverb. A+◀▶ changes the chosen one, and B+A resets the strip.
 
-### Live effects on the handheld
+### JAM on the handheld
 
-The **LIVE** screen is the last tab. Hold a button for an effect on the chosen tracks; let go and they're back as they were. The pattern is never changed. **L1** sweeps a low-pass down and **R1** sweeps a high-pass up (over a second and a half, opening again when you let go). **L2** repeats the last 1/16 note. **R2** is a tape stop. **Y** throws the tracks into the shared reverb, and its tail rings on after you let go; a throw is always heard, even when the project's reverb level is low. Several can be held together. The D-pad moves between the 16 tracks, A turns one on or off, and X chooses only that one (X again for all). The handheld's tabs are PROJECT, SONG, PATTERN, INSTR, MIXER and LIVE; SELECT+◀▶ steps through them in order, and SELECT+▲▼ from Pattern goes to Project or the Mixer (then ▼ again for Live). The sample editor, the synth editor and the table belong to INSTR: A on the SAMPLE or MODEL row opens the sound's editor, A on TABLE the table, and B comes back.
+**JAM** is the last tab: a grid with the 16 tracks across and the patterns down. Each cell is one track's part in one pattern, a clip, lit blue if it has notes. Every track plays its own clip, looping at that pattern's length, all on one clock, so a 16-step hat can run against a 64-step chord. Green is playing (with a line for how far through its loop it is); a launched clip blinks until it starts.
+
+- **A** launches the clip under the cursor, on the next boundary of **LAUNCH ON** (L1/R1: NOW, 1 BEAT, 1 BAR, 2, 4 or 8 BARS). NOW joins at the step the clip would be on had it been playing all along, so it stays in time. **X** launches it now whatever the setting.
+- **B+A** stops the track, on the same boundary (its number blinks red until then).
+- **START** launches a whole row, every track from that pattern; **B+START** stops everything.
+- **Y** captures what's playing as a new pattern (named JAM nn): each track from its clip, shorter clips repeated to the longest one's length, stopped tracks empty.
+- From the song or a playing pattern, the first launch starts the jam with every track carrying on where it was. Starting the song (or a pattern from the Pattern screen) takes over from the jam again.
+
+**Live effects** are held on JAM with **L2**: L2+**L1** sweeps a low-pass down, L2+**R1** a high-pass up, L2+**R2** is a tape stop, L2+**Y** throws the tracks into the shared reverb (its tail rings on after you let go), and L2+**X** repeats the last 1/16 note. Let go and the tracks are back as they were; the pattern is never changed. They act on every track; L2+**A** takes the cursor's track out (or back in), and with L2 held the tracks they act on are underlined.
 
 ### Colours on the handheld
 

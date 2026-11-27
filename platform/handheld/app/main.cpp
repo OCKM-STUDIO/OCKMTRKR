@@ -110,8 +110,8 @@ std::string upper(std::string s) { for (auto& c : s) c = char(toupper(static_cas
 
 // The tabs are Song, Pattern, Instrument, Mixer, Project and Live. The sound editor (sample or
 // synth) and the table are opened from the Instrument screen and belong to its tab.
-enum Screen { ScrSong, ScrPattern, ScrInstrument, ScrSound, ScrMixer, ScrProject, ScrLive, ScrTable, ScrCopy };
-constexpr Screen TabOrder[] = {ScrProject, ScrSong, ScrPattern, ScrInstrument, ScrMixer, ScrLive};   // the project, then its song, a pattern, the sounds
+enum Screen { ScrSong, ScrPattern, ScrInstrument, ScrSound, ScrMixer, ScrProject, ScrJam, ScrTable, ScrCopy };
+constexpr Screen TabOrder[] = {ScrProject, ScrSong, ScrPattern, ScrInstrument, ScrMixer, ScrJam};   // the project, then its song, a pattern, the sounds
 constexpr int Tabs = 6;
 inline Screen tabOf(Screen s) { return s == ScrSound || s == ScrTable ? ScrInstrument : s == ScrCopy ? ScrSong : s; }
 
@@ -1983,58 +1983,130 @@ public:
         drawHints(d, {{"A+\x03\x01", "change"}, {"A on ON", "on/off"}, {"B+A", "clear"}, {"X", "hear"}, {"B", "back"}});
     }
 
-    // ---- live: effects held on the shoulder buttons and Y, on the chosen tracks; the pattern is never changed ----
-    int liveTracks = 0xFFFF, liveCursor = 0, liveHeld = 0, liveSent = -1;
-    void liveButton(Btn b) {
+    // ---- JAM: every track plays its own pattern (a clip), launched on the quantise. Hold L2 for
+    // the live effects (L1 low-pass, R1 high-pass, R2 tape stop, Y reverb throw, X repeat). ----
+    static constexpr int QuantiseSteps[] = {0, 4, 16, 32, 64, 128};
+    static constexpr const char* QuantiseNames[] = {"NOW", "1 BEAT", "1 BAR", "2 BARS", "4 BARS", "8 BARS"};
+    int jamTrack = 0, jamRow = 0, jamTop = 0, jamQuantise = 2;   // 1 bar
+    int liveTracks = 0xFFFF, liveHeld = 0, liveSent = -1;
+    bool liveLayer = false;   // L2 held on JAM
+    int quantise() const { return QuantiseSteps[jamQuantise]; }
+    void launch(int track, int pattern, int steps) { engine->push({Command::JamLaunch, track, pattern, steps}); }
+    // Y: what's playing becomes a new pattern, each track from its clip; shorter clips repeat to
+    // the longest one's length. Stopped tracks stay empty.
+    void captureJam() {
+        if (!engine->jamActive) { say("Nothing playing to capture"); return; }
+        int len = 0;
+        std::array<int, Tracks> from{};
+        for (int t = 0; t < Tracks; t++) { from[size_t(t)] = engine->jamClip[size_t(t)].load(); if (from[size_t(t)] >= 0) len = std::max(len, project.patternLengths[size_t(from[size_t(t)])]); }
+        if (len == 0) { say("Every track is stopped"); return; }
+        const int n = addPattern();
+        if (n < 0) return;
+        project.patternLengths[size_t(n)] = len;
+        engine->push({Command::PatternLength, n, len});
+        PatternData& to = project.patterns[size_t(n)];
+        for (int t = 0; t < Tracks; t++) {
+            const int p = from[size_t(t)];
+            if (p < 0) continue;
+            const int pl = project.patternLengths[size_t(p)];
+            for (int r = 0; r < len; r++)
+                for (int c = 0; c < NoteColumns; c++) {
+                    to[size_t(r)][size_t(t)][size_t(c)] = project.patterns[size_t(p)][size_t(r % pl)][size_t(t)][size_t(c)];
+                    engine->push(editCommand(n, r, {t, c}, to[size_t(r)][size_t(t)][size_t(c)]));
+                }
+        }
+        project.patternNames.resize(project.patterns.size());
+        project.patternNames[size_t(n)] = "JAM " + two(n + 1);
+        say("Captured as pattern " + two(n + 1) + " \x06 " + std::to_string(len) + " steps");
+    }
+    void jamButton(Btn b, Input& in) {
+        if (in.held(L2)) {   // the live layer: the effects are read every frame; A picks the tracks
+            if (b == A) { aUsed = true; liveTracks ^= 1 << jamTrack; say(liveTracks >> jamTrack & 1 ? "Live effects on track " + two(jamTrack + 1) : "Track " + two(jamTrack + 1) + " left out of live effects"); }
+            return;
+        }
+        const int n = int(project.patterns.size());
         switch (b) {
-        case Left: liveCursor = (liveCursor + Tracks - 1) % Tracks; break;
-        case Right: liveCursor = (liveCursor + 1) % Tracks; break;
-        case Up: case Down: liveCursor = (liveCursor + 8) % Tracks; break;   // two rows of eight
-        case A: aUsed = true; liveTracks ^= 1 << liveCursor; break;
-        case X:   // only this track; again for all of them
-            liveTracks = liveTracks == (1 << liveCursor) ? 0xFFFF : 1 << liveCursor;
-            say(liveTracks == 0xFFFF ? "All tracks" : "Only track " + two(liveCursor + 1));
+        case Left: jamTrack = std::max(0, jamTrack - 1); break;
+        case Right: jamTrack = std::min(Tracks - 1, jamTrack + 1); break;
+        case Up: jamRow = std::max(0, jamRow - 1); break;
+        case Down: jamRow = std::min(n - 1, jamRow + 1); break;
+        case A:
+            if (in.held(B)) { bUsed = true; launch(jamTrack, -1, quantise()); }
+            else { aUsed = true; launch(jamTrack, jamRow, quantise()); }
             break;
+        case X: launch(jamTrack, jamRow, 0); break;   // now, whatever the quantise
+        case L1: jamQuantise = std::max(0, jamQuantise - 1); say("Launch on " + std::string(QuantiseNames[jamQuantise])); break;
+        case R1: jamQuantise = std::min(5, jamQuantise + 1); say("Launch on " + std::string(QuantiseNames[jamQuantise])); break;
+        case Y: captureJam(); break;
         default: break;
         }
     }
-    // Every frame: what's held now goes to the engine; leaving the screen lets everything go.
+    // START on JAM: the whole row; B+START stops everything.
+    void jamStart(Input& in) {
+        if (in.held(B)) { bUsed = true; engine->push({Command::Stop}); return; }
+        launch(-1, jamRow, quantise());
+    }
+    // Every frame: while L2 is held on JAM, the effects held go to the engine; otherwise none.
     void updateLive(Input& in) {
         int held = 0;
-        if (screen == ScrLive && !in.held(Select) && !menuOpen && !helpOpen)
-            held = (in.held(L1) ? LiveFilter : 0) | (in.held(R1) ? LiveHighPass : 0) | (in.held(L2) ? LiveRepeat : 0) |
+        if (screen == ScrJam && in.held(L2) && !in.held(Select) && !menuOpen && !helpOpen)
+            held = (in.held(L1) ? LiveFilter : 0) | (in.held(R1) ? LiveHighPass : 0) | (in.held(X) ? LiveRepeat : 0) |
                    (in.held(R2) ? LiveTapeStop : 0) | (in.held(Y) ? LiveReverb : 0);
         liveHeld = held;
+        liveLayer = screen == ScrJam && in.held(L2) && !menuOpen && !helpOpen;
         const int key = held << 16 | liveTracks;
         if (key != liveSent) { engine->push({Command::Live, held, liveTracks}); liveSent = key; }
     }
-    void drawLive(Draw& d) {
-        const int top = CellH * 2 + 10;
-        d.textAt(16, top, "Hold a button below; let go and it's back", pal::amber);
-        // The tracks the effects act on: the D-pad moves, A turns one on or off.
+    void drawJam(Draw& d) {
+        const int top = CellH * 2 + 4, n = int(project.patterns.size());
+        const bool live = liveLayer, active = engine->jamActive.load(), blink = SDL_GetTicks() / 200 % 2;
+        jamRow = std::clamp(jamRow, 0, n - 1);
+        // The top line: the quantise and where the clock is (bar.beat), or the live layer.
+        if (live) {
+            d.fill(0, top - 2, ScreenW, CellH + 2, pal::amber);
+            d.textAt(8, top, "LIVE: L1 LP \x06 R1 HP \x06 R2 STOP \x06 Y THROW \x06 X REPEAT", pal::bg);
+        } else {
+            d.textAt(8, top, "JAM", pal::amber);
+            d.textAt(8 + 5 * CellW, top, std::string("LAUNCH ON ") + QuantiseNames[jamQuantise], pal::text);
+            if (active) { const long st = engine->jamClock.load(); d.textAt(ScreenW - 12 * CellW, top, "BAR " + std::to_string(st / 16 + 1) + "." + std::to_string(st % 16 / 4 + 1), pal::green); }
+            else d.textAt(ScreenW - 12 * CellW, top, engine->playing ? "SONG/PATTERN" : "STOPPED", pal::faint);
+        }
+        // The grid: tracks across, patterns down. A cell is that track's part in that pattern.
+        const int x0 = 44, cw = 37, hy = top + CellH + 6, gy = hy + CellH + 2, rows = 15;
+        jamTop = std::clamp(jamTop, std::max(0, jamRow - rows + 1), jamRow);
         for (int t = 0; t < Tracks; t++) {
-            const int x = 16 + (t % 8) * 76, y = top + CellH + 14 + (t / 8) * 34, w = 68, h = 28;
-            const bool on = liveTracks >> t & 1, cur = t == liveCursor;
-            d.fill(x, y, w, h, on ? pal::select : pal::panel);
-            if (cur) { d.fill(x, y, w, 2, pal::amber); d.fill(x, y + h - 2, w, 2, pal::amber); d.fill(x, y, 2, h, pal::amber); d.fill(x + w - 2, y, 2, h, pal::amber); }
-            const bool muted = project.mixer[size_t(t)].mute;
-            d.textAt(x + (w - 2 * CellW) / 2, y + 5, two(t + 1), on ? pal::text : muted ? pal::faint : pal::dim);
+            const int x = x0 + t * cw;
+            const bool cur = t == jamTrack, inLive = liveTracks >> t & 1, stopping = active && engine->jamCued[size_t(t)].load() == -1;
+            d.textAt(x + 6, hy, two(t + 1), stopping && blink ? pal::red : cur ? pal::amber : pal::dim);
+            if (live && inLive) d.fill(x + 4, hy + CellH - 1, cw - 8, 2, pal::amber);
         }
-        // The effects, laid out like the buttons: L1/L2 on the left, R1/R2 on the right, Y below.
-        struct Pad { int effect, x, y; const char* button; const char* name; } pads[] = {
-            {LiveFilter, 170, 236, "L1", "LOW-PASS SWEEP"}, {LiveHighPass, 470, 236, "R1", "HIGH-PASS SWEEP"},
-            {LiveRepeat, 170, 292, "L2", "REPEAT 1/16"}, {LiveTapeStop, 470, 292, "R2", "TAPE STOP"},
-            {LiveReverb, 320, 352, "Y", "REVERB THROW"}};
-        for (const Pad& p : pads) {
-            const bool lit = liveHeld & p.effect;
-            const int w = 250, h = 40;
-            d.fill(p.x - w / 2, p.y - h / 2, w, h, lit ? pal::amber : pal::panel);
-            const std::string label = std::string(p.button) + "  " + p.name;
-            d.textAt(p.x - int(label.size()) * CellW / 2, p.y - CellH / 2, label, lit ? pal::bg : pal::text);
+        for (int i = 0; i < rows && jamTop + i < n; i++) {
+            const int p = jamTop + i, y = gy + i * CellH;
+            d.textAt(6, y, two(p + 1), p == jamRow ? pal::amber : pal::faint);
+            const auto used = tracksUsed(p);
+            for (int t = 0; t < Tracks; t++) {
+                const int x = x0 + t * cw;
+                const bool playingHere = active && engine->jamClip[size_t(t)].load() == p, cued = active && engine->jamCued[size_t(t)].load() == p;
+                const ui::Colour c = playingHere ? pal::green : cued ? (blink ? pal::amber : pal::key) : used[size_t(t)] ? pal::blue : pal::panel;
+                d.fill(x + 3, y + 3, cw - 6, CellH - 6, c);
+                if (playingHere) {   // how far through its loop
+                    const int pl = project.patternLengths[size_t(p)], pos = engine->jamPosition[size_t(t)].load();
+                    d.fill(x + 3, y + CellH - 4, (cw - 6) * std::clamp(pos, 0, pl) / std::max(1, pl), 2, pal::text);
+                }
+                if (p == jamRow && t == jamTrack) {
+                    d.fill(x + 1, y + 1, cw - 2, 1, pal::amber); d.fill(x + 1, y + CellH - 2, cw - 2, 1, pal::amber);
+                    d.fill(x + 1, y + 1, 1, CellH - 2, pal::amber); d.fill(x + cw - 2, y + 1, 1, CellH - 2, pal::amber);
+                }
+            }
         }
-        const int n = __builtin_popcount(unsigned(liveTracks));
-        drawInfo(d, n == Tracks ? "On every track" : n == 0 ? "No tracks chosen: X picks one" : "On " + std::to_string(n) + (n == 1 ? " track" : " tracks"));
-        drawHints(d, {{"\x03\x01\x04\x05", "track"}, {"A", "on/off"}, {"X", "only this / all"}, {"START", "play"}});
+        // The clip under the cursor, in words.
+        const int clip = active ? engine->jamClip[size_t(jamTrack)].load() : -1;
+        std::string info = "TRACK " + two(jamTrack + 1) + trackLabel(jamTrack) + " \x06 PATTERN " + two(jamRow + 1) + patternLabel(jamRow);
+        info += clip == jamRow ? " \x06 PLAYING" : clip >= 0 ? " \x06 NOW " + two(clip + 1) : "";
+        if (live) info = liveHeld ? "Live effects held" : "L2 held: A takes this track in or out of the live effects";
+        drawInfo(d, info);
+        if (live) drawHints(d, {{"L1", "LP"}, {"R1", "HP"}, {"R2", "stop"}, {"Y", "throw"}, {"X", "repeat"}, {"A", "track"}});
+        else drawHints(d, {{"A", "launch"}, {"B+A", "stop"}, {"START", "row"}, {"L1/R1", "when"}, {"Y", "grab"}, {"L2", "fx"}});
     }
 
     // ---- mixer: 16 tracks, the two shared effects' returns, and the master ----
@@ -2292,8 +2364,8 @@ public:
             return;
         }
         if (screen == ScrProject) { if (b == Down) screen = ScrPattern; return; }
-        if (screen == ScrMixer) { if (b == Up) screen = ScrPattern; else if (b == Down) screen = ScrLive; return; }
-        if (screen == ScrLive) { if (b == Up) screen = ScrMixer; return; }
+        if (screen == ScrMixer) { if (b == Up) screen = ScrPattern; else if (b == Down) screen = ScrJam; return; }
+        if (screen == ScrJam) { if (b == Up) screen = ScrMixer; return; }
         if (b == Up && screen == ScrPattern) screen = ScrProject;
         else if (b == Down && screen == ScrPattern) screen = ScrMixer;
     }
@@ -2321,6 +2393,7 @@ public:
             if (dir && in.held(Select)) { navigate(b); selectUsed = true; continue; }
             if (b == A && in.held(Select)) { follow = true; selectUsed = true; say("Following the playhead"); continue; }
             if (b == Y && in.held(Select)) { selectUsed = true; openCopy(currentCopyPattern()); continue; }   // the Copy page, from anywhere
+            if (b == Start && screen == ScrJam && !in.held(Select)) { jamStart(in); continue; }
             if (b == Start && screen == ScrSong && !in.held(Select)) {   // the song, from this entry; again stops
                 if (engine->playing) engine->push({Command::Stop});
                 else { engine->push({Command::PlaySong, 0, songRow}); follow = true; }
@@ -2364,7 +2437,7 @@ public:
         else if (screen == ScrInstrument) instrumentButton(b, in);
         else if (screen == ScrSound) synthButton(b, in);
         else if (screen == ScrMixer) mixerButton(b, in);
-        else if (screen == ScrLive) liveButton(b);
+        else if (screen == ScrJam) jamButton(b, in);
         else if (screen == ScrTable) tableButton(b, in);
         else if (screen == ScrProject) projectButton(b, in);
         else if (screen == ScrSong) songButton(b, in);
@@ -2762,7 +2835,7 @@ public:
         d.textAt(right - int(state.size()) * CellW, 0, state, engine->playing ? pal::green : pal::dim);
 
         (void)soundIsSynth;
-        const char* tabs[] = {"PROJECT", "SONG", "PATTERN", "INSTR", "MIXER", "LIVE"};
+        const char* tabs[] = {"PROJECT", "SONG", "PATTERN", "INSTR", "MIXER", "JAM"};
         int w = ScreenW / Tabs;
         for (int i = 0; i < Tabs; i++) {
             bool on = TabOrder[i] == tabOf(screen == ScrCopy ? copyReturn : screen);
@@ -3418,7 +3491,7 @@ public:
         case ScrInstrument: drawInstrument(d); if (chooserOpen) drawChooser(d); break;
         case ScrSound: if (presetOpen) drawPresets(d); else if (spec().isSynth()) drawSynth(d); else drawSampleEditor(d); break;
         case ScrMixer: drawMixer(d); break;
-        case ScrLive: drawLive(d); break;
+        case ScrJam: drawJam(d); break;
         case ScrTable: drawTable(d); break;
         case ScrProject: drawProject(d); break;
         case ScrCopy: drawCopy(d); break;
