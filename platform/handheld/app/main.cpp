@@ -88,24 +88,46 @@ std::string noteName(int n) {
 }
 
 // A chord shape in the FX value's three characters: MAJ, MI7, 5+8.
+// The acid effect's three: accent, slide, both.
+std::string acidTag(int value) { return value == AcidAccent ? "ACC" : value == AcidSlide ? "SLD" : "BTH"; }
 std::string chordTag(int value) {
     std::string t = ChordShapes[std::clamp(value, 0, ChordCount - 1)].tag;
     return t + std::string(3 - t.size(), ' ');
 }
 
 const char* effectName(int e) {
-    static const char* names[] = {"NO EFFECT", "PAN", "SAMPLE OFFSET", "CHANCE", "LOW-PASS CUTOFF", "HIGH-PASS CUTOFF", "DELAY SEND", "TIMBRE", "COLOUR / MORPH", "PITCH", "REVERB SEND", "CHORD"};
+    static const char* names[] = {"NO EFFECT", "PAN", "SAMPLE OFFSET", "CHANCE", "LOW-PASS CUTOFF", "HIGH-PASS CUTOFF", "DELAY SEND", "TIMBRE", "COLOUR / MORPH", "PITCH", "REVERB SEND", "CHORD", "ACID: ACCENT / SLIDE"};
     return e >= 0 && e <= LastEffect ? names[e] : "?";
 }
 
-// The synth engines: Braids 0, Plaits 1, Rings 2.
-int engineOf(const std::string& type) { return type == "plaits" ? PlaitsEngine : type == "rings" ? RingsEngine : BraidsEngine; }
-const char* engineType(int engine) { return engine == PlaitsEngine ? "plaits" : engine == RingsEngine ? "rings" : "braids"; }
-const char* engineTitle(int engine) { return engine == PlaitsEngine ? "Plaits" : engine == RingsEngine ? "Rings" : "Braids"; }
-int modelCount(int engine) { return engine == PlaitsEngine ? PlaitsModels : engine == RingsEngine ? RingsModels : SynthModels; }
+// The synth engines: Braids 0, Plaits 1, Rings 2, BSS 3, 03 4.
+int engineOf(const std::string& type) { return std::max(0, synthEngineOf(type)); }
+const char* engineType(int engine) { return synthTypeKey(engine); }
+const char* engineTitle(int engine) { return synthEngineName(engine); }
+int modelCount(int engine) { return engine == PlaitsEngine ? PlaitsModels : engine == RingsEngine ? RingsModels : isBassEngine(engine) ? 1 : SynthModels; }
 const char* modelName(int engine, int model) {
+    if (engine == BssEngine) return "Soft bass";
+    if (engine == AcidEngine) return "Acid bass";
     model = std::clamp(model, 0, modelCount(engine) - 1);
     return engine == PlaitsEngine ? plaitsModelNames[model] : engine == RingsEngine ? ringsModelNames[model] : synthModelNames[model];
+}
+// What each BSS and 03 control does, for the Synth editor's help line.
+const char* bassHelp(int engine, int k) {
+    static const char* bss[] = {
+        "Cutoff - how open the filter is. T on a step moves it.", "Decay - how long the filter and the pluck take to close.",
+        "Resonance - the filter's peak at the cutoff.", "Env amount - how far each note opens the filter. B on a step moves it.",
+        "Sub - the sine an octave below.", "Saw - the bright saw on top.", "Detune - the saws pulled apart for width.",
+        "Glide - how long a slide (A: SLD) takes to reach the new note.", "Attack - how fast the note comes in.",
+        "Sustain - the level held while the note is on.", "Release - how long it fades after the note ends.",
+        "Drive - warm saturation.", "Vel > filter - how much harder notes open the filter.", "Tone - the high end, from dark to bright.",
+        "Swarm - six more detuned saws, spread wide."};
+    static const char* acid[] = {
+        "Wave - saw or square.", "Cutoff - the filter's opening. T on a step moves it.", "Resonance - the squelch.",
+        "Env mod - how far each note opens the filter. B on a step moves it.", "Decay - how long the filter takes to close.",
+        "Accent - how much an accented step (A: ACC) punches.", "Slide time - how long a slide (A: SLD) takes.",
+        "Grit - drive, then overdrive, then a muffler; the level stays level."};
+    if (engine == AcidEngine) return k >= 0 && k < acidControlCount ? acid[k] : "";
+    return k >= 0 && k < bssControlCount ? bss[k] : "";
 }
 std::string upper(std::string s) { for (auto& c : s) c = char(toupper(static_cast<unsigned char>(c))); return s; }
 
@@ -214,7 +236,9 @@ public:
     bool instList = false;   // cursor on the slot list (left) or the settings (right)
 
     // Synth editor (the Sound screen for a Braids, Plaits or Rings instrument)
-    enum SynthField { SPreset, SModel, SHarmonics, STimbre, SColour, SPosition, SAttack, SDecay, SSustain, SRelease };
+    // BSS and 03 controls are SBass + their number; ◀▶ turns their pages.
+    enum SynthField { SPreset, SModel, SHarmonics, STimbre, SColour, SPosition, SAttack, SDecay, SSustain, SRelease, SBass = 100, SBassLast = SBass + BassControlCount };
+    int bassPage = 0;
     int synthRow = 0;
     bool synthHeld = false;   // X started a note that keeps sounding until X again
     int heldTrack = 0, heldNote = 60;
@@ -230,7 +254,7 @@ public:
     int copiedPreset = -1;
 
     // The "what goes here?" menu: A on the instrument list.
-    enum Choice { CEdit, CSample, CPlaits, CBraids, CRings, CEmpty };
+    enum Choice { CEdit, CSample, CPlaits, CBraids, CRings, CBss, CAcid, CEmpty };
     bool chooserOpen = false;
     int chooserItem = 0;
     // While a sample or preset is being chosen from that menu, B returns to it,
@@ -596,9 +620,10 @@ public:
         int step = dx ? dx : -dy;   // +1 / -1 for cycling fields
         switch (f) {
         case IType: {
-            static const char* types[] = {"sample", "braids", "plaits", "rings"};
-            int t = s.type == "braids" ? 1 : s.type == "plaits" ? 2 : s.type == "rings" ? 3 : 0;
-            setType(types[(t + step + 4) % 4]);
+            static const char* types[] = {"sample", "braids", "plaits", "rings", "bss", "acid"};
+            int t = 0;
+            for (int k = 0; k < 6; k++) if (s.type == types[k]) t = k;
+            setType(types[(t + step + 6) % 6]);
             break;
         }
         case ISound:
@@ -688,8 +713,8 @@ public:
         return s.isSynth() || !s.path.empty() || s.demo >= 0;
     }
     std::vector<Choice> choices() const {
-        if (!slotUsed()) return {CSample, CPlaits, CBraids, CRings};
-        return {CEdit, CSample, CPlaits, CBraids, CRings, CEmpty};
+        if (!slotUsed()) return {CSample, CPlaits, CBraids, CRings, CBss, CAcid};
+        return {CEdit, CSample, CPlaits, CBraids, CRings, CBss, CAcid, CEmpty};
     }
     void openChooser() { chooserOpen = true; chooserItem = 0; }
     void chooserButton(Btn b) {
@@ -709,6 +734,8 @@ public:
             case CPlaits: choosePreset(PlaitsEngine); break;
             case CBraids: choosePreset(BraidsEngine); break;
             case CRings: choosePreset(RingsEngine); break;
+            case CBss: choosePreset(BssEngine); break;
+            case CAcid: choosePreset(AcidEngine); break;
             case CEmpty: emptySlot(); say("Instrument " + two(inst + 1) + " is empty"); break;
             }
         }
@@ -760,11 +787,18 @@ public:
     // ---- synth editor ----
     std::vector<SynthField> synthFields() const {
         const int engineKind = project.instruments[size_t(inst)].synth.engine;
+        if (isBassEngine(engineKind)) {
+            const BassPage& pg = bassPages(engineKind)[std::clamp(bassPage, 0, bassPageCount(engineKind) - 1)];
+            std::vector<SynthField> f{SPreset};
+            for (int k = 0; k < pg.count; k++) f.push_back(SynthField(SBass + pg.controls[k]));
+            return f;
+        }
         if (engineKind == RingsEngine) return {SPreset, SModel, SHarmonics, STimbre, SColour, SPosition, SAttack, SDecay, SSustain, SRelease};
         if (engineKind == PlaitsEngine) return {SPreset, SModel, SHarmonics, STimbre, SColour, SAttack, SDecay, SSustain, SRelease};
         return {SPreset, SModel, STimbre, SColour, SAttack, SDecay, SSustain, SRelease};
     }
     static int& synthValue(SynthPatch& p, SynthField f) {
+        if (f >= SBass) return p.bass[size_t(std::clamp(int(f) - SBass, 0, BassControlCount - 1))];
         switch (f) {
         case SHarmonics: return p.harmonics;
         case STimbre: return p.timbre;
@@ -777,7 +811,8 @@ public:
         default: return p.model;
         }
     }
-    static const char* synthLabel(SynthField f, int engineKind) {
+    static std::string synthLabel(SynthField f, int engineKind) {
+        if (f >= SBass) return upper(bassControls(engineKind)[int(f) - SBass].name);
         const bool rings = engineKind == RingsEngine, plaits = engineKind == PlaitsEngine;
         switch (f) {
         case SPreset: return "PRESET";
@@ -795,6 +830,11 @@ public:
     }
     std::string synthHelp(SynthField f) const {
         const SynthPatch& p = project.instruments[size_t(inst)].synth;
+        if (isBassEngine(p.engine)) {
+            if (f >= SBass) return bassHelp(p.engine, int(f) - SBass);
+            if (f == SPreset) return "Built-in sounds from the OCKM " + std::string(p.engine == BssEngine ? "BSS" : "03") + " app. A+\x03\x01 steps through them, A opens the list.";
+            return std::string(p.engine == BssEngine ? "BSS soft bass" : "03 acid bass") + ", one note at a time per track. A on a step: ACC accent, SLD slide, BTH both.";
+        }
         bool plaits = p.engine == PlaitsEngine;
         if (p.engine == RingsEngine && f != SPreset && f < SAttack) {
             const RingsModelInfo& r = ringsModelInfo[std::clamp(p.model, 0, RingsModels - 1)];
@@ -830,6 +870,7 @@ public:
         }
         SynthPatch& p = spec().synth;
         if (f == SModel) p.model = std::clamp(p.model + delta, 0, modelCount(p.engine) - 1);
+        else if (f >= SBass) { const BassControl& c = bassControls(p.engine)[int(f) - SBass]; synthValue(p, f) = std::clamp(synthValue(p, f) + (c.max - c.min <= 1 ? (delta > 0 ? 1 : -1) : delta), c.min, c.max); }
         else synthValue(p, f) = std::clamp(synthValue(p, f) + delta, 0, 100);
         sendSynth(inst);
         if (f == SModel && synthHeld) startHeld();   // a sounding note keeps the model it started with
@@ -957,6 +998,11 @@ public:
         if (dx || dy) {
             if (in.held(A)) editSynth(f, dx ? dx : -dy * 10);
             else if (dy) synthRow = std::clamp(synthRow + dy, 0, int(fields.size()) - 1);
+            else if (isBassEngine(spec().synth.engine)) {   // ◀▶: the next page of controls
+                const int n = bassPageCount(spec().synth.engine);
+                bassPage = (std::clamp(bassPage, 0, n - 1) + dx + n) % n;
+                synthRow = std::min(synthRow, int(synthFields().size()) - 1);
+            }
             return;
         }
         switch (b) {
@@ -2933,7 +2979,7 @@ public:
                     c.instrument >= 0 ? two(c.instrument + 1) : "--",
                     c.note >= 0 ? three(c.velocity) : "---",
                     std::string(1, c.effect ? effectLetter(c.effect) : '-'),
-                    c.effect == Pitch ? signedTwo(c.value - PitchCentre) : c.effect == Chord ? chordTag(c.value) : c.effect ? three(c.value) : "---"};
+                    c.effect == Pitch ? signedTwo(c.value - PitchCentre) : c.effect == Chord ? chordTag(c.value) : c.effect == Acid ? acidTag(c.value) : c.effect ? three(c.value) : "---"};
                 const int offsets[5] = {0, 4, 7, 11, 12};
                 // A slice shows in gold, or red when the sample hasn't got that slice.
                 const ui::Colour noteColour = sliceMissing(c) ? pal::red : c.note >= 0 && sliced(c.instrument) ? pal::gold : pal::text;
@@ -2986,6 +3032,7 @@ public:
             case Field::Value:
                 if (c.effect == Pitch) info = "PITCH " + signedTwo(c.value - PitchCentre) + " SEMITONES \x06 this step only";
                 else if (c.effect == Chord) info = "CHORD " + chordNotes(c) + " \x06 " + ChordShapes[std::clamp(c.value, 0, ChordCount - 1)].name;
+                else if (c.effect == Acid) info = std::string(c.value == AcidAccent ? "ACCENT" : c.value == AcidSlide ? "SLIDE FROM THE NOTE BEFORE" : "ACCENT AND SLIDE") + " \x06 BSS AND 03";
                 else info = std::string(effectName(c.effect)) + (c.effect ? " " + std::to_string(c.value) : " \x06 A+\x03\x01 chooses one");
                 break;
             }
@@ -3000,7 +3047,7 @@ public:
     }
 
     // S sample, # sliced sample (notes choose slices), B Braids, P Plaits, R Rings.
-    static std::string badge(const InstrumentSpec& s) { return s.type == "plaits" ? "P" : s.type == "braids" ? "B" : s.type == "rings" ? "R" : (s.path.empty() && s.demo < 0) ? " " : s.sliceKeys ? "#" : "S"; }
+    static std::string badge(const InstrumentSpec& s) { return s.type == "plaits" ? "P" : s.type == "braids" ? "B" : s.type == "rings" ? "R" : s.type == "bss" ? "b" : s.type == "acid" ? "3" : (s.path.empty() && s.demo < 0) ? " " : s.sliceKeys ? "#" : "S"; }
 
     void drawInstrument(Draw& d) {
         if (browsing) { drawBrowser(d); return; }
@@ -3164,10 +3211,23 @@ public:
         synthRow = std::clamp(synthRow, 0, int(fields.size()) - 1);
         const int labelX = 16, barX = labelX + 11 * CellW, barW = 22 * CellW, valX = barX + barW + 14;
         int y = top + CellH + 16;
+        const bool bass = isBassEngine(p.engine);
         for (size_t i = 0; i < fields.size(); i++) {
             SynthField f = fields[i];
             bool cur = int(i) == synthRow;
             if (f == SAttack) y += 12;
+            if (bass && i == 1) {   // the pages, under the preset: ◀▶ turns them
+                y += 6;
+                int x = labelX;
+                for (int k = 0; k < bassPageCount(p.engine); k++) {
+                    const std::string name = std::string(" ") + bassPages(p.engine)[k].name + " ";
+                    if (k == bassPage) x = d.textOn(x, y, name, pal::bg, pal::gold);
+                    else x = d.textAt(x, y, name, pal::dim);
+                    x += CellW;
+                }
+                d.textAt(x + CellW, y, "\x03\x01 page", pal::faint);
+                y += CellH + 12;
+            }
             if (cur) d.textOn(labelX - 4, y, " " + std::string(synthLabel(f, p.engine)) + " ", pal::bg, pal::amber);
             else d.textAt(labelX, y, synthLabel(f, p.engine), pal::dim);
             if (f == SPreset) {
@@ -3182,6 +3242,17 @@ public:
             } else if (f == SModel) {
                 std::string m = std::to_string(p.model + 1) + " " + plain(modelName(p.engine, p.model));
                 d.textAt(barX, y, fit(m, 34), cur ? pal::text : pal::soft);
+            } else if (f >= SBass && bassControls(p.engine)[int(f) - SBass].options[0]) {   // a switch: its positions
+                const BassControl& c = bassControls(p.engine)[int(f) - SBass];
+                std::string opts = c.options;
+                int x = barX, k = 0;
+                for (size_t at = 0; at <= opts.size(); k++) {
+                    size_t end = opts.find('|', at); if (end == std::string::npos) end = opts.size();
+                    const std::string o = " " + upper(opts.substr(at, end - at)) + " ";
+                    if (k == synthValue(p, f)) x = d.textOn(x, y, o, pal::bg, cur ? pal::amber : pal::blue);
+                    else x = d.textAt(x, y, o, pal::faint);
+                    x += CellW; at = end + 1;
+                }
             } else {
                 int v = synthValue(p, f);
                 d.fill(barX, y + 6, barW, 6, pal::key);
@@ -3387,6 +3458,8 @@ public:
             case CPlaits: label = "Plaits..."; what = "pick a preset"; break;
             case CBraids: label = "Braids..."; what = "pick a preset"; break;
             case CRings: label = "Rings..."; what = "pick a preset"; break;
+            case CBss: label = "BSS..."; what = "soft bass, mono"; break;
+            case CAcid: label = "03..."; what = "acid bass, mono"; break;
             case CEmpty: label = "Empty"; what = "clear this slot"; break;
             }
             d.textAt(x + 20, ry, label, cur ? pal::bg : pal::text);
