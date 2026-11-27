@@ -171,6 +171,13 @@ inline std::string settingsPathFor(const std::string& projectsDir) {
     return projectsDir.empty() ? std::string() : (fs::path(projectsDir).parent_path() / "settings.txt").string();
 }
 // The colour scheme in the settings file (0, AMBER, if there's none).
+// The audio buffer in frames: 512 unless the settings say 256. A bigger buffer rides out the
+// moments the handheld holds TRKR's audio up (3-4 ms), at about 5 ms more delay.
+inline int readBufferSetting(const std::string& file) {
+    std::ifstream in(file);
+    for (std::string line; std::getline(in, line);) if (line == "buffer=256") return 256;
+    return 512;
+}
 inline int readSchemeSetting(const std::string& file) {
     std::ifstream in(file);
     for (std::string line; std::getline(in, line);)
@@ -2583,11 +2590,12 @@ public:
     }
 
     // Master volume sits here until the Project screen has it: ◀▶ changes it by 5%.
-    static constexpr const char* menuItems[] = {"Save", "Open", "Rename", "Export with samples", "New project", "Copy track or pattern", "Master volume", "Colours", "Help: all buttons", "Quit to Knulli"};
-    enum MenuEntry { MSave, MOpen, MRename, MExport, MNew, MCopy, MVolume, MColours, MHelp, MQuit, MenuItems };
+    static constexpr const char* menuItems[] = {"Save", "Open", "Rename", "Export with samples", "New project", "Copy track or pattern", "Master volume", "Colours", "Audio buffer", "Help: all buttons", "Quit to Knulli"};
+    enum MenuEntry { MSave, MOpen, MRename, MExport, MNew, MCopy, MVolume, MColours, MBuffer, MHelp, MQuit, MenuItems };
     // App settings, for every project: settings.txt beside the app (the projects folder's
     // parent), so an update that copies the app over leaves it alone. One "key=value" a line.
     int scheme = 0;
+    int bufferSetting = 512;   // frames, from the next start (latencyFrames is what's open now)
     std::string settingsPath() const { return settingsPathFor(projectsDir); }
     void loadSettings() {
         std::ifstream in(settingsPath());
@@ -2597,12 +2605,13 @@ public:
             const std::string v = line.substr(eq + 1);
             for (int i = 0; i < SchemeCount; i++) if (v == Schemes[i].name) scheme = i;
         }
+        bufferSetting = readBufferSetting(settingsPath());
         useScheme(scheme);
     }
     void saveSettings() {
         if (settingsPath().empty()) return;
         std::ofstream out(settingsPath(), std::ios::trunc);
-        out << "colours=" << Schemes[scheme].name << "\n";
+        out << "colours=" << Schemes[scheme].name << "\n" << "buffer=" << bufferSetting << "\n";
     }
     void menuButton(Btn b) {
         if (b == Up) menuItem = (menuItem + MenuItems - 1) % MenuItems;
@@ -2612,11 +2621,17 @@ public:
             scheme = (scheme + (b == Right ? 1 : -1) + SchemeCount) % SchemeCount;
             useScheme(scheme); saveSettings();
         }
+        else if ((b == Left || b == Right) && menuItem == MBuffer) {
+            bufferSetting = bufferSetting == 256 ? 512 : 256;
+            saveSettings();
+            say(bufferSetting == latencyFrames ? "Audio buffer " + std::to_string(bufferSetting) + " frames, as now"
+                                               : "Audio buffer " + std::to_string(bufferSetting) + " frames from the next start");
+        }
         else if ((b == Left || b == Right) && menuItem == MVolume) {
             project.volume = std::clamp(project.volume + (b == Right ? 5 : -5), 0, 100);
             engine->push({Command::Volume, project.volume});
         } else if (b == A) {
-            if (menuItem == MVolume || menuItem == MColours) return;   // these change with ◀▶; A leaves the menu open
+            if (menuItem == MVolume || menuItem == MColours || menuItem == MBuffer) return;   // these change with ◀▶; A leaves the menu open
             menuOpen = false;
             if (menuItem == MCopy) openCopy(currentCopyPattern());
             else if (menuItem == MSave) saveProject();
@@ -3575,14 +3590,16 @@ public:
         drawOverlayBox(d, 150, 40, 340, 410);
         d.textAt(170, 52, fit(name, 24), pal::dim);
         for (int i = 0; i < MenuItems; i++) {
-            int y = 84 + i * 32;
+            int y = 84 + i * 30;
             if (i == menuItem) d.fill(160, y - 4, 320, 26, pal::amber);
             std::string label = menuItems[i];
             if (i == MVolume) label = "Master volume  \x03 " + std::to_string(project.volume) + "% \x01";
             if (i == MColours) label = "Colours        \x03 " + std::string(Schemes[scheme].name) + " \x01";
+            if (i == MBuffer) label = "Audio buffer   \x03 " + std::to_string(bufferSetting) + " \x01" + (bufferSetting != latencyFrames ? " *" : "");
             d.textAt(176, y, label, i == menuItem ? pal::bg : pal::text);
         }
-        d.textAt(170, 422, menuItem == MVolume || menuItem == MColours ? "\x03\x01 change \x06 B close" : "A choose \x06 B close", pal::faint);
+        d.textAt(170, 422, menuItem == MBuffer ? std::string(bufferSetting != latencyFrames ? "* from the next start" : bufferSetting == 256 ? "5 ms delay, may click" : "11 ms delay, steadier")
+                           : menuItem == MVolume || menuItem == MColours ? "\x03\x01 change \x06 B close" : "A choose \x06 B close", pal::faint);
     }
 
     void draw(Draw& d) {
@@ -3796,7 +3813,7 @@ int main(int argc, char** argv) {
 
     Audio audio;
     SDL_AudioSpec want{}, have{};
-    want.freq = int(Rate); want.format = AUDIO_F32SYS; want.channels = 2; want.samples = 256;
+    want.freq = int(Rate); want.format = AUDIO_F32SYS; want.channels = 2; want.samples = Uint16(readBufferSetting(settingsFile));
     want.callback = audioCallback; want.userdata = &audio;
     SDL_AudioDeviceID device = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);   // starts paused: nothing plays until the engine is in
     if (!device && getenv("AUDIODEV")) { printf("Output %s could not be opened; trying the default.\n", getenv("AUDIODEV")); unsetenv("AUDIODEV"); device = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0); }

@@ -258,6 +258,10 @@ The handheld's **MIXER** has the shared effects as two return strips between the
 
 **MENU → Colours** changes the colour scheme with ◀▶, straight away, for every project: AMBER (the original), ICE, MOSS, ROSE, PAPER (light), CONTRAST (black, white and yellow), SUNSET, OCEAN, ACID, POCKET, COBALT, MONO, LAVA, SAKURA (light), TEAL NIGHT and NEON. It's an app setting, kept in `settings.txt` beside the app (one `key=value` a line, such as `colours=OCEAN`), so copying a new build over leaves it alone. The Mac follows the system's dark appearance.
 
+### Audio buffer on the handheld
+
+**MENU → Audio buffer** is 512 frames (about 11 ms) or 256 (about 5 ms), chosen with ◀▶ and kept in `settings.txt` (`buffer=512`). It takes effect the next time TRKR starts; a * shows a change is waiting. 512 is the default: the handheld sometimes holds TRKR's audio up for 3 to 4 ms, which at 256 can make a busy jam click. 256 answers the buttons a little quicker when you play live. The log's start says which is open.
+
 ### Starting up on the handheld
 
 TRKR shows its loading screen straight away and loads the project behind it. The step row fills as loading gets through each stage. The line underneath is workshop nonsense. Any button skips the last moment of it. A project's samples are looked for at the path saved in the project, then beside the project, and only then in the samples folder, where the search stops as soon as the file turns up. Each stage's time goes to `ockmtrkr/log.txt`, in lines starting `Start-up:`.
