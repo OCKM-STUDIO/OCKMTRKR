@@ -9,7 +9,7 @@
 
 namespace tracker {
 
-// The Copy page: one track (all its note columns, all 32 stored rows) or a
+// The Copy page: one track (all its note columns, all 64 stored rows) or a
 // whole pattern (every track and its length), from one place to another.
 constexpr int AllTracks = -1;
 struct TrackCopy { int fromPattern = 0, fromTrack = AllTracks, toPattern = 0, toTrack = AllTracks; };

@@ -15,7 +15,9 @@
 #include <memory>
 
 namespace tracker {
-constexpr int Tracks=16, Instruments=48, Rows=32, Voices=64, NoteColumns=4, MaxPatterns=32, MaxSong=128;
+// Rows: steps a pattern can hold (64, four bars). Projects before version 19 stored 32 (LegacyRows).
+constexpr int LegacyRows=32, DefaultPatternLength=32;
+constexpr int Tracks=16, Instruments=48, Rows=64, Voices=64, NoteColumns=4, MaxPatterns=32, MaxSong=128;
 constexpr double Rate=48000;
 constexpr int MaxTrackLevel=400;
 enum Effect { NoEffect, Pan, Offset, Chance, LowPass, HighPass, DelaySend, Timbre, Colour, Pitch, ReverbSend, Chord };
@@ -233,8 +235,8 @@ public:
     float masterVolume() const {return volume;}
     float instrumentGain(int i) const {return i>=0&&i<Instruments?levelGains[size_t(i)]:1.f;}
     // Call only with audio stopped. Drain queued controls before replacing the bank.
-    void installPatterns(const std::vector<PatternData>& bank,const std::vector<int>& lengths={}){float scratch[2];render(scratch,0);playing=false;resetVoices();for(int i=0;i<MaxPatterns;i++){patterns[i]=i<int(bank.size())?bank[i]:PatternData{};patternLengths[i]=i<int(lengths.size())?std::clamp(lengths[i],1,Rows):Rows;}advancePattern=false;}
-    Engine(){patternLengths.fill(Rows);mixGain.fill(1);mixLeft.fill(1);mixRight.fill(1);for(auto& meter:trackPeaks)meter.store(0);for(int i=0;i<Instruments;i++)updateEnvelopeRates(i);coefficients.fill(filterCoefficient(70));delay.configure(delaySettings,120);delay.clear();}
+    void installPatterns(const std::vector<PatternData>& bank,const std::vector<int>& lengths={}){float scratch[2];render(scratch,0);playing=false;resetVoices();for(int i=0;i<MaxPatterns;i++){patterns[i]=i<int(bank.size())?bank[i]:PatternData{};patternLengths[i]=i<int(lengths.size())?std::clamp(lengths[i],1,Rows):DefaultPatternLength;}advancePattern=false;}
+    Engine(){patternLengths.fill(DefaultPatternLength);mixGain.fill(1);mixLeft.fill(1);mixRight.fill(1);for(auto& meter:trackPeaks)meter.store(0);for(int i=0;i<Instruments;i++)updateEnvelopeRates(i);coefficients.fill(filterCoefficient(70));delay.configure(delaySettings,120);delay.clear();}
     // Sample replacement is only allowed while the AudioUnit is stopped.
     std::array<Sample,Instruments> samples;
     // Set before audio starts. The default is no budget (64 voices of anything).

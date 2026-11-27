@@ -61,9 +61,9 @@ int main() {
     Block b = copyBlock(pat, ql, {3, 0, 1, 0});                 // reversed corners
     assert(b.rows.size() == 4 && b.rows[0].size() == 2 && b.rows[3][1].note == 52);
     int changes = 0;
-    pasteBlock(pat, ql, 30, 15, b, Rows, [&](int, int) { changes++; });
+    pasteBlock(pat, ql, Rows - 2, 15, b, Rows, [&](int, int) { changes++; });
     assert(changes == 2);                                        // 2 rows left, 1 lane left
-    assert(cellAt(pat, 30, ql[15]).note == 48 && cellAt(pat, 31, ql[15]).note == 49);
+    assert(cellAt(pat, Rows - 2, ql[15]).note == 48 && cellAt(pat, Rows - 1, ql[15]).note == 49);
     changes = 0;
     pasteBlock(pat, ql, 8, 4, b, 10, [&](int, int) { changes++; });
     assert(changes == 4 && cellAt(pat, 9, ql[5]).note == 50);    // stops at the pattern's length of 10

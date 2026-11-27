@@ -165,7 +165,7 @@ inline Command editCommand(int pattern, int row, const Lane& l, const Cell& c) {
     return cmd;
 }
 
-// A new project, matching the Mac's New: one empty 32-row pattern, 120 BPM,
+// A new project, matching the Mac's New: one empty 32-step pattern (64 stored), 120 BPM,
 // volume 70, straight swing, default mixer and effects, the four demo sounds
 // in instruments 01-04 and one note column per track.
 inline Project newProject() {
@@ -176,7 +176,7 @@ inline Project newProject() {
     for (int i = 0; i < Instruments; i++) p.instruments[size_t(i)] = InstrumentSpec{};
     for (int d = 0; d < 4; d++) { p.instruments[size_t(d)].demo = d; p.instruments[size_t(d)].oneShot = d == 1 || d == 2; }
     p.patterns.assign(1, PatternData{});
-    p.patternLengths.assign(1, Rows);
+    p.patternLengths.assign(1, p.newPatternLength);
     p.columns.fill(1);
     p.song = {0};
     return p;

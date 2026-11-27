@@ -275,7 +275,7 @@ public:
     bool aOnSong = false;   // A went down on the Song screen: letting go without a direction opens the pattern
 
     // Project screen: tempo, swing, master and the shared delay.
-    enum ProjectRow { PTempo, PSwing, PMaster, PDelayTime, PFeedback, PReturn, PReverbSize, PReverbTone, PReverbLevel, ProjectRows };
+    enum ProjectRow { PTempo, PSwing, PMaster, PNewLength, PDelayTime, PFeedback, PReturn, PReverbSize, PReverbTone, PReverbLevel, ProjectRows };
     int projectRow = 0;
 
     // Mixer: strips 0-15 are the tracks, 16 the master. Meters fall back slowly, as meters do.
@@ -474,8 +474,8 @@ public:
         if (next >= int(project.patterns.size())) {
             if (int(project.patterns.size()) >= MaxPatterns) { say("32 patterns is the most"); return; }
             project.patterns.push_back(PatternData{});
-            project.patternLengths.push_back(Rows);
-            engine->push({Command::PatternLength, next, Rows});
+            project.patternLengths.push_back(project.newPatternLength);
+            engine->push({Command::PatternLength, next, project.newPatternLength});
             say("New pattern " + two(next + 1));
         }
         pat = next;
@@ -1260,9 +1260,9 @@ public:
         if (int(project.patterns.size()) >= MaxPatterns) { say("32 patterns is the most"); return -1; }
         const int n = int(project.patterns.size());
         project.patterns.push_back(from >= 0 ? project.patterns[size_t(from)] : PatternData{});
-        project.patternLengths.push_back(from >= 0 ? project.patternLengths[size_t(from)] : Rows);
+        project.patternLengths.push_back(from >= 0 ? project.patternLengths[size_t(from)] : project.newPatternLength);
         if (from >= 0) engine->push({Command::CopyPattern, from, n});
-        else engine->push({Command::PatternLength, n, Rows});
+        else engine->push({Command::PatternLength, n, project.newPatternLength});
         return n;
     }
     // Which tracks of pattern p have any notes (for the song list's little map).
@@ -1525,6 +1525,16 @@ public:
         case PTempo: project.bpm = std::clamp(project.bpm + step, 40, 240); engine->push({Command::Tempo, project.bpm}); break;   // synced samples follow
         case PSwing: project.swing = std::clamp(project.swing + (dx ? dx : -dy * 5), 50, 75); engine->push({Command::Swing, project.swing}); break;
         case PMaster: project.volume = std::clamp(project.volume + (dx ? dx : -dy * 5), 0, 100); engine->push({Command::Volume, project.volume}); break;
+        case PNewLength: {   // A+◀▶ by a step; A+▲▼ jumps between the usual lengths
+            int& n = project.newPatternLength;
+            if (dx) n = std::clamp(n + dx, 1, Rows);
+            else {
+                static const int usual[] = {8, 16, 32, 48, 64};
+                if (dy < 0) { for (int u : usual) if (u > n) { n = u; break; } }
+                else { for (int i = 4; i >= 0; i--) if (usual[i] < n) { n = usual[i]; break; } }
+            }
+            break;
+        }
         case PDelayTime: dl.division = std::clamp(dl.division + (dx ? dx : -dy), 0, 4); break;
         case PFeedback: dl.feedback = std::clamp(dl.feedback + (dx ? dx : -dy * 5), 0, 85); break;
         case PReturn: dl.mix = std::clamp(dl.mix + (dx ? dx : -dy * 5), 0, 100); break;
@@ -1548,6 +1558,8 @@ public:
             switch (ProjectRow(r)) {
             case PTempo: label = "TEMPO"; value = std::to_string(project.bpm) + " BPM"; help = "A+\x03\x01 by 1, A+\x04\x05 by 10 \x06 synced loops follow"; break;
             case PSwing: label = "SWING"; value = project.swing == 50 ? std::string("STRAIGHT") : std::to_string(project.swing) + "%"; help = "Delays every other step: 50 straight, 66 a triplet feel"; break;
+            case PNewLength: label = "NEW PATTERNS"; value = std::to_string(project.newPatternLength) + " STEPS" + (project.newPatternLength % 16 == 0 ? " \x06 " + std::to_string(project.newPatternLength / 16) + (project.newPatternLength == 16 ? " BAR" : " BARS") : std::string());
+                help = "Where new patterns start \x06 A+\x04\x05 8, 16, 32, 48, 64"; break;
             case PMaster: label = "MASTER"; value = std::to_string(project.volume) + "%"; help = "The whole mix \x06 A+\x04\x05 by 5"; break;
             case PDelayTime: label = "DELAY TIME"; value = divisions[std::clamp(project.delay.division, 0, 4)]; help = "Echo spacing, in time with the tempo"; break;
             case PFeedback: label = "FEEDBACK"; value = std::to_string(project.delay.feedback) + "%"; help = "How many echoes: more feedback, more repeats"; break;
@@ -1561,7 +1573,7 @@ public:
             if (r == PReverbSize) { y += 6; d.textAt(16, y, "SHARED REVERB", pal::faint); y += CellH + 2; }
             const bool cur = r == projectRow;
             if (cur) d.textOn(12, y, " " + label + " ", pal::bg, pal::amber); else d.textAt(16, y, label, pal::dim);
-            d.textAt(16 + 13 * CellW, y, value, cur ? pal::text : pal::soft);
+            d.textAt(16 + 15 * CellW, y, value, cur ? pal::text : pal::soft);
             if (cur) helpText = help;
             y += CellH + 4;
         }

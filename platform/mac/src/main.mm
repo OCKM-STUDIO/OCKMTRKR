@@ -91,7 +91,8 @@ static bool testMode=false;
     int selectedPattern,selectedNoteColumn;
     NSMutableArray<NSNumber*>* songOrder;NSPopUpButton* patternMenu;NSPopUpButton* patternLengthMenu;
     NSScrollView* gridScroll;PatternGrid* grid;
-    EffectsWindow* songWindow;NSTableView* songTable;NSPopUpButton* songPatternMenu;NSTextField* songStatus;
+    EffectsWindow* songWindow;NSTableView* songTable;NSPopUpButton* songPatternMenu;NSTextField* songStatus;NSPopUpButton* newLengthMenu;
+    int newPatternLength;   // the length new patterns start at (project format 19)
     bool songPlayback,bankHidden;
     int selectedTrack,selectedRow,selectedInstrument,trackPage,octave; bool armed;
     int selectedField,entrySpacing,anchorRow,anchorColumn;
@@ -185,7 +186,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
 -(void)message:(NSString*)message{statusLabel.stringValue=message;}
 -(id)initWithFrame:(NSRect)frame {
     if(!(self=[super initWithFrame:frame]))return nil;
-    entrySpacing=1;anchorRow=-1;anchorColumn=-1;columnCounts.fill(1);patterns.resize(1);patternLengths.push_back(Rows);songOrder=[NSMutableArray arrayWithObject:@0];
+    entrySpacing=1;anchorRow=-1;anchorColumn=-1;columnCounts.fill(1);newPatternLength=DefaultPatternLength;patterns.resize(1);patternLengths.push_back(DefaultPatternLength);songOrder=[NSMutableArray arrayWithObject:@0];
     synthPreferences=testMode?nil:NSUserDefaults.standardUserDefaults;[self loadSynthFavourites];[self loadSynthPresets];
     patternUndo=[NSUndoManager new];patternUndo.levelsOfUndo=128;
     NSURL* support=[NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
@@ -415,7 +416,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     NSMutableArray* counts=[NSMutableArray array];for(int count:columnCounts)[counts addObject:@(count)];
     NSMutableArray* mix=[NSMutableArray array];for(auto m:trackMix)[mix addObject:@{@"level":@(m.level),@"pan":@(m.pan),@"mute":@(m.mute),@"solo":@(m.solo)}];
     NSMutableArray* lengths=[NSMutableArray array];for(int length:patternLengths)[lengths addObject:@(length)];
-    return @{@"version":@18,@"reverb":@{@"size":@(reverbSettings.size),@"tone":@(reverbSettings.tone),@"mix":@(reverbSettings.mix)},@"patternLengths":lengths,@"mixer":mix,@"swing":@(swingControl.integerValue),@"delay":@{@"division":@(delaySettings.division),@"feedback":@(delaySettings.feedback),@"mix":@(delaySettings.mix)},@"bpm":@(tempo.integerValue),@"volume":@(volume.integerValue),@"instruments":instruments,@"patterns":bank,@"columns":counts,@"song":songOrder};
+    return @{@"version":@19,@"newPatternLength":@(newPatternLength),@"reverb":@{@"size":@(reverbSettings.size),@"tone":@(reverbSettings.tone),@"mix":@(reverbSettings.mix)},@"patternLengths":lengths,@"mixer":mix,@"swing":@(swingControl.integerValue),@"delay":@{@"division":@(delaySettings.division),@"feedback":@(delaySettings.feedback),@"mix":@(delaySettings.mix)},@"bpm":@(tempo.integerValue),@"volume":@(volume.integerValue),@"instruments":instruments,@"patterns":bank,@"columns":counts,@"song":songOrder};
 }
 -(void)markChanged {changed=YES;recoveryPending=YES;self.window.documentEdited=YES;}
 -(BOOL)write:(NSDictionary*)p to:(NSURL*)url {
@@ -490,6 +491,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     for(int t=0;t<Tracks;t++){id m=p[@"mixer"][t];trackMix[t]={[m[@"level"]intValue],[m[@"pan"]intValue],[m[@"mute"]boolValue],[m[@"solo"]boolValue]};[self sendTrackMix:t];}
     id d=p[@"delay"];delaySettings={[d[@"division"]intValue],[d[@"feedback"]intValue],[d[@"mix"]intValue]};[self sendDelayEffects];
     id rv=p[@"reverb"];reverbSettings={[rv[@"size"]intValue],[rv[@"tone"]intValue],[rv[@"mix"]intValue]};[self sendReverbEffects];
+    newPatternLength=[p[@"newPatternLength"]intValue];
     patterns.clear();for(id pattern in p[@"patterns"])patterns.push_back(patternFromDictionary(pattern));patternLengths.clear();for(NSNumber* length in p[@"patternLengths"])patternLengths.push_back(length.intValue);selectedPattern=0;selectedNoteColumn=0;cells=patterns[0];
     for(int t=0;t<Tracks;t++)columnCounts[t]=[p[@"columns"][t]intValue];songOrder=[p[@"song"]mutableCopy];engine.installPatterns(patterns,patternLengths);[self sendSong];
     swingControl.integerValue=[p[@"swing"]intValue];[self swingChanged:nil];

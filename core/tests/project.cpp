@@ -255,5 +255,18 @@ int main() {
         fs::remove_all(root);
         printf("PASS: export copies samples beside the project, and it opens from there\n");
     }
+    {   // Version 19: 64 stored rows and the new-pattern length. Older projects keep their 32 rows, the rest empty.
+        std::string why;Project old;assert(parseProject(readText("tests/fixtures/demo-v18.trkr"), old, why));
+        assert(old.newPatternLength == DefaultPatternLength);
+        for (const auto& pat : old.patterns) for (int r = LegacyRows; r < Rows; r++) for (const auto& t : pat[size_t(r)]) for (const auto& c : t) assert(c.note == -1 && c.effect == 0);
+        for (int l : old.patternLengths) assert(l <= LegacyRows);
+        Project q = old;q.newPatternLength = 16;q.patternLengths[0] = 64;q.patterns[0][63][0][0] = {67, 100, 0, NoEffect, 0};
+        Project back;assert(parseProject(writeProject(q), back, why));
+        assert(back.version == 19 && back.newPatternLength == 16 && back.patternLengths[0] == 64 && back.patterns[0][63][0][0].note == 67);
+        assert(writeProject(back) == writeProject(q));
+        std::string text = writeProject(q);const auto at = text.find("\"newPatternLength\": 16");assert(at != std::string::npos);
+        text.replace(at, 22, "\"newPatternLength\": 65");assert(!parseProject(text, back, why));
+        printf("PASS: version 19: 64 rows, the new-pattern length, older projects padded\n");
+    }
     return 0;
 }

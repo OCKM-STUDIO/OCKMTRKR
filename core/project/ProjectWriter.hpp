@@ -1,5 +1,5 @@
 #pragma once
-// Writes a Project as a .trkr file (version 18), the same keys and shapes the Mac writes,
+// Writes a Project as a .trkr file (version 19), the same keys and shapes the Mac writes,
 // so the Mac opens what the handheld saves and the handheld reads it back unchanged.
 #include <cmath>
 #include <cstdio>
@@ -37,7 +37,7 @@ inline std::string number(double v) {
 inline std::string writeProject(const Project& p) {
     using namespace project_writer;
     std::ostringstream o;
-    o << "{\n \"version\": 18,\n \"bpm\": " << p.bpm << ",\n \"volume\": " << p.volume << ",\n \"swing\": " << p.swing << ",\n";
+    o << "{\n \"version\": 19,\n \"bpm\": " << p.bpm << ",\n \"volume\": " << p.volume << ",\n \"swing\": " << p.swing << ",\n \"newPatternLength\": " << p.newPatternLength << ",\n";
     o << " \"delay\": {\"division\": " << p.delay.division << ", \"feedback\": " << p.delay.feedback << ", \"mix\": " << p.delay.mix << "},\n";
     o << " \"reverb\": {\"size\": " << p.reverb.size << ", \"tone\": " << p.reverb.tone << ", \"mix\": " << p.reverb.mix << "},\n";
     o << " \"mixer\": [";

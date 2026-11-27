@@ -5,9 +5,11 @@
 #include <sstream>
 #include <cassert>
 
-static NSArray* legacyRows(NSDictionary* p){NSMutableArray* rows=[NSMutableArray array];for(NSArray* row in p[@"patterns"][0]){NSMutableArray* tracks=[NSMutableArray array];for(NSArray* columns in row)[tracks addObject:columns[0]];[rows addObject:tracks];}return rows;}
+static NSArray* legacyRows(NSDictionary* p){NSMutableArray* rows=[NSMutableArray array];for(NSArray* row in [p[@"patterns"][0] subarrayWithRange:NSMakeRange(0,LegacyRows)]){NSMutableArray* tracks=[NSMutableArray array];for(NSArray* columns in row)[tracks addObject:columns[0]];[rows addObject:tracks];}return rows;}
 static NSMutableDictionary* legacyProject(NSDictionary* p,int version){NSMutableDictionary* old=[p mutableCopy];old[@"version"]=@(version);old[@"rows"]=legacyRows(p);[old removeObjectsForKeys:@[@"patterns",@"columns",@"song"]];return old;}
 static NSMutableDictionary* deepMutable(NSDictionary* d){return [NSPropertyListSerialization propertyListWithData:[NSPropertyListSerialization dataWithPropertyList:d format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil] options:NSPropertyListMutableContainers format:nil error:nil];}
+// Projects before version 19 stored 32 rows a pattern and no new-pattern length.
+static void olderShape(NSMutableDictionary* d){NSMutableArray* bank=[NSMutableArray array];for(NSArray* pattern in d[@"patterns"])[bank addObject:[pattern count]>LegacyRows?[pattern subarrayWithRange:NSMakeRange(0,LegacyRows)]:pattern];if(d[@"patterns"])d[@"patterns"]=bank;[d removeObjectForKey:@"newPatternLength"];}
 int main(){@autoreleasepool {
     [NSApplication sharedApplication];testMode=true;
     NSURL* dir=[[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:[@"TrackerMac-tests-" stringByAppendingString:NSUUID.UUID.UUIDString] isDirectory:YES];
@@ -47,9 +49,9 @@ int main(){@autoreleasepool {
     NSDictionary* withOff=[b project];assert([a restoreProject:withOff]);assert(a->cells[31][15][0].note==-2);assert(a->engine.samples[47].pcm.empty());
     // Migrate a genuine v1-shaped project and keep its four instruments/notes unchanged.
     NSMutableArray* oldTracks=[NSMutableArray array];for(int i=0;i<4;i++){NSMutableDictionary* old=[expected[@"instruments"][i]mutableCopy];[old removeObjectForKey:@"demo"];[oldTracks addObject:old];}
-    NSMutableArray* oldRows=[NSMutableArray array];for(int r=0;r<Rows;r++){NSMutableArray* row=[NSMutableArray array];for(int t=0;t<4;t++){id cell=legacyRows(expected)[r][t];[row addObject:@[cell[0],cell[1]]];}[oldRows addObject:row];}
+    NSMutableArray* oldRows=[NSMutableArray array];for(int r=0;r<LegacyRows;r++){NSMutableArray* row=[NSMutableArray array];for(int t=0;t<4;t++){id cell=legacyRows(expected)[r][t];[row addObject:@[cell[0],cell[1]]];}[oldRows addObject:row];}
     NSDictionary* v1=@{@"version":@1,@"tracks":oldTracks,@"rows":oldRows,@"bpm":@137,@"volume":@31};
-    assert([b restoreProject:v1]);for(int r=0;r<Rows;r++)for(int t=0;t<Tracks;t++){if(t<4){assert(b->cells[r][t][0].note==[oldRows[r][t][0]intValue]);assert(b->cells[r][t][0].instrument==(b->cells[r][t][0].note>=0?t:-1));}else assert(b->cells[r][t][0].note==-1);}
+    assert([b restoreProject:v1]);for(int r=0;r<LegacyRows;r++)for(int t=0;t<Tracks;t++){if(t<4){assert(b->cells[r][t][0].note==[oldRows[r][t][0]intValue]);assert(b->cells[r][t][0].instrument==(b->cells[r][t][0].note>=0?t:-1));}else assert(b->cells[r][t][0].note==-1);}
     assert(b->engine.samples[0].pcm==sample.pcm);assert(b->engine.samples[4].pcm.empty());
     b->recoveryURL=[dir URLByAppendingPathComponent:@"Legacy.trackermac"];assert([b write:v1 to:b->recoveryURL]);[b restoreSession];assert(!b->recoveryBlocked);BOOL backup=NO;for(NSString* file in [NSFileManager.defaultManager contentsOfDirectoryAtPath:dir.path error:nil])if([file hasPrefix:@"Recovery-v1-"])backup=YES;assert(backup);
     // Reject out-of-range instrument references without changing the loaded project.
@@ -94,26 +96,26 @@ int main(){@autoreleasepool {
     // Nondestructive sample edits survive project/recovery round trips and never write the WAV.
     NSData* fileBefore=[NSData dataWithContentsOfURL:wav];assert([b loadLibraryURL:wav instrument:0]);auto raw=b->engine.samples[0].pcm;
     uint64_t revision=b->sampleGenerations[0];SampleEdit edit{128,1024,64,96,true,true};edit.chops={256,512,768};assert([b applySampleEdit:edit slot:0 generation:revision]);assert(b->engine.samples[0].edit==edit&&b->engine.samples[0].slices.size()==4&&b->engine.samples[0].pcm.size()==(1024-128)*2&&*b->engine.samples[0].original==raw);
-    NSDictionary* edited=[b project];assert([edited[@"version"]intValue]==18);assert([a restoreProject:edited]);assert([[a project]isEqual:edited]);assert(a->engine.samples[0].pcm==b->engine.samples[0].pcm&&a->engine.samples[0].slices.size()==4);assert([[NSData dataWithContentsOfURL:wav]isEqual:fileBefore]);
+    NSDictionary* edited=[b project];assert([edited[@"version"]intValue]==19);assert([a restoreProject:edited]);assert([[a project]isEqual:edited]);assert(a->engine.samples[0].pcm==b->engine.samples[0].pcm&&a->engine.samples[0].slices.size()==4);assert([[NSData dataWithContentsOfURL:wav]isEqual:fileBefore]);
     assert(![b applySampleEdit:SampleEdit{} slot:0 generation:revision]); // stale editor cannot overwrite a replaced instrument
     assert([a applySampleEdit:SampleEdit{} slot:0 generation:a->sampleGenerations[0]]);assert(a->engine.samples[0].pcm==raw);
     assert([a restoreProject:edited]);NSDictionary* safe=[a project];
     for(id badEdit in @[@{},@{@"start":@0,@"end":@999999,@"fadeIn":@0,@"fadeOut":@0,@"reverse":@NO,@"normalize":@NO},@{@"start":@0,@"end":@1024,@"fadeIn":@1024,@"fadeOut":@0,@"reverse":@NO,@"normalize":@NO},@{@"start":@0,@"end":@1024,@"fadeIn":@0,@"fadeOut":@0,@"reverse":@2,@"normalize":@NO}]){
         NSMutableDictionary* broken=[edited mutableCopy];NSMutableArray* bank=[edited[@"instruments"]mutableCopy];NSMutableDictionary* inst=[bank[0]mutableCopy];inst[@"sampleEdit"]=badEdit;bank[0]=inst;broken[@"instruments"]=bank;assert(![a restoreProject:broken]);assert([[a project]isEqual:safe]);
     }
-    NSMutableDictionary* v8=[edited mutableCopy];v8[@"version"]=@8;assert([a restoreProject:v8]);assert(a->engine.samples[0].edit==SampleEdit{}&&a->engine.samples[0].pcm==raw); // v8 ignores unrecognized edit metadata
-    NSMutableDictionary* v10=[edited mutableCopy];v10[@"version"]=@10;assert([a restoreProject:v10]);assert(a->engine.samples[0].edit.start==128&&a->engine.samples[0].edit.chops.empty()&&a->engine.samples[0].slices.empty()); // v10 keeps the trim and drops chop markers
-    NSMutableDictionary* badSlice=[edited mutableCopy];NSMutableArray* slicePatterns=[edited[@"patterns"]mutableCopy];NSMutableArray* sliceRows=[slicePatterns[0]mutableCopy];NSMutableArray* sliceRow=[sliceRows[0]mutableCopy];NSMutableArray* sliceTracks=[sliceRow[0]mutableCopy];sliceTracks[0]=@[@60,@100,@0,@9,@1];sliceRow[0]=sliceTracks;sliceRows[0]=sliceRow;slicePatterns[0]=sliceRows;badSlice[@"patterns"]=slicePatterns;badSlice[@"version"]=@10;assert(![a restoreProject:badSlice]);
+    NSMutableDictionary* v8=[edited mutableCopy];v8[@"version"]=@8;olderShape(v8);assert([a restoreProject:v8]);assert(a->engine.samples[0].edit==SampleEdit{}&&a->engine.samples[0].pcm==raw); // v8 ignores unrecognized edit metadata
+    NSMutableDictionary* v10=[edited mutableCopy];v10[@"version"]=@10;olderShape(v10);assert([a restoreProject:v10]);assert(a->engine.samples[0].edit.start==128&&a->engine.samples[0].edit.chops.empty()&&a->engine.samples[0].slices.empty()); // v10 keeps the trim and drops chop markers
+    NSMutableDictionary* badSlice=[edited mutableCopy];NSMutableArray* slicePatterns=[edited[@"patterns"]mutableCopy];NSMutableArray* sliceRows=[slicePatterns[0]mutableCopy];NSMutableArray* sliceRow=[sliceRows[0]mutableCopy];NSMutableArray* sliceTracks=[sliceRow[0]mutableCopy];sliceTracks[0]=@[@60,@100,@0,@9,@1];sliceRow[0]=sliceTracks;sliceRows[0]=sliceRow;slicePatterns[0]=sliceRows;badSlice[@"patterns"]=slicePatterns;badSlice[@"version"]=@10;olderShape(badSlice);assert(![a restoreProject:badSlice]);
     assert([a restoreProject:edited]);assert([a loadLibraryURL:wav instrument:0]);assert(a->engine.samples[0].edit==SampleEdit{}&&!a->engine.samples[0].original);assert([[NSData dataWithContentsOfURL:wav]isEqual:fileBefore]);
     b->recoveryURL=[dir URLByAppendingPathComponent:@"Edited.trackermac"];assert([b writeRecovery]);c->recoveryURL=b->recoveryURL;c->recoveryBlocked=NO;[c restoreSession];assert(c->engine.samples[0].edit==edit&&c->engine.samples[0].pcm==b->engine.samples[0].pcm);
-    NSMutableDictionary* v11=[edited mutableCopy];v11[@"version"]=@11;assert([a restoreProject:v11]);assert([[a project][@"version"] intValue]==18);assert(a->engine.samples[0].pcm==b->engine.samples[0].pcm&&a->engine.samples[0].edit.chops.size()==3);
+    NSMutableDictionary* v11=[edited mutableCopy];v11[@"version"]=@11;olderShape(v11);assert([a restoreProject:v11]);assert([[a project][@"version"] intValue]==19);assert(a->engine.samples[0].pcm==b->engine.samples[0].pcm&&a->engine.samples[0].edit.chops.size()==3);
     // Version 14: slices on keys, tune and fine save and load; a synth can't have them; old SLC steps lose their effect.
     {a->engine.samples[0].sliceKeys=true;a->engine.samples[0].tune=-5;a->engine.samples[0].fine=17;
      NSDictionary* sliced=[a project];assert([sliced[@"instruments"][0][@"keys"]isEqual:@"slices"]&&[sliced[@"instruments"][0][@"tune"]intValue]==-5&&[sliced[@"instruments"][0][@"fine"]intValue]==17);
      assert([b restoreProject:sliced]);assert(b->engine.samples[0].sliceKeys&&b->engine.samples[0].tune==-5&&b->engine.samples[0].fine==17);assert([[b project]isEqual:sliced]);
      NSMutableDictionary* tooHigh=deepMutable(sliced);tooHigh[@"instruments"][0][@"tune"]=@25;assert(![b restoreProject:tooHigh]);
      NSMutableDictionary* synthSlices=deepMutable(sliced);synthSlices[@"instruments"][4][@"type"]=@"braids";synthSlices[@"instruments"][4][@"keys"]=@"slices";assert(![b restoreProject:synthSlices]);
-     NSMutableDictionary* oldSlc=deepMutable(sliced);oldSlc[@"version"]=@13;[oldSlc removeObjectForKey:@"keys"];oldSlc[@"patterns"][0][3][2][0]=@[@60,@100,@0,@9,@3];
+     NSMutableDictionary* oldSlc=deepMutable(sliced);oldSlc[@"version"]=@13;olderShape(oldSlc);[oldSlc removeObjectForKey:@"keys"];oldSlc[@"patterns"][0][3][2][0]=@[@60,@100,@0,@9,@3];
      for(NSMutableDictionary* inst in oldSlc[@"instruments"]){[inst removeObjectForKey:@"keys"];[inst removeObjectForKey:@"tune"];[inst removeObjectForKey:@"fine"];}
      assert([b restoreProject:oldSlc]);assert(b->cells[3][2][0].note==60&&b->cells[3][2][0].effect==NoEffect&&!b->engine.samples[0].sliceKeys&&b->engine.samples[0].tune==0);
      a->engine.samples[0].sliceKeys=false;a->engine.samples[0].tune=0;a->engine.samples[0].fine=0;}
@@ -135,9 +137,9 @@ int main(){@autoreleasepool {
      NSDictionary* withRings=[a project];assert([withRings[@"instruments"][9][@"type"]isEqual:@"rings"]&&[withRings[@"instruments"][9][@"synth"][@"position"]intValue]==12);
      assert([b restoreProject:withRings]);const SynthPatch& back=b->synthPatches[9];assert(back.engine==RingsEngine&&back.model==4&&back.harmonics==33&&back.timbre==44&&back.colour==77&&back.position==12&&back.release==81);
      assert(b->engine.samples[9].synth&&[b->names[9] containsString:@"Rings"]);assert([[b project]isEqual:withRings]);
-     NSMutableDictionary* old=[withRings mutableCopy];old[@"version"]=@12;assert(![b restoreProject:old]);
+     NSMutableDictionary* old=[withRings mutableCopy];old[@"version"]=@12;olderShape(old);assert(![b restoreProject:old]);
      NSMutableDictionary* bad=[withRings mutableCopy];NSMutableArray* insts=[bad[@"instruments"] mutableCopy];NSMutableDictionary* inst=[insts[9] mutableCopy];NSMutableDictionary* synth=[inst[@"synth"] mutableCopy];synth[@"model"]=@(RingsModels);inst[@"synth"]=synth;insts[9]=inst;bad[@"instruments"]=insts;assert(![b restoreProject:bad]);}
-    NSMutableDictionary* earlyPlaits=[edited mutableCopy];earlyPlaits[@"version"]=@11;NSMutableArray* plaitsBank=[edited[@"instruments"]mutableCopy];NSMutableDictionary* plaitsSlot=[plaitsBank[2]mutableCopy];plaitsSlot[@"type"]=@"plaits";plaitsSlot[@"path"]=@"";plaitsSlot[@"demo"]=@(-1);plaitsSlot[@"oneShot"]=@NO;plaitsSlot[@"root"]=@60;plaitsSlot[@"sampleEdit"]=sampleEditDictionary(SampleEdit{});NSMutableDictionary* plaitsPatch=[plaitsSlot[@"synth"]mutableCopy];plaitsPatch[@"model"]=@8;plaitsPatch[@"harmonics"]=@40;plaitsPatch[@"engine"]=@"plaits";plaitsSlot[@"synth"]=plaitsPatch;plaitsBank[2]=plaitsSlot;earlyPlaits[@"instruments"]=plaitsBank;
+    NSMutableDictionary* earlyPlaits=[edited mutableCopy];earlyPlaits[@"version"]=@11;olderShape(earlyPlaits);NSMutableArray* plaitsBank=[edited[@"instruments"]mutableCopy];NSMutableDictionary* plaitsSlot=[plaitsBank[2]mutableCopy];plaitsSlot[@"type"]=@"plaits";plaitsSlot[@"path"]=@"";plaitsSlot[@"demo"]=@(-1);plaitsSlot[@"oneShot"]=@NO;plaitsSlot[@"root"]=@60;plaitsSlot[@"sampleEdit"]=sampleEditDictionary(SampleEdit{});NSMutableDictionary* plaitsPatch=[plaitsSlot[@"synth"]mutableCopy];plaitsPatch[@"model"]=@8;plaitsPatch[@"harmonics"]=@40;plaitsPatch[@"engine"]=@"plaits";plaitsSlot[@"synth"]=plaitsPatch;plaitsBank[2]=plaitsSlot;earlyPlaits[@"instruments"]=plaitsBank;
     NSDictionary* beforePlaits=[a project];assert(![a restoreProject:earlyPlaits]);assert([[a project]isEqual:beforePlaits]);
     assert([a createSynthAtSlot:2 engine:PlaitsEngine]);a->synthPatches[2].model=8;a->synthPatches[2].harmonics=33;a->synthPatches[2].timbre=44;a->synthPatches[2].colour=55;[a sendSynthPatch:2];
     assert([a createSynthAtSlot:3 engine:BraidsEngine]);a->synthPatches[3].model=25;[a sendSynthPatch:3];
@@ -158,13 +160,18 @@ int main(){@autoreleasepool {
     // and saving it again must give back the same project.
     {TrackerView* f=[[TrackerView alloc]initWithFrame:NSMakeRect(0,0,1000,800)];f->recoveryURL=[dir URLByAppendingPathComponent:@"Fixture.trackermac"];
      NSDictionary* fixture=[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfFile:@"tests/fixtures/demo-v18.trkr"] options:0 error:nil];assert(fixture);
-     assert([f restoreProject:fixture]);assert([[f project]isEqual:fixture]);
+     // Saved again it's version 19: the same project, with 64 rows a pattern (the new ones empty) and new patterns at 32.
+     NSMutableDictionary* upgraded=[fixture mutableCopy];upgraded[@"version"]=@19;upgraded[@"newPatternLength"]=@32;
+     {NSMutableArray* empty=[NSMutableArray array];for(int t=0;t<Tracks;t++){NSMutableArray* cols=[NSMutableArray array];for(int c=0;c<NoteColumns;c++)[cols addObject:@[@(-1),@100,@(-1),@0,@0]];[empty addObject:cols];}
+      NSMutableArray* bank=[NSMutableArray array];for(NSArray* pattern in fixture[@"patterns"]){NSMutableArray* rows=[pattern mutableCopy];while(rows.count<Rows)[rows addObject:empty];[bank addObject:rows];}upgraded[@"patterns"]=bank;}
+     assert([f restoreProject:fixture]);assert([[f project]isEqual:upgraded]);
+     assert([f restoreProject:upgraded]);assert([[f project]isEqual:upgraded]);
      // What the handheld writes (core/project/ProjectWriter.hpp) opens on the Mac as the same project.
      {Project core;std::string why;std::ifstream in("tests/fixtures/demo-v18.trkr");std::stringstream text;text<<in.rdbuf();assert(parseProject(text.str(),core,why));
       const std::string written=writeProject(core);NSDictionary* handheld=[NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:written.data() length:written.size()] options:0 error:nil];
       assert(handheld);TrackerView* g=[[TrackerView alloc]initWithFrame:NSMakeRect(0,0,1000,800)];g->recoveryURL=[dir URLByAppendingPathComponent:@"Handheld.trkr"];
-      assert([g restoreProject:handheld]);assert([[g project]isEqual:fixture]);[g shutdown];}
-     [f shutdown];puts("PASS: tests/fixtures/demo-v18.trkr (Rings and tables included) opens on the Mac and saves back unchanged");}
+      assert([g restoreProject:handheld]);assert([[g project]isEqual:upgraded]);[g shutdown];}
+     [f shutdown];puts("PASS: tests/fixtures/demo-v18.trkr (Rings and tables included) opens on the Mac and saves back as the same project in version 19");}
     // A handheld export (project + Samples/, relative paths) opens from its own folder, and a
     // handheld path that isn't on this Mac is found by file name next to the project.
     {namespace fs=std::filesystem;const fs::path root=fs::path(dir.path.UTF8String)/"export-test";fs::create_directories(root/"src");
@@ -198,7 +205,7 @@ int main(){@autoreleasepool {
     {NSURL* legacy=[dir URLByAppendingPathComponent:@"Moved.trackermac"],*current=[dir URLByAppendingPathComponent:@"Moved.trkr"];
      NSDictionary* fixture=[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfFile:@"tests/fixtures/demo-v18.trkr"] options:0 error:nil];
      TrackerView* m=[[TrackerView alloc]initWithFrame:NSMakeRect(0,0,1000,800)];m->recoveryURL=current;assert([m write:fixture to:legacy]);
-     [m restoreSession];assert(!m->recoveryBlocked);assert([[m project]isEqual:fixture]);
+     [m restoreSession];assert(!m->recoveryBlocked);{TrackerView* ref=[[TrackerView alloc]initWithFrame:NSMakeRect(0,0,1000,800)];ref->recoveryURL=[dir URLByAppendingPathComponent:@"Ref.trkr"];assert([ref restoreProject:fixture]);assert([[m project]isEqual:[ref project]]);[ref shutdown];}
      assert([NSFileManager.defaultManager fileExistsAtPath:current.path]&&[NSFileManager.defaultManager fileExistsAtPath:legacy.path]);
      [m shutdown];puts("PASS: an old Recovery.trackermac is carried over to Recovery.trkr and kept");}
     // Unwritable destination leaves recovery pending.

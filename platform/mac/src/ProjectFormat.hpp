@@ -41,7 +41,7 @@ static NSDictionary* normalizeLegacyProject(id p,bool allowPlaits=false,bool all
     if(audioFX&&(![delay isKindOfClass:NSDictionary.class]||!projectInteger(delay[@"division"],0,4)||!projectInteger(delay[@"feedback"],0,85)||!projectInteger(delay[@"mix"],0,100)))return nil;
     BOOL effects=[p[@"version"] intValue]>=3;BOOL legacy=[p[@"version"] intValue]==1;NSUInteger count=legacy?4:Instruments;NSUInteger tracks=legacy?4:Tracks;
     id bank=p[legacy?@"tracks":@"instruments"];id rows=p[@"rows"];
-    if(![bank isKindOfClass:NSArray.class]||[bank count]!=count||![rows isKindOfClass:NSArray.class]||[rows count]!=Rows)return nil;
+    if(![bank isKindOfClass:NSArray.class]||[bank count]!=count||![rows isKindOfClass:NSArray.class]||[rows count]!=LegacyRows)return nil;
     NSMutableArray* instruments=[NSMutableArray array];
     for(NSUInteger i=0;i<count;i++){
         id inst=bank[i];if(![inst isKindOfClass:NSDictionary.class]||![inst[@"path"]isKindOfClass:NSString.class]||!projectInteger(inst[@"root"],0,127)||!projectInteger(inst[@"oneShot"],0,1))return nil;
@@ -84,7 +84,7 @@ static NSDictionary* normalizePatternProject(id p,int maxEffect=int(Colour),bool
     if(![p isKindOfClass:NSDictionary.class]||!projectInteger(p[@"version"],1,8))return nil;
     if([p[@"version"]intValue]<8){
         NSMutableDictionary* result=[normalizeLegacyProject(p) mutableCopy];if(!result)return nil;
-        PatternData pattern{};for(int r=0;r<Rows;r++)for(int t=0;t<Tracks;t++){id c=result[@"rows"][r][t];pattern[r][t][0]={[c[0]intValue],[c[1]intValue],[c[2]intValue],[c[3]intValue],[c[4]intValue]};}
+        PatternData pattern{};for(int r=0;r<LegacyRows;r++)for(int t=0;t<Tracks;t++){id c=result[@"rows"][r][t];pattern[r][t][0]={[c[0]intValue],[c[1]intValue],[c[2]intValue],[c[3]intValue],[c[4]intValue]};}
         result[@"patterns"]=@[patternDictionary(pattern)];NSMutableArray* counts=[NSMutableArray array];for(int t=0;t<Tracks;t++)[counts addObject:@1];result[@"columns"]=counts;result[@"song"]=@[@0];result[@"version"]=@8;[result removeObjectForKey:@"rows"];return result;
     }
     id bank=p[@"patterns"],counts=p[@"columns"],song=p[@"song"];
@@ -104,16 +104,23 @@ static NSDictionary* normalizePatternProject(id p,int maxEffect=int(Colour),bool
     }
     // Reuse the established instrument, mixer and tempo validator.
     NSMutableDictionary* legacy=[p mutableCopy];legacy[@"version"]=@7;NSMutableArray* first=[NSMutableArray array];
-    for(id row in bank[0]){NSMutableArray* tracks=[NSMutableArray array];for(id cols in row){NSMutableArray* cell=[cols[0] mutableCopy];if([cell[3]intValue]>Colour){cell[3]=@0;cell[4]=@0;}[tracks addObject:cell];}[first addObject:tracks];}legacy[@"rows"]=first;
+    for(id row in [bank[0] subarrayWithRange:NSMakeRange(0,LegacyRows)]){NSMutableArray* tracks=[NSMutableArray array];for(id cols in row){NSMutableArray* cell=[cols[0] mutableCopy];if([cell[3]intValue]>Colour){cell[3]=@0;cell[4]=@0;}[tracks addObject:cell];}[first addObject:tracks];}legacy[@"rows"]=first;
     NSMutableDictionary* result=[normalizeLegacyProject(legacy,allowPlaits,allowRings) mutableCopy];if(!result)return nil;[result removeObjectForKey:@"rows"];result[@"version"]=@8;result[@"patterns"]=bank;result[@"columns"]=counts;result[@"song"]=song;return result;
 }
 
 static NSDictionary* sampleEditDictionary(SampleEdit e){NSMutableArray* chops=[NSMutableArray array];for(int marker:e.chops)[chops addObject:@(marker)];return @{@"start":@(e.start),@"end":@(e.end),@"fadeIn":@(e.fadeIn),@"fadeOut":@(e.fadeOut),@"reverse":@(e.reverse),@"normalize":@(e.normalize),@"chops":chops};}
 static SampleEdit sampleEditFromDictionary(NSDictionary* e){SampleEdit edit;edit.start=[e[@"start"]intValue];edit.end=[e[@"end"]intValue];edit.fadeIn=[e[@"fadeIn"]intValue];edit.fadeOut=[e[@"fadeOut"]intValue];edit.reverse=[e[@"reverse"]boolValue];edit.normalize=[e[@"normalize"]boolValue];id chops=e[@"chops"];if([chops isKindOfClass:NSArray.class])for(id marker in chops)edit.chops.push_back([marker intValue]);return edit;}
 static NSDictionary* normalizeProject(id p){
-    if(![p isKindOfClass:NSDictionary.class]||!projectInteger(p[@"version"],1,18))return nil;
+    if(![p isKindOfClass:NSDictionary.class]||!projectInteger(p[@"version"],1,19))return nil;
     int version=[p[@"version"]intValue];
     BOOL edits=version>=9;NSMutableDictionary* input=[p mutableCopy];if(edits)input[@"version"]=@8;
+    // Before version 19 a pattern stored 32 rows; the rest start empty. Version 19 stores 64.
+    if(version>=8&&[input[@"patterns"]isKindOfClass:NSArray.class]){
+        NSMutableArray* bank=[NSMutableArray array];const NSUInteger stored=version>=19?Rows:LegacyRows;
+        NSMutableArray* empty=[NSMutableArray array];for(int t=0;t<Tracks;t++){NSMutableArray* cols=[NSMutableArray array];for(int c=0;c<NoteColumns;c++)[cols addObject:@[@(-1),@100,@(-1),@0,@0]];[empty addObject:cols];}
+        for(id pattern in input[@"patterns"]){if(![pattern isKindOfClass:NSArray.class]||[pattern count]!=stored)return nil;NSMutableArray* rows=[pattern mutableCopy];while(rows.count<Rows)[rows addObject:empty];[bank addObject:rows];}
+        input[@"patterns"]=bank;
+    }
     // Before version 14 the tenth effect was SLC (pick a slice). Slices are now chosen by notes, and the
     // tenth effect is K (pitch), so old SLC steps lose their effect.
     if(version>=11&&version<14&&[input[@"patterns"]isKindOfClass:NSArray.class]){
@@ -165,14 +172,16 @@ static NSDictionary* normalizeProject(id p){
         [instruments addObject:inst];
     }
     NSMutableArray* lengths=[NSMutableArray array];
-    if([p[@"version"]intValue]>=10){id inputLengths=p[@"patternLengths"];if(![inputLengths isKindOfClass:NSArray.class]||[inputLengths count]!=[result[@"patterns"]count])return nil;for(id length in inputLengths){if(!projectInteger(length,1,Rows))return nil;[lengths addObject:length];}}
-    else for(NSUInteger i=0;i<[result[@"patterns"]count];i++)[lengths addObject:@(Rows)];
+    if([p[@"version"]intValue]>=10){id inputLengths=p[@"patternLengths"];if(![inputLengths isKindOfClass:NSArray.class]||[inputLengths count]!=[result[@"patterns"]count])return nil;for(id length in inputLengths){if(!projectInteger(length,1,version>=19?Rows:LegacyRows))return nil;[lengths addObject:length];}}
+    else for(NSUInteger i=0;i<[result[@"patterns"]count];i++)[lengths addObject:@(LegacyRows)];
+    // Version 19: the length new patterns start at.
+    if(version>=19){if(!projectInteger(p[@"newPatternLength"],1,Rows))return nil;result[@"newPatternLength"]=p[@"newPatternLength"];}else result[@"newPatternLength"]=@(DefaultPatternLength);
     // Version 18: tables, checked per instrument below.
     // Version 17: the shared reverb. Older projects had none, so it starts silent.
     if(version>=17){id v=p[@"reverb"];if(![v isKindOfClass:NSDictionary.class]||!projectInteger(v[@"size"],0,100)||!projectInteger(v[@"tone"],0,100)||!projectInteger(v[@"mix"],0,100))return nil;
         result[@"reverb"]=@{@"size":v[@"size"],@"tone":v[@"tone"],@"mix":v[@"mix"]};}
     else result[@"reverb"]=@{@"size":@60,@"tone":@60,@"mix":@0};
-    result[@"patternLengths"]=lengths;result[@"instruments"]=instruments;result[@"version"]=@18;return result;
+    result[@"patternLengths"]=lengths;result[@"instruments"]=instruments;result[@"version"]=@19;return result;
 }
 
 // A project's sample on this Mac: at its saved path; else relative to the project's folder (an

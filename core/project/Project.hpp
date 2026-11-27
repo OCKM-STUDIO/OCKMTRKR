@@ -1,6 +1,6 @@
 #pragma once
 // OCKM TRKR projects (.trkr; .trackermac before 26 November 2026) in plain C++: read, find samples, load into the Engine.
-// Reads versions 8 to 16, as saved by the Mac app since patterns gained a bank and
+// Reads versions 8 to 19, as saved by the Mac app since patterns gained a bank and
 // note columns. Older projects: open and save them once on the Mac.
 // The checks mirror the Mac's normalizeProject (platform/mac/src/ProjectFormat.hpp).
 #include <array>
@@ -35,7 +35,8 @@ struct InstrumentSpec {
 };
 
 struct Project {
-    int version = 18, bpm = 120, volume = 80, swing = 50;
+    int version = 19, bpm = 120, volume = 80, swing = 50;
+    int newPatternLength = DefaultPatternLength;   // the length a new pattern starts at (version 19)
     DelaySettings delay;
     ReverbSettings reverb;
     std::array<TrackMix, Tracks> mixer{};
@@ -55,7 +56,7 @@ inline bool parseProject(const std::string& text, Project& out, std::string& err
     Json p;
     std::string why;
     if (!parseJson(text, p, why)) return fail(error, "That file isn't valid JSON (" + why + ").");
-    if (!p.isObject() || !p["version"].isInt(1, 18)) return fail(error, "That isn't an OCKM TRKR project (supported versions: 8 to 18).");
+    if (!p.isObject() || !p["version"].isInt(1, 19)) return fail(error, "That isn't an OCKM TRKR project (supported versions: 8 to 19).");
     const int version = p["version"].toInt();
     if (version < 8) return fail(error, "This project is from an older OCKM TRKR (version " + std::to_string(version) + "). Open it on the Mac and save it once to update it.");
     const int maxEffect = version >= 18 ? LastEffect : version >= 17 ? int(ReverbSend) : version >= 11 ? int(Pitch) : int(Colour);   // 9 was SLC before version 14, K since; R from 17; Q from 18
@@ -191,9 +192,11 @@ inline bool parseProject(const std::string& text, Project& out, std::string& err
         r.song.push_back(entry.toInt());
     }
     for (const Json& rows : patterns.array) {
-        if (!rows.isArray() || rows.size() != size_t(Rows)) return fail(error, "Each pattern needs 32 rows.");
+        // Version 19 stores 64 rows; older projects 32, and the rest start empty.
+        const int stored = version >= 19 ? Rows : LegacyRows;
+        if (!rows.isArray() || rows.size() != size_t(stored)) return fail(error, "Each pattern needs " + std::to_string(stored) + " rows.");
         PatternData data{};
-        for (int row = 0; row < Rows; row++) {
+        for (int row = 0; row < stored; row++) {
             const Json& tracks = rows[size_t(row)];
             if (!tracks.isArray() || tracks.size() != size_t(Tracks)) return fail(error, "Each row needs 16 tracks.");
             for (int t = 0; t < Tracks; t++) {
@@ -219,10 +222,14 @@ inline bool parseProject(const std::string& text, Project& out, std::string& err
         const Json& lengths = p["patternLengths"];
         if (!lengths.isArray() || lengths.size() != patterns.size()) return fail(error, "The pattern lengths don't match the patterns.");
         for (const Json& l : lengths.array) {
-            if (!l.isInt(1, Rows)) return fail(error, "A pattern length is out of range.");
+            if (!l.isInt(1, version >= 19 ? Rows : LegacyRows)) return fail(error, "A pattern length is out of range.");
             r.patternLengths.push_back(l.toInt());
         }
-    } else r.patternLengths.assign(r.patterns.size(), Rows);
+    } else r.patternLengths.assign(r.patterns.size(), LegacyRows);
+    if (version >= 19) {
+        if (!p["newPatternLength"].isInt(1, Rows)) return fail(error, "The new pattern length is out of range.");
+        r.newPatternLength = p["newPatternLength"].toInt();
+    }
     out = std::move(r);
     return true;
 }
