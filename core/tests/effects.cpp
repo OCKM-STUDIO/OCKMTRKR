@@ -172,6 +172,34 @@ int main(){
          const double major3=261.6255653*std::pow(2.,4/12.);std::vector<float> b(12000*2);e.render(b.data(),12000);assert(tone(b,8000,12000,major3)>.01);
          e.push({Command::Edit,0,0,60,90,0,Chord,0});e.render(b.data(),12000);assert(tone(b,8000,12000,major3)>.01);    // velocity: still the chord
          e.push({Command::Edit,0,0,60,90,0,Chord,1});e.render(b.data(),12000);assert(rms(b,8000,12000)<.001);}           // another shape: let go
+        {   // A full project on the handheld's budget: other notes give way, and a held chord keeps all its notes.
+            Engine e;e.budget=rg40xxvBudget();
+            for(int i=0;i<2;i++){e.samples[size_t(i)].synth=true;Command c{Command::SynthParameters,i};c.patch.engine=i?PlaitsEngine:BraidsEngine;c.patch.model=i?0:3;c.patch.attack=0;c.patch.sustain=100;c.patch.release=30;e.push(c);
+                e.push({Command::InstrumentDrive,i,30,0,0});}
+            for(int t=0;t<15;t++)for(int r=t%4;r<32;r+=4)e.push({Command::Edit,r,t,48+t,100,0});
+            e.push({Command::Edit,0,15,60,100,1,Chord,4});e.push({Command::Edit,16,15,60,100,1,Chord,4});
+            e.push({Command::PatternLength,0,32});e.push({Command::Play});
+            std::vector<float> b(size_t(6000)*2);
+            for(int step=0;step<32*3;step++){e.render(b.data(),6000);if(step>=1)assert(e.notesOn(15)==4);}   // every step of three loops: the whole chord
+            assert(e.voiceLoad.load()>.9f);   // the budget really was full
+        }
+        {   // A Plaits 6-op FM chord, as in a real project: every note of it sounds on every loop,
+            // not just the first, while another Plaits instrument takes turns on the same voices
+            // (each note now starts from a freshly initialised Plaits).
+            Engine e;e.samples[0].synth=true;Command c{Command::SynthParameters,0};c.patch.engine=PlaitsEngine;c.patch.model=3;c.patch.timbre=28;c.patch.colour=31;c.patch.harmonics=8;
+            c.patch.attack=0;c.patch.decay=50;c.patch.sustain=52;c.patch.release=66;e.push(c);
+            for(int r:{0,16,24})e.push({Command::Edit,r,3,52,100,0,Chord,1});
+            e.push({Command::Edit,28,3,55,100,0,Chord,0});
+            // Another Plaits instrument on track 3 (model 10), sharing the voice slots, muted so only the chord is measured.
+            e.samples[1].synth=true;Command d{Command::SynthParameters,1};d.patch.engine=PlaitsEngine;d.patch.model=10;d.patch.sustain=40;d.patch.release=35;e.push(d);
+            for(int r:{0,3,6,9,12,15,18,21,24,27,30})e.push({Command::Edit,r,2,40,100,1});
+            e.push({Command::TrackMixer,2,100,50,1,0});
+            e.push({Command::PatternLength,0,32});e.push({Command::Play});
+            auto hz=[](int n){return 440*std::pow(2.,(n-69)/12.);};
+            std::vector<float> b(size_t(6000)*2);
+            for(int step=0;step<32*6;step++){e.render(b.data(),6000);
+                if(step%32==18)for(int n:{52,55,59})assert(tone(b,0,6000,hz(n))>.004);}   // E, G and B all there, every loop
+        }
         std::cout<<"PASS: chords: shapes, level, cut by the next note, released when cleared, heard on audition, not from tables\n";
     }
     {   // Clearing a step lets go of the held synth note it started; editing another step doesn't.

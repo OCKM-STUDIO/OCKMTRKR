@@ -57,6 +57,7 @@ class Engine {
     struct Voice { int track=0,note=0,instrument=0; double pos=0,step=1; float gain=0,env=0,releaseRate=float(1./(.035*Rate)); bool active=false,releasing=false,held=false,sequence=false; uint64_t age=0; float left=1,right=1,targetLeft=1,targetRight=1; int filterOverride=-1; float cutoffOverride=1,sendOverride=-1,send=0; VoiceFilter filter{}; int timbreOverride=-1,colourOverride=-1,envelopeStage=0,auditionFrames=0; bool synth=false,releaseStarted=false; int column=0; bool sliced=false,sliceReverse=false; int sliceStart=0,sliceEnd=0,sliceLength=0,sliceFadeIn=0,sliceFadeOut=0; float sliceGain=1; float cost=0; int transpose=0; float reverbOverride=-1,reverbSend=0; DriveState drive{}; EqState eq{};
         // The instrument's table, as this note runs it.
         int stepPattern=-1,stepRow=-1;   // the step that started it, if the sequencer did
+        bool chordNote=false;            // one of a chord's notes: given up for room last
         int stepNote=-1,stepChord=-1;    // that step's note, and its chord shape (-1 for none): a chord's notes all belong to it
         bool table=false; int tableRow=0,tableTranspose=0; double tableFrames=0,baseStep=1; float tableVolume=1,tableGain=1; };
     std::array<Voice,Voices> voices{};
@@ -92,7 +93,7 @@ class Engine {
             const ChordShape& shape=ChordShapes[std::clamp(value,0,ChordCount-1)];
             const uint64_t before=age;const float gain=1.f/std::sqrt(float(shape.count));
             for(int i=0;i<shape.count;i++)if(note+shape.notes[i]<=127)on(track,note+shape.notes[i],velocity,instrument,sequence,NoEffect,0,column);
-            for(auto& v:voices)if(v.active&&v.age>before)v.gain*=gain;
+            for(auto& v:voices)if(v.active&&v.age>before){v.gain*=gain;v.chordNote=true;}
             lastNote.store(note);return;
         }
         const Sample& sound=samples[instrument];
@@ -139,12 +140,14 @@ class Engine {
         if(p.engine==RingsEngine)return budget.rings[std::clamp(p.model,0,RingsModels-1)]+extra;
         return extra+(p.engine==PlaitsEngine?budget.plaits[std::clamp(p.model,0,PlaitsModels-1)]:budget.braids[std::clamp(p.model,0,SynthModels-1)]);
     }
-    // Free voices until `cost` fits in the budget: fading voices first, then the oldest.
+    // Free voices until `cost` fits in the budget: fading voices first, then the oldest note,
+    // and a chord's notes only when nothing else is left, so a held chord stays whole.
     void makeRoom(float cost) {
         float used=0;for(const auto& v:voices)if(v.active)used+=v.cost;
         while(used+cost>budget.total){
             Voice* victim=nullptr;
             for(auto& v:voices)if(v.active&&v.releasing&&(!victim||v.age<victim->age))victim=&v;
+            if(!victim)for(auto& v:voices)if(v.active&&!v.chordNote&&(!victim||v.age<victim->age))victim=&v;
             if(!victim)for(auto& v:voices)if(v.active&&(!victim||v.age<victim->age))victim=&v;
             if(!victim)return;
             victim->active=false;used-=victim->cost;
@@ -244,6 +247,8 @@ public:
     VoiceBudget budget;
     // Updated once per render: voices sounding, and their cost as a share of the budget (0 when unlimited).
     std::atomic<int> voicesSounding{0};
+    // Notes sounding (not fading) on a track: for tests. Read it with the audio stopped.
+    int notesOn(int track) const { int n=0; for(const auto& v:voices) if(v.active&&!v.releasing&&v.track==track) n++; return n; }
     std::atomic<float> voiceLoad{0};
     std::atomic<bool> playing{false};
     std::atomic<int> row{0},lastNote{-1},bpm{120},playingPattern{0},songPosition{-1},cuedPattern{-1};

@@ -20,7 +20,10 @@ struct PlaitsVoice::Impl {
 };
 PlaitsVoice::PlaitsVoice()=default;
 PlaitsVoice::~PlaitsVoice()=default;
-void PlaitsVoice::start(int model){(void)model;if(!impl)impl=std::make_unique<Impl>();if(!impl->ready)impl->prepare();impl->releaseGate=true;impl->position=plaits::kBlockSize;}
+// Every note starts from a freshly initialised Plaits, as a new module would: a voice slot
+// reused from an earlier note otherwise keeps that note's state (the 6-op FM engine's own
+// envelopes, the trigger's delay line), and some notes of a chord came out nearly silent.
+void PlaitsVoice::start(int model){(void)model;if(!impl)impl=std::make_unique<Impl>();impl->prepare();impl->releaseGate=true;}
 float PlaitsVoice::next(int note,int model,int harmonics,int timbre,int morph){
     if(!impl)impl=std::make_unique<Impl>();
     if(!impl->ready)impl->prepare();
