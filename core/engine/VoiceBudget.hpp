@@ -50,10 +50,10 @@ inline VoiceBudget rg40xxvBudget() {
     // all three EQ bands add 0.98% per voice (2.03% before the cheaper curves and band
     // skipping). The engine's fixed cost with the reverb is 11.4%.
     b.driveEq = 1.0f;
-    // Track effects, per slot in use: ESTIMATES until measured on the device with
-    // `voice_bench --track-fx`. The Mac's numbers (27 November 2026) scaled by the RG40XXV's
-    // usual 22x for a sample voice, and never below 0.3%.
-    b.trackFx = {0, .9f, .9f, 1.5f, .3f, .3f, .4f, .3f, .3f};
+    // Track effects, per slot in use, measured with `voice_bench --track-fx` on 27 November
+    // 2026 (16 sample voices on 16 tracks, one slot each): chorus, flanger, phaser, tremolo,
+    // auto-pan, delay, drive, filter. A slot costs about half a voice of Plaits or more.
+    b.trackFx = {0, 1.33f, 1.23f, 1.68f, 0.61f, 0.64f, 0.81f, 0.57f, 0.52f};
     return b;
 }
 

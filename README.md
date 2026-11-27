@@ -200,7 +200,7 @@ Every track has two effect slots, **FX 1** and **FX 2**. They act on everything 
 
 On the handheld, go into a track on the PROJECT screen (A on a pattern, A on a track). On an **FX** row, ◀▶ moves between the effect and its three settings, A+◀▶ changes the chosen one (A+▲▼ by ten), and B+A turns the slot off. A new effect starts at sensible settings. On the Mac, **File → Track Effects…** (Shift-Command-T) shows the selected track's two slots.
 
-On the handheld each slot in use counts towards the voice budget. Its costs are estimates until measured on the device: run `voice_bench --track-fx` there and put its numbers into `core/engine/VoiceBudget.hpp`.
+On the handheld each slot in use counts towards the voice budget, as measured on the RG40XXV with `voice_bench --track-fx`: from 0.5% (a filter) to 1.7% (a phaser) of the CPU per slot, about the cost of a sample voice or half a synth voice.
 
 ### Tables
 
