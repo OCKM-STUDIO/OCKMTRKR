@@ -13,6 +13,17 @@ int main(){@autoreleasepool {
     [v duplicatePattern:nil];drain();assert(v->patterns.size()==2&&v->selectedPattern==1&&v->cells[0][0][2].note==67);
     [v->patternUndo removeAllActions];[v->patternUndo beginUndoGrouping];[v note:70 velocity:100];[v->patternUndo endUndoGrouping];drain();
     [v selectPattern:0];assert(v->cells[0][0][2].note==67);[v->patternUndo undo];drain();assert(v->selectedPattern==1&&v->cells[0][0][2].note==67);[v->patternUndo redo];drain();assert(v->cells[0][0][2].note==70);
+    // The Copy sheet: track 01 of pattern 01 (three note columns) to track 05 of pattern 02, undoable; then a whole pattern to a new one.
+    {
+        TrackCopy one;one.fromPattern=0;one.fromTrack=0;one.toPattern=1;one.toTrack=4;
+        [v->patternUndo removeAllActions];assert([v copyTracks:one]);drain();
+        assert(v->selectedPattern==1&&v->cells[0][4][0].note==60&&v->cells[0][4][2].note==67&&v->columnCounts[4]==3&&v->cells[0][0][2].note==70);
+        [v->patternUndo undo];drain();assert(v->selectedPattern==1&&v->cells[0][4][0].note==-1);
+        [v showCopy:nil];assert(v->copyToPattern.indexOfSelectedItem==2&&v->copyApply.enabled);[v cancelCopy:nil];
+        TrackCopy all;all.fromPattern=1;all.toPattern=2;
+        assert([v copyTracks:all]);drain();assert(v->patterns.size()==3&&v->selectedPattern==2&&v->cells[0][0][2].note==70&&v->patternLengths[2]==v->patternLengths[1]);
+        [v selectPattern:1];v->patterns.pop_back();v->patternLengths.pop_back();
+    }
     // Field clipboard crosses note columns before moving to the next track.
     v->selectedNoteColumn=0;v->selectedField=0;[v resetSelection];[v moveRow:0 column:14 extending:YES];[v copy:nil];v->selectedRow=4;v->selectedNoteColumn=0;v->selectedField=0;[v paste:nil];drain();assert(v->cells[4][0][1].note==64&&v->cells[4][0][2].note==70&&v->cells[4][1][0].note==-1);
     v->songOrder=[@[@0,@1,@0,@1]mutableCopy];[v sendSong];drain();NSDictionary* expected=[v project];assert(normalizeProject(expected));

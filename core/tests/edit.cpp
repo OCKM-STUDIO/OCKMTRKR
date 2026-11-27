@@ -136,5 +136,35 @@ int main() {
         assert(ce.cuedPattern == -1 && !ce.playing);
         printf("PASS: a cued pattern takes over at the end of the current one\n");
     }
+    // The Copy page: one track with all its note columns, or a whole pattern.
+    {
+        Project q = newProject();
+        q.patterns.resize(3); q.patternLengths = {16, 32, 8};
+        q.columns[1] = 3;
+        q.patterns[0][0][1][0] = {60, 100, 2, Pan, 10};
+        q.patterns[0][31][1][2] = {67, 90, 2, NoEffect, 0};   // a hidden row past the length comes too
+        q.patterns[0][4][5][0] = {48, 100, 1, NoEffect, 0};
+        q.patterns[1][2][7][0] = {50, 100, 3, NoEffect, 0};
+        int count = 0;
+        TrackCopy one{0, 1, 1, 7};
+        assert(copyOverwrites(q.patterns, one));                  // track 8 of pattern 2 has a note
+        assert(!copyOverwrites(q.patterns, {0, 1, 1, 8}));
+        assert(copyTracks(q.patterns, q.patternLengths, q.columns, one, [&](int, int t, int) { assert(t == 7); count++; }));
+        assert(count == 3);                                       // two notes in, one cleared
+        assert(q.patterns[1][0][7][0].note == 60 && q.patterns[1][31][7][2].note == 67 && q.patterns[1][2][7][0].note == -1);
+        assert(q.columns[7] == 3 && q.patternLengths[1] == 32);    // columns widen; the length stays
+        assert(q.patterns[1][4][5][0].note == -1);                // other tracks untouched
+        TrackCopy all{0, AllTracks, 2, AllTracks};
+        assert(!copyOverwrites(q.patterns, all));
+        assert(copyTracks(q.patterns, q.patternLengths, q.columns, all, [](int, int, int) {}));
+        assert(q.patternLengths[2] == 16 && q.patterns[2][4][5][0].note == 48 && q.patterns[2][0][1][0].effect == Pan);
+        assert(copyOverwrites(q.patterns, all));
+        count = 0;
+        assert(copyTracks(q.patterns, q.patternLengths, q.columns, all, [&](int, int, int) { count++; }) && count == 0);   // nothing new
+        assert(!copyTracks(q.patterns, q.patternLengths, q.columns, {0, AllTracks, 1, 3}, [](int, int, int) {}));       // ALL onto one track
+        assert(!copyTracks(q.patterns, q.patternLengths, q.columns, {0, 1, 3, 1}, [](int, int, int) {}));             // no pattern 4
+        assert(copyTracks(q.patterns, q.patternLengths, q.columns, {0, 1, 0, 2}, [](int, int, int) {}) && q.patterns[0][0][2][0].note == 60);   // within one pattern
+        printf("PASS: copy a track or a pattern\n");
+    }
     return 0;
 }

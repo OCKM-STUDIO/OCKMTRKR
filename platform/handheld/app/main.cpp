@@ -104,10 +104,10 @@ std::string upper(std::string s) { for (auto& c : s) c = char(toupper(static_cas
 
 // The tabs are Song, Pattern, Instrument, Mixer, Project and Live. The sound editor (sample or
 // synth) and the table are opened from the Instrument screen and belong to its tab.
-enum Screen { ScrSong, ScrPattern, ScrInstrument, ScrSound, ScrMixer, ScrProject, ScrLive, ScrTable };
+enum Screen { ScrSong, ScrPattern, ScrInstrument, ScrSound, ScrMixer, ScrProject, ScrLive, ScrTable, ScrCopy };
 constexpr Screen TabOrder[] = {ScrSong, ScrPattern, ScrInstrument, ScrMixer, ScrProject, ScrLive};
 constexpr int Tabs = 6;
-inline Screen tabOf(Screen s) { return s == ScrSound || s == ScrTable ? ScrInstrument : s; }
+inline Screen tabOf(Screen s) { return s == ScrSound || s == ScrTable ? ScrInstrument : s == ScrCopy ? ScrSong : s; }
 
 struct Audio {
     Engine* engine = nullptr;
@@ -1291,13 +1291,7 @@ public:
                 project.song.erase(project.song.begin() + songRow);
                 songRow = std::min(songRow, int(project.song.size()) - 1);
                 sendSong();
-            } else if (in.held(Y)) {   // a copy of this pattern, for a variation
-                const int copy = addPattern(entry);
-                if (copy < 0) break;
-                entry = copy;
-                engine->push({Command::SongEntry, songRow, entry});
-                say("Pattern " + two(copy + 1) + " is a copy to change");
-            }
+            } else if (in.held(Y)) openCopy(entry);   // the Copy page, from this entry's pattern
             break;
         default: break;
         }
@@ -1322,7 +1316,179 @@ public:
         }
         const int p = project.song[size_t(songRow)];
         drawInfo(d, "ENTRY " + three(songRow + 1) + " PLAYS PATTERN " + two(p + 1) + " \x06 A opens it \x06 A+\x03\x01 another \x06 A+\x04\x05 length");
-        drawHints(d, {{"START", engine->playing ? "stop" : "play from here"}, {"X", "add"}, {"B+A", "remove"}, {"Y+A", "copy pattern"}});
+        drawHints(d, {{"START", engine->playing ? "stop" : "play from here"}, {"X", "add"}, {"B+A", "remove"}, {"Y+A", "copy"}});
+    }
+
+    // ---- the Copy page (Y+A on the Song screen): a track or a whole pattern, to another ----
+    enum CopyRow { CFromPattern, CFromTrack, CToPattern, CToTrack, CGo, CopyRows };
+    TrackCopy copySpec;
+    int copyRow = CGo;
+    bool copyArmed = false;   // the destination has notes: A again replaces them
+    // The last copy, so B+A can take it back while the page is open.
+    struct CopyUndo { bool valid = false, made = false; int pattern = 0, length = Rows; std::array<int, Tracks> columns{}; std::vector<PatternData> data; } copyUndo;
+    int newPatternSlot() const { return int(project.patterns.size()) < MaxPatterns ? int(project.patterns.size()) : -1; }
+    void openCopy(int from) {
+        const int fresh = newPatternSlot();
+        copySpec = {from, AllTracks, fresh >= 0 ? fresh : from, AllTracks};
+        copyRow = CGo; copyArmed = false; copyUndo = {};
+        screen = ScrCopy;
+    }
+    std::string copyPlace(int pattern, int track) const {
+        const bool fresh = pattern >= int(project.patterns.size());
+        const std::string p = fresh ? "a new pattern " + two(pattern + 1) : "pattern " + two(pattern + 1);
+        return track == AllTracks ? p : "track " + two(track + 1) + " of " + p;
+    }
+    void changeCopy(int delta) {
+        const int n = int(project.patterns.size());
+        TrackCopy& c = copySpec;
+        switch (copyRow) {
+        case CFromPattern: c.fromPattern = std::clamp(c.fromPattern + delta, 0, n - 1); break;
+        case CFromTrack: {
+            const bool wasAll = c.fromTrack == AllTracks;
+            c.fromTrack = std::clamp(c.fromTrack + delta, int(AllTracks), Tracks - 1);
+            if (c.fromTrack == AllTracks) c.toTrack = AllTracks;
+            else if (wasAll) c.toTrack = c.fromTrack;
+            break;
+        }
+        case CToPattern: c.toPattern = std::clamp(c.toPattern + delta, 0, newPatternSlot() >= 0 ? n : n - 1); break;
+        case CToTrack:
+            if (c.fromTrack == AllTracks) { say("ALL copies every track to the same track"); return; }
+            c.toTrack = std::clamp(c.toTrack + delta, 0, Tracks - 1);
+            break;
+        default: return;
+        }
+        copyArmed = false;
+    }
+    void doCopy() {
+        TrackCopy c = copySpec;
+        const int n = int(project.patterns.size());
+        const bool fresh = c.toPattern >= n;
+        if (!fresh && c.toPattern == c.fromPattern && c.toTrack == c.fromTrack) { say("That's the same place: choose where it goes"); return; }
+        if (!fresh && !copyArmed && copyOverwrites(project.patterns, c)) {
+            copyArmed = true;
+            std::string to = copyPlace(c.toPattern, c.toTrack);
+            to[0] = char(toupper(to[0]));
+            say(to + " has notes: A again replaces");
+            return;
+        }
+        copyArmed = false;
+        copyUndo = {};
+        copyUndo.valid = true; copyUndo.made = fresh;
+        if (fresh) {
+            c.toPattern = addPattern();
+            if (c.toPattern < 0) { copyUndo = {}; return; }
+            project.patternLengths[size_t(c.toPattern)] = project.patternLengths[size_t(c.fromPattern)];   // a track copy starts at its own length
+        } else {
+            copyUndo.data = {project.patterns[size_t(c.toPattern)]};
+            copyUndo.length = project.patternLengths[size_t(c.toPattern)];
+        }
+        copyUndo.pattern = c.toPattern;
+        copyUndo.columns = project.columns;
+        const PatternData& to = project.patterns[size_t(c.toPattern)];
+        copyTracks(project.patterns, project.patternLengths, project.columns, c, [&](int r, int t, int col) {
+            engine->push(editCommand(c.toPattern, r, {t, col}, to[size_t(r)][size_t(t)][size_t(col)]));
+        });
+        engine->push({Command::PatternLength, c.toPattern, project.patternLengths[size_t(c.toPattern)]});
+        if (project.columns != copyUndo.columns) lanes = projectLanes(project);
+        copySpec.toPattern = c.toPattern;
+        say("Copied to " + copyPlace(c.toPattern, c.toTrack) + (fresh ? "; add it to the song with A+\x03\x01" : "") + " \x06 B+A undoes it");
+    }
+    void undoCopy() {
+        if (!copyUndo.valid) { say("Nothing to undo: no copy yet"); return; }
+        const int p = copyUndo.pattern;
+        if (copyUndo.made) {
+            const bool inSong = std::find(project.song.begin(), project.song.end(), p) != project.song.end();
+            if (p != int(project.patterns.size()) - 1 || inSong) { say("Pattern " + two(p + 1) + " is in use now, so it stays"); return; }
+            project.patterns.pop_back(); project.patternLengths.pop_back();
+            pat = std::min(pat, int(project.patterns.size()) - 1);
+            copySpec.toPattern = newPatternSlot() >= 0 ? newPatternSlot() : copySpec.fromPattern;
+            copySpec.fromPattern = std::min(copySpec.fromPattern, int(project.patterns.size()) - 1);
+        } else {
+            PatternData& data = project.patterns[size_t(p)];
+            const PatternData& old = copyUndo.data[0];
+            for (int r = 0; r < Rows; r++)
+                for (int t = 0; t < Tracks; t++)
+                    for (int col = 0; col < NoteColumns; col++) {
+                        const Cell& was = old[size_t(r)][size_t(t)][size_t(col)];
+                        if (sameCell(was, data[size_t(r)][size_t(t)][size_t(col)])) continue;
+                        data[size_t(r)][size_t(t)][size_t(col)] = was;
+                        engine->push(editCommand(p, r, {t, col}, was));
+                    }
+            project.patternLengths[size_t(p)] = copyUndo.length;
+            engine->push({Command::PatternLength, p, copyUndo.length});
+        }
+        project.columns = copyUndo.columns;
+        lanes = projectLanes(project);
+        row = std::min(row, length() - 1);
+        copyUndo = {}; copyArmed = false;
+        say("Copy undone");
+    }
+    void copyButton(Btn b, Input& in) {
+        const int dx = b == Left ? -1 : b == Right ? 1 : 0, dy = b == Up ? -1 : b == Down ? 1 : 0;
+        if (dx || dy) {
+            if (in.held(A)) changeCopy(dx ? dx : -dy * (copyRow == CFromTrack || copyRow == CToTrack ? 4 : 8));
+            else if (dy) copyRow = std::clamp(copyRow + dy, 0, CopyRows - 1);
+            return;
+        }
+        if (b != A) return;
+        if (in.held(B)) { bUsed = true; undoCopy(); }
+        else if (copyRow == CGo) doCopy();
+    }
+    void drawCopy(Draw& d) {
+        const TrackCopy& c = copySpec;
+        const int n = int(project.patterns.size()), top = CellH * 2 + 8, vx = 16 + 15 * CellW, mapX = vx + 6 * CellW;
+        d.textAt(16, top, "COPY", pal::amber);
+        d.textAt(16 + 6 * CellW, top, "a track, or a whole pattern, to another place", pal::faint);
+        auto map = [&](int pattern, int track, int y) {   // which tracks have notes, the chosen one ringed
+            if (pattern >= n) { d.textAt(mapX, y, "EMPTY", pal::faint); return; }
+            const auto used = tracksUsed(pattern);
+            for (int t = 0; t < Tracks; t++) {
+                if (t == track) d.fill(mapX + t * 13 - 2, y + 3, 14, 12, pal::amber);
+                d.fill(mapX + t * 13, y + 5, 10, 8, used[size_t(t)] ? pal::blue : pal::key);
+            }
+        };
+        int y = top + 2 * CellH + 4;
+        std::string help;
+        for (int r = 0; r < CopyRows; r++) {
+            std::string label, value;
+            bool dim = false;
+            switch (CopyRow(r)) {
+            case CFromPattern: label = "FROM PATTERN"; value = two(c.fromPattern + 1) + "  " + two(project.patternLengths[size_t(c.fromPattern)]) + " STEPS";
+                help = "The pattern to copy from \x06 A+\x03\x01 another"; break;
+            case CFromTrack: label = "  TRACK"; value = c.fromTrack == AllTracks ? "ALL" : two(c.fromTrack + 1);
+                help = "ALL copies the whole pattern and its length; one track copies all its note columns"; break;
+            case CToPattern: label = "TO PATTERN"; value = c.toPattern >= n ? "NEW (" + two(c.toPattern + 1) + ")" : two(c.toPattern + 1) + "  " + two(project.patternLengths[size_t(c.toPattern)]) + " STEPS";
+                help = "Where it goes: past the last pattern is a new one"; break;
+            case CToTrack: label = "  TRACK"; value = c.toTrack == AllTracks ? "ALL" : two(c.toTrack + 1); dim = c.fromTrack == AllTracks;
+                help = dim ? "With ALL, every track goes to the same track" : "The track it goes to \x06 A+\x04\x05 by 4"; break;
+            case CGo: label = "COPY"; help = copyArmed ? "A again replaces what's there" : "A copies \x06 B+A undoes the last copy"; break;
+            default: break;
+            }
+            if (r == CToPattern || r == CGo) y += 10;
+            const bool cur = r == copyRow;
+            if (r == CGo) {
+                d.textOn(16, y, copyArmed ? " A AGAIN TO REPLACE " : " COPY ", pal::bg, cur ? (copyArmed ? pal::red : pal::amber) : pal::dim);
+            } else {
+                if (cur) d.textOn(12, y, " " + label + " ", pal::bg, pal::amber); else d.textAt(16, y, label, pal::dim);
+                d.textAt(vx, y, value, dim ? pal::faint : cur ? pal::text : pal::soft);
+                if (r == CFromTrack) map(c.fromPattern, c.fromTrack, y);   // under the pattern: its tracks
+                if (r == CToTrack) map(c.toPattern, c.toTrack, y);
+            }
+            if (cur) helpText = help;
+            y += CellH + 6;
+        }
+        // What will happen, in words.
+        y += 8;
+        const bool fresh = c.toPattern >= n;
+        std::string what;
+        if (c.fromTrack == AllTracks) what = "Every track of pattern " + two(c.fromPattern + 1) + ", and its length, go to " + copyPlace(c.toPattern, AllTracks) + ".";
+        else what = "Track " + two(c.fromTrack + 1) + " of pattern " + two(c.fromPattern + 1) + ", all its note columns, goes to " + copyPlace(c.toPattern, c.toTrack) + ".";
+        for (const auto& line : wrap(what, size_t(Cols - 3))) { d.textAt(16, y, line, pal::soft); y += CellH + 2; }
+        if (!fresh && c.toPattern == c.fromPattern && c.toTrack == c.fromTrack) d.textAt(16, y, "That's the same place: choose where it goes.", pal::faint);
+        else if (!fresh && copyOverwrites(project.patterns, c)) d.textAt(16, y, "What's there now is replaced (B+A undoes it).", pal::gold);
+        else if (fresh) d.textAt(16, y, "Then add it to the song: A+\x03\x01 on an entry.", pal::faint);
+        drawInfo(d, helpText);
+        drawHints(d, {{"\x04\x05", "choose"}, {"A+\x03\x01", "change"}, {"A", "copy"}, {"B+A", "undo"}, {"B", "back"}});
     }
 
     // ---- project ----
@@ -1846,6 +2012,7 @@ public:
         else if (screen == ScrTable) tableButton(b, in);
         else if (screen == ScrProject) projectButton(b, in);
         else if (screen == ScrSong) songButton(b, in);
+        else if (screen == ScrCopy) copyButton(b, in);
     }
     bool onPresetRow() {
         if (screen != ScrSound || presetOpen || menuOpen || helpOpen || !spec().isSynth()) return false;
@@ -1863,6 +2030,7 @@ public:
             return;
         }
         if (screen == ScrTable) { screen = ScrInstrument; return; }
+        if (screen == ScrCopy) { copyUndo = {}; screen = ScrSong; return; }
         if (screen == ScrSound) {
             if (presetOpen) { closePresets(true); return; }
             stopHeld(); stopPlaying(); if (editPending) applyEdit();
@@ -2829,6 +2997,7 @@ public:
         case ScrLive: drawLive(d); break;
         case ScrTable: drawTable(d); break;
         case ScrProject: drawProject(d); break;
+        case ScrCopy: drawCopy(d); break;
         }
         if (helpOpen) drawHelp(d);
         if (menuOpen) drawMenu(d);

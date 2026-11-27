@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <vector>
 #include "project/Project.hpp"
+#include "edit/TrackCopy.hpp"
 
 namespace tracker {
 

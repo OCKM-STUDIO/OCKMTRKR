@@ -31,6 +31,7 @@ static void text(NSString* s,CGFloat x,CGFloat y,CGFloat size,NSColor* c,bool mo
 #include "ProjectFormat.hpp"
 #include "SampleEditor.hpp"
 #include "engine/Automation.hpp"
+#include "edit/TrackCopy.hpp"
 #include "LibraryBrowser.hpp"
 // Always allow keyboard traversal here, independent of macOS Full Keyboard Access.
 @interface EffectsWindow : NSWindow
@@ -134,6 +135,7 @@ static bool testMode=false;
     NSTextField* reverbSizeLabel; NSTextField* reverbToneLabel; NSTextField* reverbMixLabel;
     EffectsWindow* effectsWindow; NSPopUpButton* effectsInstrument; NSPopUpButton* filterMenu; NSPopUpButton* delayTime;
     NSSlider* cutoffControl; NSSlider* sendControl; NSSlider* feedbackControl; NSSlider* returnControl;
+    EffectsWindow* copyWindow;NSPopUpButton* copyFromPattern;NSPopUpButton* copyFromTrack;NSPopUpButton* copyToPattern;NSPopUpButton* copyToTrack;NSTextField* copySummary;NSButton* copyApply;
     EffectsWindow* fillWindow;NSPopUpButton* fillParameter;NSTextField* fillFrom;NSTextField* fillTo;NSTextField* fillSummary;NSTextField* fillRange;NSButton* fillApply;
     int fillRowStart,fillRowEnd,fillTrackStart,fillTrackEnd;
     NSTextField* cutoffLabel; NSTextField* sendLabel; NSTextField* feedbackLabel; NSTextField* returnLabel;
@@ -209,7 +211,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     swingControl=[[PatternSlider alloc]initWithFrame:NSMakeRect(830,111,145,28)];swingControl.minValue=50;swingControl.maxValue=75;swingControl.integerValue=50;swingControl.continuous=YES;swingControl.target=self;swingControl.action=@selector(swingChanged:);swingControl.patternView=self;[swingControl setAccessibilityLabel:@"Swing percent (50 is straight)"];[self addSubview:swingControl];
     patternMenu=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(24,144,145,28) pullsDown:NO];patternMenu.target=self;patternMenu.action=@selector(choosePattern:);[self addSubview:patternMenu];
     [self button:@"+ Pattern" x:174 y:143 width:95 action:@selector(newPattern:)];
-    [self button:@"Duplicate" x:274 y:143 width:95 action:@selector(duplicatePattern:)];
+    [self button:@"Copy… ⇧⌘C" x:274 y:143 width:95 action:@selector(showCopy:)];
     patternLengthMenu=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(704,144,270,28) pullsDown:NO];for(int i=1;i<=Rows;i++)[patternLengthMenu addItemWithTitle:[NSString stringWithFormat:@"Length: %d %@ · ⇧⌘L",i,i==1?@"row":@"rows"]];patternLengthMenu.target=self;patternLengthMenu.action=@selector(patternLengthChanged:);[patternLengthMenu setAccessibilityLabel:@"Pattern length in rows"];patternLengthMenu.toolTip=@"1–32 rows. Shortening keeps later notes for when you extend the pattern again.";[self addSubview:patternLengthMenu];
     [self button:@"Song… ⌘P" x:374 y:143 width:105 action:@selector(showSong:)];
     [self button:@"+ Column" x:484 y:143 width:100 action:@selector(addColumn:)];
@@ -542,6 +544,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
 #include "PatternEditing.hpp"
 #include "EffectsPanel.hpp"
 #include "FillPanel.hpp"
+#include "CopyPanel.hpp"
 #include "TablePanel.hpp"
 #include "SynthPanel.hpp"
 #include "MixerPanel.hpp"
@@ -569,7 +572,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     text(@"Shift-arrows: select · ⌥ arrows: edit",720,705,11,ink());
     [color(.14,.2,.22)setFill];NSRectFill(NSMakeRect(720,730,255,6));[accent()setFill];NSRectFill(NSMakeRect(720,730,255*engine.peak.load(),6));[NSGraphicsContext restoreGraphicsState];
 }
--(void)shutdown{if(fillWindow.sheetParent)[fillWindow.sheetParent endSheet:fillWindow];[fillWindow close];[effectsWindow close];[synthWindow close];[mixerWindow close];[songWindow close];[sampleEditor close];[libraryBrowser stopPreview:nil];[libraryBrowser close];[timer invalidate];if(midiPort)MIDIPortDispose(midiPort);if(midiClient)MIDIClientDispose(midiClient);if(unit){AudioOutputUnitStop(unit);AudioUnitUninitialize(unit);AudioComponentInstanceDispose(unit);unit=nullptr;}}
+-(void)shutdown{if(fillWindow.sheetParent)[fillWindow.sheetParent endSheet:fillWindow];if(copyWindow.sheetParent)[copyWindow.sheetParent endSheet:copyWindow];[copyWindow close];[fillWindow close];[effectsWindow close];[synthWindow close];[mixerWindow close];[songWindow close];[sampleEditor close];[libraryBrowser stopPreview:nil];[libraryBrowser close];[timer invalidate];if(midiPort)MIDIPortDispose(midiPort);if(midiClient)MIDIClientDispose(midiClient);if(unit){AudioOutputUnitStop(unit);AudioUnitUninitialize(unit);AudioComponentInstanceDispose(unit);unit=nullptr;}}
 @end
 @implementation SongTable
 -(void)keyDown:(NSEvent*)event {
@@ -597,6 +600,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
         else if([title isEqual:@"View"]){NSMenuItem* bank=[menu addItemWithTitle:@"Show / Hide Instrument Bank" action:@selector(toggleBank:) keyEquivalent:@"b"];bank.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;bank.target=self.view;}
         else{NSMenuItem* undo=[menu addItemWithTitle:@"Undo Pattern Edit" action:@selector(undoPattern:) keyEquivalent:@"z"];undo.target=self.view;NSMenuItem* redo=[menu addItemWithTitle:@"Redo Pattern Edit" action:@selector(redoPattern:) keyEquivalent:@"z"];redo.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;redo.target=self.view;
             NSMenuItem* fill=[menu addItemWithTitle:@"Fill From/To…" action:@selector(showFill:) keyEquivalent:@"f"];fill.target=self.view;
+            NSMenuItem* copyTo=[menu addItemWithTitle:@"Copy Track or Pattern…" action:@selector(showCopy:) keyEquivalent:@"c"];copyTo.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;copyTo.target=self.view;
             [menu addItem:NSMenuItem.separatorItem];
             for(NSArray* spec in @[@[@"Cut",@"cut:",@"x"],@[@"Copy",@"copy:",@"c"],@[@"Paste",@"paste:",@"v"],@[@"Select Track",@"selectAll:",@"a"],@[@"Duplicate Below",@"duplicate:",@"d"]]){[menu addItemWithTitle:spec[0] action:NSSelectorFromString(spec[1]) keyEquivalent:spec[2]];}
         }}
