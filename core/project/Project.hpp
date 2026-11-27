@@ -58,7 +58,7 @@ inline bool parseProject(const std::string& text, Project& out, std::string& err
     if (!p.isObject() || !p["version"].isInt(1, 18)) return fail(error, "That isn't an OCKM TRKR project (supported versions: 8 to 18).");
     const int version = p["version"].toInt();
     if (version < 8) return fail(error, "This project is from an older OCKM TRKR (version " + std::to_string(version) + "). Open it on the Mac and save it once to update it.");
-    const int maxEffect = version >= 17 ? LastEffect : version >= 11 ? int(Pitch) : int(Colour);   // 9 was SLC before version 14, K since; R from 17
+    const int maxEffect = version >= 18 ? LastEffect : version >= 17 ? int(ReverbSend) : version >= 11 ? int(Pitch) : int(Colour);   // 9 was SLC before version 14, K since; R from 17; Q from 18
     Project r;
     r.version = version;
 
@@ -123,7 +123,7 @@ inline bool parseProject(const std::string& text, Project& out, std::string& err
             for (int r = 0; r < TableRows; r++) {
                 const Json& row = rows.array[size_t(r)];
                 if (!row.isArray() || row.size() != 6 || !row.array[0].isInt(-MaxTableTranspose, MaxTableTranspose) || !row.array[1].isInt(0, 100) ||
-                    !row.array[2].isInt(0, LastEffect) || !row.array[4].isInt(0, LastEffect) ||
+                    !row.array[2].isInt(0, LastTableEffect) || !row.array[4].isInt(0, LastTableEffect) ||
                     !row.array[3].isInt(0, effectMaxValue(row.array[2].toInt())) || !row.array[5].isInt(0, effectMaxValue(row.array[4].toInt())))
                     return fail(error, where + "'s table row " + std::to_string(r + 1) + " is out of range.");
                 s.table.rows[size_t(r)] = {row.array[0].toInt(), row.array[1].toInt(), row.array[2].toInt(), row.array[3].toInt(), row.array[4].toInt(), row.array[5].toInt()};

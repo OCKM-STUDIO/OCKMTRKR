@@ -1,6 +1,7 @@
 #include "engine/Engine.hpp"
 #include <cassert>
 #include <iostream>
+#include <string>
 using namespace tracker;
 static double rms(const std::vector<float>& b,int start,int end,int channel=0){double sum=0;for(int i=start;i<end;i++){float f=b[i*2+channel];assert(std::isfinite(f)&&std::abs(f)<=1);sum+=f*f;}return std::sqrt(sum/(end-start));}
 static Sample sine(double hz){Sample s;s.pcm.resize(48000*2);for(int i=0;i<48000;i++)s.pcm[i*2]=s.pcm[i*2+1]=.3*std::sin(2*3.141592653589793*hz*i/Rate);return s;}
@@ -132,6 +133,30 @@ int main(){
         // Off: the note plays plain.
         {Engine e;e.samples[0]=sine(440);Command c{Command::TableRowEdit,0,0,12,0};c.column=0;e.push(c);e.push({Command::On,0,60,127,0});std::vector<float> b(12000*2);e.render(b.data(),12000);assert(std::abs(crossings(b,500,5500)-low)<=2&&rms(b,1000,5000)>.05);}
         std::cout<<"PASS: tables: arpeggio loops, gate, loop off holds the last row, effects and K in rows, off plays plain\n";
+    }
+    {   // Q (chord): one step plays the shape's notes in its note column, about as loud as one note.
+        auto tone=[](const std::vector<float>& b,int from,int to,double hz){double re=0,im=0;for(int i=from;i<to;i++){re+=b[size_t(i)*2]*std::cos(2*3.141592653589793*hz*i/Rate);im+=b[size_t(i)*2]*std::sin(2*3.141592653589793*hz*i/Rate);}return std::sqrt(re*re+im*im)/(to-from);};
+        auto play=[](int effect,int value){Engine e;e.samples[0]=sine(440);e.samples[0].root=60;e.push({Command::Edit,0,0,60,127,0,effect,value});e.push({Command::PatternLength,0,32});e.push({Command::Play});
+            std::vector<float> b(12000*2);e.render(b.data(),12000);return b;};
+        const double third=440*std::pow(2.,4/12.),minorThird=440*std::pow(2.,3/12.),fifth=440*std::pow(2.,7/12.),seventh=440*std::pow(2.,10/12.);
+        auto plain=play(NoEffect,0),major=play(Chord,0),minor7=play(Chord,4);
+        assert(tone(plain,2000,10000,third)<.002&&tone(major,2000,10000,third)>.03&&tone(major,2000,10000,fifth)>.03&&tone(major,2000,10000,440)>.03);
+        assert(tone(major,2000,10000,minorThird)<.01);
+        assert(tone(minor7,2000,10000,minorThird)>.03&&tone(minor7,2000,10000,seventh)>.03&&tone(minor7,2000,10000,third)<.01);
+        assert(rms(major,2000,10000)>rms(plain,2000,10000)*.8&&rms(major,2000,10000)<rms(plain,2000,10000)*1.25);
+        assert(std::string(ChordShapes[0].tag)=="MAJ"&&effectMaxValue(Chord)==ChordCount-1);
+        // The next note in the column cuts the whole chord; clearing the step lets the whole chord go.
+        {Engine e;e.samples[0]=sine(440);e.samples[0].root=60;e.push({Command::Edit,0,0,60,127,0,Chord,0});e.push({Command::Edit,4,0,72,127,0});e.push({Command::PatternLength,0,32});e.push({Command::Play});
+         std::vector<float> b(30000*2);e.render(b.data(),30000);assert(tone(b,2000,10000,third)>.03&&tone(b,26000,30000,third)<.002);}
+        {Engine e;e.samples[0].synth=true;Command c{Command::SynthParameters,0};c.patch.engine=BraidsEngine;c.patch.attack=0;c.patch.sustain=100;c.patch.release=0;e.push(c);
+         e.push({Command::Edit,0,0,60,127,0,Chord,0});e.push({Command::PatternLength,0,32});e.push({Command::Play});
+         std::vector<float> b(12000*2);e.render(b.data(),12000);assert(rms(b,8000,12000)>.01);
+         e.push({Command::Edit,0,0,-1,100,-1});e.render(b.data(),12000);assert(rms(b,8000,12000)<.001);}
+        // Hearing a chord step plays the chord too.
+        {Engine e;e.samples[0]=sine(440);e.samples[0].root=60;e.push({Command::Audition,0,60,100,0,Chord,0});std::vector<float> b(12000*2);e.render(b.data(),12000);assert(tone(b,2000,10000,third)>.03);}
+        // Tables can't start chords: a table row's Q is clamped to the last table effect.
+        {Engine e;e.samples[0]=sine(440);e.push({Command::TableSettings,0,1,4,1,0});Command c{Command::TableRowEdit,0,0,0,100,Chord,0};c.column=0;e.push(c);e.push({Command::On,0,60,127,0});std::vector<float> b(12000*2);e.render(b.data(),12000);assert(tone(b,2000,10000,third)<.002);}
+        std::cout<<"PASS: chords: shapes, level, cut by the next note, released when cleared, heard on audition, not from tables\n";
     }
     {   // Clearing a step lets go of the held synth note it started; editing another step doesn't.
         Engine e;e.samples[0].synth=true;Command c{Command::SynthParameters,0};c.patch.engine=BraidsEngine;c.patch.attack=0;c.patch.sustain=100;c.patch.release=0;e.push(c);

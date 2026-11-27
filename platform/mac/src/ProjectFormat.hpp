@@ -13,7 +13,7 @@ static NSDictionary* tableDictionary(const InstrumentTable& t){
 static BOOL validTableDictionary(id t){
     if(![t isKindOfClass:NSDictionary.class]||!projectInteger(t[@"on"],0,1)||!projectInteger(t[@"speed"],0,TableSpeeds-1)||!projectInteger(t[@"length"],1,TableRows)||!projectInteger(t[@"loop"],-1,TableRows-1))return NO;
     id rows=t[@"rows"];if(![rows isKindOfClass:NSArray.class]||[rows count]!=TableRows)return NO;
-    for(id r in rows){if(![r isKindOfClass:NSArray.class]||[r count]!=6||!projectInteger(r[0],-MaxTableTranspose,MaxTableTranspose)||!projectInteger(r[1],0,100)||!projectInteger(r[2],0,LastEffect)||!projectInteger(r[4],0,LastEffect))return NO;
+    for(id r in rows){if(![r isKindOfClass:NSArray.class]||[r count]!=6||!projectInteger(r[0],-MaxTableTranspose,MaxTableTranspose)||!projectInteger(r[1],0,100)||!projectInteger(r[2],0,LastTableEffect)||!projectInteger(r[4],0,LastTableEffect))return NO;
         if(!projectInteger(r[3],0,effectMaxValue([r[2]intValue]))||!projectInteger(r[5],0,effectMaxValue([r[4]intValue])))return NO;}
     return YES;
 }
@@ -127,7 +127,7 @@ static NSDictionary* normalizeProject(id p){
             [bank addObject:rows];}
         input[@"patterns"]=bank;
     }
-    NSMutableDictionary* result=[normalizePatternProject(input,version>=17?LastEffect:version>=11?int(Pitch):int(Colour),version>=12,version>=13) mutableCopy];if(!result)return nil;
+    NSMutableDictionary* result=[normalizePatternProject(input,version>=18?LastEffect:version>=17?int(ReverbSend):version>=11?int(Pitch):int(Colour),version>=12,version>=13) mutableCopy];if(!result)return nil;
     NSMutableArray* instruments=[NSMutableArray array];
     for(id instrument in result[@"instruments"]){NSMutableDictionary* inst=[instrument mutableCopy];id edit=inst[@"sampleEdit"];
         if(edits){

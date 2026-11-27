@@ -18,11 +18,21 @@ namespace tracker {
 constexpr int Tracks=16, Instruments=48, Rows=32, Voices=64, NoteColumns=4, MaxPatterns=32, MaxSong=128;
 constexpr double Rate=48000;
 constexpr int MaxTrackLevel=400;
-enum Effect { NoEffect, Pan, Offset, Chance, LowPass, HighPass, DelaySend, Timbre, Colour, Pitch, ReverbSend };
-constexpr int LastEffect=ReverbSend;
+enum Effect { NoEffect, Pan, Offset, Chance, LowPass, HighPass, DelaySend, Timbre, Colour, Pitch, ReverbSend, Chord };
+constexpr int LastEffect=Chord;
+constexpr int LastTableEffect=ReverbSend;   // a table changes a sounding note, so it can't start a chord
+// Q (chord): the step's note plus up to three more, in semitones above it. The value picks the shape.
+struct ChordShape { const char* tag; const char* name; int count; int notes[4]; };
+inline constexpr ChordShape ChordShapes[]={
+    {"MAJ","major",3,{0,4,7}},{"MIN","minor",3,{0,3,7}},{"7","seventh",4,{0,4,7,10}},{"MA7","major 7th",4,{0,4,7,11}},
+    {"MI7","minor 7th",4,{0,3,7,10}},{"SU2","sus2",3,{0,2,7}},{"SU4","sus4",3,{0,5,7}},{"DIM","diminished",3,{0,3,6}},
+    {"AUG","augmented",3,{0,4,8}},{"6","sixth",4,{0,4,7,9}},{"MI6","minor 6th",4,{0,3,7,9}},{"AD9","add 9",4,{0,4,7,14}},
+    {"MI9","minor 9th (no 5th)",4,{0,3,10,14}},{"M11","minor 11th (dub)",4,{0,3,10,17}},{"5","power (root, 5th)",2,{0,7}},
+    {"5+8","root, 5th, octave",3,{0,7,12}},{"OCT","octave",2,{0,12}}};
+constexpr int ChordCount=int(sizeof(ChordShapes)/sizeof(ChordShapes[0]));
 // Pitch (K) shifts one step by -24..+24 semitones, stored 0..48 with 24 as no change.
 constexpr int PitchCentre=24;
-inline int effectMaxValue(int effect){return effect==Offset?99:effect==Pitch?2*PitchCentre:100;}
+inline int effectMaxValue(int effect){return effect==Offset?99:effect==Pitch?2*PitchCentre:effect==Chord?ChordCount-1:100;}
 struct TrackMix { int level=100,pan=50; bool mute=false,solo=false; };
 struct Cell { int note=-1, velocity=100, instrument=-1, effect=NoEffect, value=0; };
 using PatternData = std::array<std::array<std::array<Cell,NoteColumns>,Tracks>,Rows>;
@@ -73,6 +83,14 @@ class Engine {
     bool sustain=false; uint32_t random=0x12345678;
     void on(int track,int note,int velocity,int instrument,bool sequence=false,int effect=NoEffect,int value=0,int column=0) {
         if(track<0||track>=Tracks||note<0||note>127||instrument<0||instrument>=Instruments||samples[instrument].empty()) return;
+        // A chord is one voice per note, quieter each so the chord is about as loud as one note.
+        if(effect==Chord){
+            const ChordShape& shape=ChordShapes[std::clamp(value,0,ChordCount-1)];
+            const uint64_t before=age;const float gain=1.f/std::sqrt(float(shape.count));
+            for(int i=0;i<shape.count;i++)if(note+shape.notes[i]<=127)on(track,note+shape.notes[i],velocity,instrument,sequence,NoEffect,0,column);
+            for(auto& v:voices)if(v.active&&v.age>before)v.gain*=gain;
+            lastNote.store(note);return;
+        }
         const Sample& sound=samples[instrument];
         // Slices on keys: the note picks the slice. A slice the sample doesn't have is silent.
         const int slice=!sound.synth&&sound.sliceKeys?note-SliceBaseNote:-1;
@@ -166,7 +184,7 @@ class Engine {
         switch(c.type) {
         case Command::On: if(c.c) on(c.a,c.b,std::clamp(c.c,1,127),c.d); else off(c.b); break;
         case Command::Off: off(c.b); break;
-        case Command::Audition: {auto before=age;on(c.a,c.b,100,c.d);if(age!=before)for(auto& v:voices)if(v.active&&v.age==age&&!v.sequence)v.auditionFrames=int(Rate*.6);break;}
+        case Command::Audition: {auto before=age;on(c.a,c.b,100,c.d,false,c.e==Chord?int(Chord):int(NoEffect),c.f);if(age!=before)for(auto& v:voices)if(v.active&&v.age>before&&!v.sequence)v.auditionFrames=int(Rate*.6);break;}   // e Chord, f its shape: hear the whole chord
         case Command::SynthParameters: if(c.a>=0&&c.a<Instruments){patches[c.a]=clampPatch(c.patch);updateEnvelopeRates(c.a);}break;
         case Command::PlaySong: songMode=true;orderPosition=std::clamp(c.b,0,songLength-1);activePattern=song[orderPosition];startPlayback(c.a);break;
         case Command::Play: songMode=false;activePattern=std::clamp(c.b,0,MaxPatterns-1);cuedPattern=-1;startPlayback(c.a);break;
@@ -198,7 +216,7 @@ class Engine {
         case Command::InstrumentEQ: if(c.a>=0&&c.a<Instruments){auto& fx=effects[c.a];fx.eqLow=std::clamp(c.b,-MaxEqGain,MaxEqGain);fx.eqMid=std::clamp(c.c,-MaxEqGain,MaxEqGain);fx.eqFreq=std::clamp(c.d,0,100);fx.eqHigh=std::clamp(c.e,-MaxEqGain,MaxEqGain);eqs[c.a].prepare(fx.eqLow,fx.eqMid,fx.eqFreq,fx.eqHigh);}break;
         case Command::TableSettings: if(c.a>=0&&c.a<Instruments){auto& t=tables[c.a];t.on=c.b!=0;t.speed=std::clamp(c.c,0,TableSpeeds-1);t.length=std::clamp(c.d,1,TableRows);t.loop=std::clamp(c.e,-1,TableRows-1);}break;
         case Command::TableRowEdit: if(c.a>=0&&c.a<Instruments&&c.b>=0&&c.b<TableRows){
-            const int f1=std::clamp(c.e,0,LastEffect),f2=std::clamp(c.g,0,LastEffect);
+            const int f1=std::clamp(c.e,0,LastTableEffect),f2=std::clamp(c.g,0,LastTableEffect);
             tables[c.a].rows[c.b]={std::clamp(c.c,-MaxTableTranspose,MaxTableTranspose),std::clamp(c.d,0,100),f1,std::clamp(c.f,0,effectMaxValue(f1)),f2,std::clamp(c.column,0,effectMaxValue(f2))};}break;
         case Command::Live: liveTracks=c.b&0xFFFF;live.set(c.a&LiveAll,bpm.load());break;
         case Command::ReverbEffects: reverbSettings={std::clamp(c.a,0,100),std::clamp(c.b,0,100),std::clamp(c.c,0,100)};reverb.configure(reverbSettings);break;
@@ -251,7 +269,7 @@ public:
                     // resonator rings out over its own release instead: the ring is the sound.
                     for(auto& v:voices) if(v.active&&v.sequence&&v.track==t&&v.column==col){v.releasing=true;v.releaseStarted=false;const bool ringOut=v.synth&&patches[v.instrument].engine==RingsEngine;v.releaseRate=cell.note==-2||ringOut?(v.synth?releaseRates[v.instrument]:float(1./(.035*Rate))):float(1./(.002*Rate));}
                     if(cell.note>=0){const auto before=age;on(t,cell.note,cell.velocity,cell.instrument,true,cell.effect,cell.value,col);
-                        if(age!=before)for(auto& v:voices)if(v.active&&v.age==age){v.stepPattern=activePattern;v.stepRow=cursor;}}
+                        if(age!=before)for(auto& v:voices)if(v.active&&v.age>before){v.stepPattern=activePattern;v.stepRow=cursor;}}
                 }
                 untilRow+=Rate*60./bpm.load()/4.*(swingOdd?(100-swing)/50.:swing/50.);swingOdd=!swingOdd;cursor=(cursor+1)%patternLengths[activePattern];if(cursor==0)advancePattern=true;
             }

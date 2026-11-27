@@ -68,6 +68,11 @@ int main(){@autoreleasepool {
     // Typing K's value: semitones 00-24, and minus flips it down.
     v->numberEntry=nil;[v enterNumber:@"0"];[v enterNumber:@"7"];assert(v->cells[5][3][0].value==PitchCentre+7);
     [v keyDown:key(@"-")];assert(v->cells[5][3][0].value==PitchCentre-7);v->numberEntry=nil;[v enterNumber:@"1"];[v enterNumber:@"2"];assert(v->cells[5][3][0].value==PitchCentre-12);
+    // Q chooses a chord; typed numbers pick the shape (0..16), and it survives a save.
+    v->selectedRow=6;v->selectedTrack=2;v->selectedNoteColumn=0;v->cells[6][2][0]={60,100,0,NoEffect,0};v->selectedField=3;[v keyDown:key(@"q")];
+    assert(v->cells[6][2][0].effect==Chord&&v->cells[6][2][0].value==0);v->selectedField=4;v->numberEntry=nil;[v enterNumber:@"4"];assert(v->cells[6][2][0].value==4);
+    v->numberEntry=nil;[v enterNumber:@"9"];[v enterNumber:@"9"];assert(v->cells[6][2][0].value<=ChordCount-1);
+    {NSDictionary* saved=[v project];assert(normalizeProject(saved));TrackerView* back=[[TrackerView alloc]initWithFrame:NSMakeRect(0,0,1000,840)];assert([back restoreProject:saved]);assert(back->patterns[0][6][2][0].effect==Chord||back->cells[6][2][0].effect==Chord);[back shutdown];}
     // Arrow keys must be consumed by the swing control, not move the pattern cursor.
     int oldField=v->selectedField;[v->swingControl keyDown:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil characters:@"" charactersIgnoringModifiers:@"" isARepeat:NO keyCode:124]];
     assert(v->swingControl.integerValue==51&&v->selectedField==oldField);

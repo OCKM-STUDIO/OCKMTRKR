@@ -86,8 +86,14 @@ std::string noteName(int n) {
     return std::string(names[n % 12]) + std::to_string(n / 12 - 1).substr(0, 1);
 }
 
+// A chord shape in the FX value's three characters: MAJ, MI7, 5+8.
+std::string chordTag(int value) {
+    std::string t = ChordShapes[std::clamp(value, 0, ChordCount - 1)].tag;
+    return t + std::string(3 - t.size(), ' ');
+}
+
 const char* effectName(int e) {
-    static const char* names[] = {"NO EFFECT", "PAN", "SAMPLE OFFSET", "CHANCE", "LOW-PASS CUTOFF", "HIGH-PASS CUTOFF", "DELAY SEND", "TIMBRE", "COLOUR / MORPH", "PITCH", "REVERB SEND"};
+    static const char* names[] = {"NO EFFECT", "PAN", "SAMPLE OFFSET", "CHANCE", "LOW-PASS CUTOFF", "HIGH-PASS CUTOFF", "DELAY SEND", "TIMBRE", "COLOUR / MORPH", "PITCH", "REVERB SEND", "CHORD"};
     return e >= 0 && e <= LastEffect ? names[e] : "?";
 }
 
@@ -340,6 +346,14 @@ public:
         return chops.empty() ? 1 : int(chops.size()) + 1;
     }
     // A note on a sliced instrument as its slice: #01 for C-4.
+    // The notes a chord step plays, as names: "C-4 E-4 G-4".
+    std::string chordNotes(const Cell& c) const {
+        if (c.note < 0) return "(on a note)";
+        const ChordShape& shape = ChordShapes[std::clamp(c.value, 0, ChordCount - 1)];
+        std::string out;
+        for (int i = 0; i < shape.count; i++) if (c.note + shape.notes[i] <= 127) out += (i ? " " : "") + noteName(c.note + shape.notes[i]);
+        return out;
+    }
     std::string noteText(const Cell& c) const {
         if (c.note >= 0 && sliced(c.instrument)) return "#" + two(c.note - SliceBaseNote + 1);
         return noteName(c.note);
@@ -365,7 +379,7 @@ public:
     // ---- editing ----
     void sendCell(int r, int l) { engine->push(editCommand(pat, r, lanes[size_t(l)], cellAt(pattern(), r, lanes[size_t(l)]))); }
     void audition(const Cell& c, int track) {
-        if (c.note >= 0 && c.instrument >= 0) engine->push({Command::Audition, track, c.note, 100, c.instrument});
+        if (c.note >= 0 && c.instrument >= 0) engine->push({Command::Audition, track, c.note, 100, c.instrument, c.effect, c.value});   // a chord step plays its chord
     }
     void remember(const Cell& c) {
         if (c.note >= 0 && !sliced(c.instrument)) { lastNote = c.note; lastNoteInstrument = c.instrument; }
@@ -1588,7 +1602,7 @@ public:
         }
         TableRow& r = t.rows[size_t(tableRow)];
         auto effect = [&](int& fx, int& value) {
-            const int step = dx ? dx : -dy, n = LastEffect + 1;
+            const int step = dx ? dx : -dy, n = LastTableEffect + 1;   // no chords in a table: it changes a note already playing
             fx = (fx + step + n) % n;
             if (fx == Chance) fx = (fx + step + n) % n;   // chance means nothing to a note already playing
             value = defaultEffectValue(fx);
@@ -2438,7 +2452,7 @@ public:
                     c.instrument >= 0 ? two(c.instrument + 1) : "--",
                     c.note >= 0 ? three(c.velocity) : "---",
                     std::string(1, c.effect ? effectLetter(c.effect) : '-'),
-                    c.effect == Pitch ? signedTwo(c.value - PitchCentre) : c.effect ? three(c.value) : "---"};
+                    c.effect == Pitch ? signedTwo(c.value - PitchCentre) : c.effect == Chord ? chordTag(c.value) : c.effect ? three(c.value) : "---"};
                 const int offsets[5] = {0, 4, 7, 11, 12};
                 // A slice shows in gold, or red when the sample hasn't got that slice.
                 const ui::Colour noteColour = sliceMissing(c) ? pal::red : c.note >= 0 && sliced(c.instrument) ? pal::gold : pal::text;
@@ -2488,6 +2502,7 @@ public:
             case Field::Effect:
             case Field::Value:
                 if (c.effect == Pitch) info = "PITCH " + signedTwo(c.value - PitchCentre) + " SEMITONES \x06 this step only";
+                else if (c.effect == Chord) info = "CHORD " + chordNotes(c) + " \x06 " + ChordShapes[std::clamp(c.value, 0, ChordCount - 1)].name;
                 else info = std::string(effectName(c.effect)) + (c.effect ? " " + std::to_string(c.value) : " \x06 A+\x03\x01 chooses one");
                 break;
             }
