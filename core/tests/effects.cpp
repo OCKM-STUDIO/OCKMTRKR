@@ -156,6 +156,22 @@ int main(){
         {Engine e;e.samples[0]=sine(440);e.samples[0].root=60;e.push({Command::Audition,0,60,100,0,Chord,0});std::vector<float> b(12000*2);e.render(b.data(),12000);assert(tone(b,2000,10000,third)>.03);}
         // Tables can't start chords: a table row's Q is clamped to the last table effect.
         {Engine e;e.samples[0]=sine(440);e.push({Command::TableSettings,0,1,4,1,0});Command c{Command::TableRowEdit,0,0,0,100,Chord,0};c.column=0;e.push(c);e.push({Command::On,0,60,127,0});std::vector<float> b(12000*2);e.render(b.data(),12000);assert(tone(b,2000,10000,third)<.002);}
+        // The same chord again later in the column plays the whole chord every time, sample, Braids and Plaits, with the handheld's budget too.
+        for(int kind=0;kind<4;kind++){
+            Engine e;if(kind>=2)e.budget=rg40xxvBudget();
+            if(kind){e.samples[0].synth=true;Command c{Command::SynthParameters,0};c.patch.engine=kind==1?BraidsEngine:PlaitsEngine;c.patch.model=kind==3?0:8;c.patch.attack=0;c.patch.sustain=100;c.patch.release=20;e.push(c);}
+            else{e.samples[0]=sine(440);e.samples[0].pcm.resize(48000*2*8);for(int i=48000;i<48000*8;i++)e.samples[0].pcm[size_t(i)*2]=e.samples[0].pcm[size_t(i)*2+1]=float(.3*std::sin(2*3.141592653589793*440*i/Rate));e.samples[0].root=60;}
+            e.push({Command::Edit,0,0,60,100,0,Chord,0});e.push({Command::Edit,16,0,60,100,0,Chord,0});e.push({Command::PatternLength,0,32});e.push({Command::Play});
+            std::vector<float> b(size_t(6000*32*2)*2);e.render(b.data(),unsigned(6000*32*2));
+            const double base=kind?261.6255653:440,major3=base*std::pow(2.,4/12.);
+            for(int at:{0,16,32,48}){const int f=at*6000;assert(tone(b,f+1000,f+5000,major3)>tone(b,f+1000,f+5000,base)*.5);}
+        }
+        // Editing a chord step while it plays: another field (velocity) keeps the whole chord; a new shape lets it go.
+        {Engine e;e.samples[0].synth=true;Command c{Command::SynthParameters,0};c.patch.engine=PlaitsEngine;c.patch.model=8;c.patch.attack=0;c.patch.sustain=100;c.patch.release=0;e.push(c);
+         e.push({Command::Edit,0,0,60,100,0,Chord,0});e.push({Command::PatternLength,0,32});e.push({Command::Play});
+         const double major3=261.6255653*std::pow(2.,4/12.);std::vector<float> b(12000*2);e.render(b.data(),12000);assert(tone(b,8000,12000,major3)>.01);
+         e.push({Command::Edit,0,0,60,90,0,Chord,0});e.render(b.data(),12000);assert(tone(b,8000,12000,major3)>.01);    // velocity: still the chord
+         e.push({Command::Edit,0,0,60,90,0,Chord,1});e.render(b.data(),12000);assert(rms(b,8000,12000)<.001);}           // another shape: let go
         std::cout<<"PASS: chords: shapes, level, cut by the next note, released when cleared, heard on audition, not from tables\n";
     }
     {   // Clearing a step lets go of the held synth note it started; editing another step doesn't.
