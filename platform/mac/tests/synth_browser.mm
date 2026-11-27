@@ -48,4 +48,18 @@ int main(){@autoreleasepool {
     [v->synthPreferences setObject:@[@(-1),@24,@8] forKey:@"plaitsFavouriteModels"];[other loadSynthFavourites];assert(other->plaitsFavourites.count==1&&[other->plaitsFavourites containsIndex:8]&&other->synthFavourites.count==2);
     [v->synthPreferences removePersistentDomainForName:domain];[v->synthWindow close];[v shutdown];[other shutdown];
     puts("PASS: all 47 stable model IDs, non-destructive category browsing, parameter help, isolated favourite persistence, empty favourites, project round-trip, keyboard focus/star shortcuts, Plaits page and engine switching");
+    // BSS and 03: their pages show a slider for every control instead of the model browser.
+    {TrackerView* b=[[TrackerView alloc]initWithFrame:NSMakeRect(0,0,1000,840)];[b buildSynthWindow];b->selectedInstrument=6;
+     [b useBssEngine:nil];assert(b->synthPatches[6].engine==BssEngine&&b->synthPage==BssEngine);
+     int shown=0;for(NSSlider* s in b->bassSliders)shown+=!s.hidden;assert(shown==bssControlCount&&b->synthCategory.hidden&&b->synthModel.hidden&&b->synthSliders[0].hidden&&b->synthSliders[6].hidden);
+     NSSlider* first=b->bassSliders[0];assert(first.tag==0&&[b->bassLabels[0].stringValue hasPrefix:@"Cutoff"]);   // MAIN's first: cutoff
+     first.doubleValue=77;[b bassSliderChanged:first];assert(b->synthPatches[6].bass[0]==77&&[[b project][@"instruments"][6][@"synth"][@"bass"][@"cutoff"]intValue]==77);
+     assert([b recallSynthPresetID:@"builtin:3:4"]&&b->synthPatches[6].bass==builtInPresets(BssEngine)[4].patch.bass);
+     assert(!b->synthSavePreset.enabled);
+     [b useAcidEngine:nil];assert(b->synthPatches[6].engine==AcidEngine);
+     shown=0;for(NSSlider* s in b->bassSliders)shown+=!s.hidden;assert(shown==acidControlCount);
+     NSSlider* wave=nil;for(NSSlider* s in b->bassSliders)if(!s.hidden&&s.tag==0)wave=s;assert(wave&&wave.maxValue==1&&[[b->bassLabels[[b->bassSliders indexOfObject:wave]] stringValue] hasSuffix:@"saw"]);
+     [b showBraidsPage:nil];assert(!b->synthCategory.hidden&&!b->synthSliders[0].hidden&&b->bassSliders[0].hidden);
+     [b->synthWindow close];[b shutdown];
+     puts("PASS: BSS and 03 pages: every control as a slider, presets, engine switching");}
 }return 0;}

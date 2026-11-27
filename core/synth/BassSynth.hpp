@@ -54,6 +54,32 @@ constexpr int bassFind(int engine, const char* id) {
     return -1;
 }
 
+// What each control does, for the Synth editors' help.
+inline const char* bassHelp(int engine, int k) {
+    static const char* bss[] = {
+        "Cutoff - how open the filter is. T on a step moves it.", "Decay - how long the filter and the pluck take to close.",
+        "Resonance - the filter's peak at the cutoff.", "Env amount - how far each note opens the filter. B on a step moves it.",
+        "Sub - the sine an octave below.", "Saw - the bright saw on top.", "Detune - the saws pulled apart for width.",
+        "Glide - how long a slide (A: SLD) takes to reach the new note.", "Attack - how fast the note comes in.",
+        "Sustain - the level held while the note is on.", "Release - how long it fades after the note ends.",
+        "Drive - warm saturation.", "Vel > filter - how much harder notes open the filter.", "Tone - the high end, from dark to bright.",
+        "Swarm - six more detuned saws, spread wide."};
+    static const char* acid[] = {
+        "Wave - saw or square.", "Cutoff - the filter's opening. T on a step moves it.", "Resonance - the squelch.",
+        "Env mod - how far each note opens the filter. B on a step moves it.", "Decay - how long the filter takes to close.",
+        "Accent - how much an accented step (A: ACC) punches.", "Slide time - how long a slide (A: SLD) takes.",
+        "Grit - drive, then overdrive, then a muffler; the level stays level."};
+    if (engine == AcidEngine) return k >= 0 && k < acidControlCount ? acid[k] : "";
+    return k >= 0 && k < bssControlCount ? bss[k] : "";
+}
+// The control at position k when the pages are read in order (every control is on one page).
+constexpr int bassControlInPageOrder(int engine, int k) {
+    int n = 0;
+    for (int g = 0; g < bassPageCount(engine); g++)
+        for (int j = 0; j < bassPages(engine)[g].count; j++) { if (n == k) return bassPages(engine)[g].controls[j]; n++; }
+    return k;
+}
+
 // One track's bass: both instruments, made ready the first time each plays. Everything runs
 // on the audio thread. Notes take effect at the next 16-frame block (a third of a millisecond).
 class BassUnit {

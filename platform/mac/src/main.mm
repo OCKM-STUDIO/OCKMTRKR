@@ -126,6 +126,8 @@ static bool testMode=false;
     NSMutableIndexSet* synthFavourites;NSMutableIndexSet* plaitsFavourites;NSMutableIndexSet* ringsFavourites;NSUserDefaults* synthPreferences;int synthCategoryIndex,synthBrowserInstrument,synthBrowserModel,synthPage;
     NSButton* synthFavourite;NSButton* synthAuditionButton;NSTextField* synthTimbreHelp;NSTextField* synthColourHelp;NSTextField* synthModelHelp;
     NSArray<NSSlider*>* synthSliders;NSArray<NSTextField*>* synthLabels;NSButton* synthCreate;NSTextField* synthDescription;
+    // BSS and 03: a slider for every control, shown on their pages instead of the model browser.
+    NSArray<NSSlider*>* bassSliders;NSArray<NSTextField*>* bassLabels;NSArray<NSView*>* browserViews;
     std::array<TrackMix,Tracks> trackMix;
     MixerWindow* mixerWindow;
     NSArray<KeyboardSlider*>* mixerLevels;NSArray<KeyboardSlider*>* mixerPans;
@@ -596,7 +598,9 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     if(!pcm.empty()){NSBezierPath* wave=[NSBezierPath bezierPath];for(int x=0;x<255;x++){size_t begin=(pcm.size()/2)*x/255,end=(pcm.size()/2)*(x+1)/255;float maximum=0;for(size_t i=begin;i<end;i+=std::max(size_t(1),(end-begin)/64))maximum=std::max(maximum,std::abs(pcm[i*2]));[wave moveToPoint:NSMakePoint(720+x,475-maximum*25)];[wave lineToPoint:NSMakePoint(720+x,475+maximum*25)];}[accent()setStroke];[wave stroke];}
     if(engine.samples[selectedInstrument].synth){
         BOOL plaits=synthPatches[selectedInstrument].engine==PlaitsEngine,rings=synthPatches[selectedInstrument].engine==RingsEngine;auto patch=synthPatches[selectedInstrument];
-        text(plaits?@"PLAITS · LIVE SYNTH":rings?@"RINGS · LIVE SYNTH":@"BRAIDS · LIVE SYNTH",720,457,13,accent(),true);
+        const int kind=patch.engine;
+        text(isBassEngine(kind)?[NSString stringWithFormat:@"%s · MONO BASS",kind==BssEngine?"BSS":"03"]:plaits?@"PLAITS · LIVE SYNTH":rings?@"RINGS · LIVE SYNTH":@"BRAIDS · LIVE SYNTH",720,457,13,accent(),true);
+        if(isBassEngine(kind))text([NSString stringWithFormat:@"CUT %03d  /  %s %03d",patch.bass[size_t(bassTimbreControl(kind))],kind==BssEngine?"ENV":"MOD",patch.bass[size_t(bassColourControl(kind))]],720,483,12,ink(),true);else
         text(plaits?[NSString stringWithFormat:@"HAR %03d  /  TIM %03d  /  MOR %03d",patch.harmonics,patch.timbre,patch.colour]:rings?[NSString stringWithFormat:@"STR %03d BRI %03d DAM %03d POS %03d",patch.harmonics,patch.timbre,patch.colour,patch.position]:[NSString stringWithFormat:@"TIM %03d  /  COL %03d",patch.timbre,patch.colour],720,483,12,ink(),true);
         text(@"Note = pitch · OFF releases envelope",720,512,11,ink());
     }else text([NSString stringWithFormat:@"%.2f sec  ·  stereo",pcm.size()/2/Rate],720,512,11,color(.55,.63,.69),true);

@@ -1,5 +1,6 @@
 // Personal patches are independent of songs. Braids and Plaits each keep their own list.
--(NSMutableArray<NSDictionary*>*)presetList:(int)kind {return kind==PlaitsEngine?plaitsPresets:kind==RingsEngine?ringsPresets:synthPresets;}
+// BSS and 03 have their built-in presets only, for now: saving your own is for the other engines.
+-(NSMutableArray<NSDictionary*>*)presetList:(int)kind {static NSMutableArray* none=[NSMutableArray array];[none removeAllObjects];return isBassEngine(kind)?none:kind==PlaitsEngine?plaitsPresets:kind==RingsEngine?ringsPresets:synthPresets;}
 static NSString* presetsKey(int kind){return kind==PlaitsEngine?@"plaitsPresetsV1":kind==RingsEngine?@"ringsPresetsV1":@"braidsPresetsV1";}
 // Built-in presets (core/synth/BuiltInPresets.hpp) have ids "builtin:<engine>:<index>"; they can be
 // recalled like saved ones but never replaced or deleted.
@@ -66,9 +67,8 @@ static NSString* presetsKey(int kind){return kind==PlaitsEngine?@"plaitsPresetsV
     [synthWindow makeKeyAndOrderFront:nil];[synthWindow makeFirstResponder:synthPresetMenu];
 }
 -(BOOL)recallSynthPresetID:(id)identifier {
-    NSDictionary* preset=[self synthPresetWithID:identifier engine:BraidsEngine];int soundEngine=BraidsEngine;
-    if(!preset){preset=[self synthPresetWithID:identifier engine:PlaitsEngine];soundEngine=PlaitsEngine;}
-    if(!preset){preset=[self synthPresetWithID:identifier engine:RingsEngine];soundEngine=RingsEngine;}
+    NSDictionary* preset=nil;int soundEngine=BraidsEngine;
+    for(int kind:{BraidsEngine,PlaitsEngine,RingsEngine,BssEngine,AcidEngine})if(!preset){preset=[self synthPresetWithID:identifier engine:kind];soundEngine=kind;}
     if(!preset)return NO;
     if(!engine.samples[selectedInstrument].synth){if(!engine.samples[selectedInstrument].empty())return NO;if(![self createSynthAtSlot:selectedInstrument engine:soundEngine])return NO;}
     SynthPatch sound=synthFromDictionary(preset[@"patch"]);sound.engine=soundEngine;synthPatches[selectedInstrument]=clampPatch(sound);synthPresetOrigins[@(selectedInstrument)]=preset[@"id"];synthPage=soundEngine;
@@ -76,7 +76,7 @@ static NSString* presetsKey(int kind){return kind==PlaitsEngine?@"plaitsPresetsV
 }
 -(void)synthPresetChanged:(id)sender {[self recallSynthPresetID:synthPresetMenu.selectedItem.representedObject];}
 -(void)syncSynthPresetMenu {
-    int page=synthPage==PlaitsEngine||synthPage==RingsEngine?synthPage:BraidsEngine;NSArray* list=[self presetList:page];
+    int page=knownEngine(synthPage)?synthPage:BraidsEngine;NSArray* list=[self presetList:page];
     BOOL same=engine.samples[selectedInstrument].synth&&synthPatches[selectedInstrument].engine==page;
     NSDictionary* origin=same?[self synthPresetWithID:synthPresetOrigins[@(selectedInstrument)] engine:page]:nil;
     NSString* current=origin?[NSString stringWithFormat:@"Current: %@%@",origin[@"name"],[origin[@"patch"]isEqual:synthDictionary(synthPatches[selectedInstrument])]?@"":@" (edited)"]:@"Choose a saved preset…";
@@ -91,5 +91,5 @@ static NSString* presetsKey(int kind){return kind==PlaitsEngine?@"plaitsPresetsV
         if(b.group!=lastGroup){lastGroup=b.group;NSMenuItem* header=[[NSMenuItem alloc]initWithTitle:[NSString stringWithFormat:@"Built-in · %s",presetGroupNames[b.group]] action:nil keyEquivalent:@""];header.enabled=NO;[synthPresetMenu.menu addItem:header];}
         NSMenuItem* item=[[NSMenuItem alloc]initWithTitle:@(b.name) action:nil keyEquivalent:@""];item.indentationLevel=1;item.representedObject=[NSString stringWithFormat:@"builtin:%d:%d",page,i];[synthPresetMenu.menu addItem:item];
     }
-    [synthPresetMenu selectItemAtIndex:0];synthPresetMenu.enabled=engine.samples[selectedInstrument].synth||engine.samples[selectedInstrument].empty();synthSavePreset.enabled=engine.samples[selectedInstrument].synth;
+    [synthPresetMenu selectItemAtIndex:0];synthPresetMenu.enabled=engine.samples[selectedInstrument].synth||engine.samples[selectedInstrument].empty();synthSavePreset.enabled=engine.samples[selectedInstrument].synth&&!isBassEngine(synthPatches[selectedInstrument].engine);
 }

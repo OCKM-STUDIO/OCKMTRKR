@@ -58,7 +58,7 @@ Rings, Mutable Instruments' resonator, is the third engine. **Command-6** shows 
 - **A** on a step (shown ACD on the Mac): **ACC** an accent, **SLD** a slide from the note before (it glides there without a new attack; BSS's glide time is its Glide control, 03's its Slide time) and **BTH** both. A slide after an OFF glides in from where the last note was.
 - **T** moves the cutoff and **B** the envelope depth (BSS's env amount, 03's env mod), on a note's step, on blank steps under a held or sliding note, and in tables, so a table sweeps the filter within a step.
 
-On the handheld they're **BSS…** and **03…** in an instrument's menu. The Synth editor shows one page at a time; **◀▶** turns the page. In the instrument list they're marked **b** and **3**. On the Mac, projects with them open and save, and patterns show and type **A**; the Synth window doesn't edit them yet. Their cost on the handheld is an estimate until `voice_bench --bass` has been run there.
+On the handheld they're **BSS…** and **03…** in an instrument's menu. The Synth editor shows one page at a time; **◀▶** turns the page. In the instrument list they're marked **b** and **3**. On the Mac, the Synth window has a **BSS page (⌘7)** and an **03 page (⌘8)**; Shift with the number uses that engine in the current slot. Each shows a slider for every control, in page order, in place of the model browser, and the Presets menu holds the built-in sounds (saving your own BSS and 03 presets isn't there yet). Patterns show and type **A** as ACD. Their cost on the handheld is an estimate until `voice_bench --bass` has been run there.
 
 The built-in presets (Plaits, Braids, Rings, BSS and 03) are listed in each page's Presets menu under your own saved ones.
 
