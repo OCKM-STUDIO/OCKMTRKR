@@ -633,7 +633,7 @@ public:
                 else if (!spec().path.empty() || spec().demo >= 0) { screen = ScrSound; sampleRow = RChops; }   // the sample editor
                 else openBrowser();
             }
-            else if (fields[size_t(instRow)] == ITable) { screen = ScrTable; aUsed = true; }
+            else if (fields[size_t(instRow)] == ITable) { screen = ScrTable; aUsed = true; if (!spec().table.on) { tableRow = -1; tableCol = 0; } }   // off: start on its switch
             else if (fields[size_t(instRow)] == IOneShot || fields[size_t(instRow)] == IKeys) editInstrument(fields[size_t(instRow)], 1, 0);
             else if (fields[size_t(instRow)] == ILevel) { matchLevel(inst); say("Level matched: " + std::string(spec().fx.level > 0 ? "+" : "") + std::to_string(spec().fx.level) + " dB"); }
             else if (fields[size_t(instRow)] == IRoot) { detectRoot(inst); say(rootFrom[size_t(inst)] == RootDetected ? "It's " + noteName(spec().root) : "No clear pitch: C-4 plays it as recorded"); }
@@ -1573,7 +1573,11 @@ public:
         InstrumentTable& t = spec().table;
         const int dx = b == Left ? -1 : b == Right ? 1 : 0, dy = b == Up ? -1 : b == Down ? 1 : 0;
         const int cols = tableRow < 0 ? 4 : TableCols;
-        if ((dx || dy) && in.held(A)) { aUsed = true; editTable(t, dx, dy); sendEffects(inst); return; }
+        if ((dx || dy) && in.held(A)) {
+            aUsed = true;
+            if (tableRow >= 0 && !t.on) { t.on = true; say("Table on: it runs on every note"); }   // writing a row means you want it
+            editTable(t, dx, dy); sendEffects(inst); return;
+        }
         if (dx || dy) {
             if (dy) { tableRow = std::clamp(tableRow + dy, -1, t.length - 1); if (tableRow < 0) tableCol = std::min(tableCol, 3); }   // only the rows it uses
             else tableCol = (tableCol + dx + cols) % cols;
@@ -1638,12 +1642,12 @@ public:
         const int top = CellH * 2 + 6;
         d.textAt(16, top, fit(two(inst + 1) + " \x06 " + instrumentName(inst) + " \x06 TABLE", 50), pal::amber);
         // The settings line.
-        const std::string settings[] = {t.on ? "ON" : "OFF", std::string("SPEED ") + tableSpeedName(t.speed), "LENGTH " + two(t.length), t.loop < 0 ? "LOOP OFF" : "LOOP FROM " + two(t.loop + 1)};
+        const std::string settings[] = {t.on ? "ON" : "TABLE OFF", std::string("SPEED ") + tableSpeedName(t.speed), "LENGTH " + two(t.length), t.loop < 0 ? "LOOP OFF" : "LOOP FROM " + two(t.loop + 1)};
         int x = 16;
         const int y0 = top + CellH + 8;
         for (int c = 0; c < 4; c++) {
             const bool cur = tableRow < 0 && tableCol == c;
-            if (cur) d.textOn(x, y0, settings[c], pal::bg, pal::amber); else d.textAt(x, y0, settings[c], c == 0 && !t.on ? pal::dim : pal::text);
+            if (cur) d.textOn(x, y0, settings[c], pal::bg, c == 0 && !t.on ? pal::red : pal::amber); else if (c == 0 && !t.on) d.textOn(x, y0, settings[c], pal::bg, pal::red); else d.textAt(x, y0, settings[c], pal::text);
             x += int(settings[c].size() + 2) * CellW;
         }
         // The rows.
@@ -1679,8 +1683,10 @@ public:
             default: { const int fx = tableCol == TVal1 ? row.fx1 : row.fx2; help = fx ? std::string(effectName(fx)) + " \x06 A+\x04\x05 by 10" : "Choose an effect first"; }
             }
         }
+        if (!t.on && !(tableRow < 0 && tableCol == 0)) help = "The table is off: editing a row turns it on";
+        if (!t.on && tableRow < 0 && tableCol == 0) help = "A turns the table on \x06 or just edit a row";
         drawInfo(d, help);
-        drawHints(d, {{"A+\x03\x01", "change"}, {"B+A", "clear"}, {"X", "hear"}, {"L1/R1", "instrument"}, {"B", "back"}});
+        drawHints(d, {{"A+\x03\x01", "change"}, {"A on ON", "on/off"}, {"B+A", "clear"}, {"X", "hear"}, {"B", "back"}});
     }
 
     // ---- live: effects held on the shoulder buttons and Y, on the chosen tracks; the pattern is never changed ----
