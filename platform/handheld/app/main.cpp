@@ -638,7 +638,8 @@ public:
             else if (fields[size_t(instRow)] == ILevel) { matchLevel(inst); say("Level matched: " + std::string(spec().fx.level > 0 ? "+" : "") + std::to_string(spec().fx.level) + " dB"); }
             else if (fields[size_t(instRow)] == IRoot) { detectRoot(inst); say(rootFrom[size_t(inst)] == RootDetected ? "It's " + noteName(spec().root) : "No clear pitch: C-4 plays it as recorded"); }
             break;
-        case X: if (in.held(Y)) pasteInstrument(); else hearInstrument(); break;
+        case B: if (in.held(Y)) { bUsed = true; pasteInstrument(); } break;   // Y+B pastes
+        case X: hearInstrument(); break;
         case L1: inst = std::max(0, inst - 1); break;
         case R1: inst = std::min(Instruments - 1, inst + 1); break;
         default: break;
@@ -706,7 +707,7 @@ public:
         copiedSpec = spec();
         copiedSample = engine->samples[size_t(inst)];   // only this thread writes samples
         copiedPreset = presetOf[size_t(inst)];
-        say("Copied instrument " + two(inst + 1) + ": Y+X pastes it into another slot");
+        say("Copied instrument " + two(inst + 1) + ": Y+B pastes it into another slot");
     }
     void pasteInstrument() {
         if (!copiedSpec) { say("Nothing copied yet: Y+A copies an instrument"); return; }
@@ -907,12 +908,12 @@ public:
         if (presetOpen) { presetButton(b, in); return; }
         const InstrumentSpec& here = spec();
         if (!here.isSynth() && (!here.path.empty() || here.demo >= 0)) {
-            if (b == X && in.held(Y)) { pasteInstrument(); return; }
+            if (b == B && in.held(Y)) { bUsed = true; pasteInstrument(); return; }
             sampleButton(b, in);
             return;
         }
         if (b == L1 || b == R1) { stopHeld(); inst = std::clamp(inst + (b == L1 ? -1 : 1), 0, Instruments - 1); return; }
-        if (!spec().isSynth()) { if (b == X && in.held(Y)) pasteInstrument(); return; }
+        if (!spec().isSynth()) { if (b == B && in.held(Y)) { bUsed = true; pasteInstrument(); } return; }
         auto fields = synthFields();
         synthRow = std::clamp(synthRow, 0, int(fields.size()) - 1);
         SynthField f = fields[size_t(synthRow)];
@@ -927,9 +928,11 @@ public:
             if (in.held(Y)) copyInstrument();
             else if (in.held(B)) { bUsed = true; resetSynth(f); }
             break;
+        case B:
+            if (in.held(Y)) { bUsed = true; pasteInstrument(); }
+            break;
         case X:
-            if (in.held(Y)) pasteInstrument();
-            else if (synthHeld) stopHeld();
+            if (synthHeld) stopHeld();
             else startHeld();
             break;
         default: break;
@@ -2067,7 +2070,7 @@ public:
     }
 
     void patternButton(Btn b, Input& in) {
-        if (b != L2 && b != R2 && b != X) follow = false;   // using the cursor keeps the view on it
+        if (b != L1 && b != R1 && b != X) follow = false;   // using the cursor keeps the view on it
         int dx = b == Left ? -1 : b == Right ? 1 : 0, dy = b == Up ? -1 : b == Down ? 1 : 0;
         if (dx || dy) {
             if (in.held(A)) adjust(dx, dy);
@@ -2093,16 +2096,16 @@ public:
             else pressA();
             break;
         case B:
-            if (in.held(Y)) copy(true);
+            if (in.held(Y)) { bUsed = true; paste(); }   // Y+B pastes; B alone still goes back
             break;
         case X:
-            if (in.held(Y)) paste();
+            if (in.held(Y)) copy(true);   // Y+X cuts
             else { const Cell& c = cell(); audition(c.note >= 0 ? c : Cell{nextNote(), 100, lastInstrument}, lanes[size_t(lane)].track); }
             break;
-        case L1: jumpTrack(-1); break;
-        case R1: jumpTrack(1); break;
-        case L2: changePattern(-1); break;
-        case R2: changePattern(1); break;
+        case L1: changePattern(-1); break;   // the shoulders: L1/R1 pattern to pattern, L2/R2 track to track
+        case R1: changePattern(1); break;
+        case L2: jumpTrack(-1); break;
+        case R2: jumpTrack(1); break;
         default: break;
         }
     }
@@ -2514,9 +2517,9 @@ public:
             }
         }
         drawInfo(d, info);
-        if (selecting) drawHints(d, {{"Y+A", "copy"}, {"Y+B", "cut"}, {"B+A", "clear"}, {"A+\x03\x01", "transpose"}, {"B", "done"}});
+        if (selecting) drawHints(d, {{"Y+A", "copy"}, {"Y+X", "cut"}, {"B+A", "clear"}, {"A+\x03\x01", "transpose"}, {"B", "done"}});
         else if (engine->playing && !playingHere)
-            drawHints(d, {{"START", engine->cuedPattern == pat ? "uncue" : "cue next"}, {"B+START", "now"}, {"L2/R2", "pattern"}, {"SEL", "help"}});
+            drawHints(d, {{"START", engine->cuedPattern == pat ? "uncue" : "cue next"}, {"B+START", "now"}, {"L1/R1", "pattern"}, {"SEL", "help"}});
         else if (playingHere && !follow)
             drawHints(d, {{"A+\x03\x01", "\x0b""1"}, {"A+\x04\x05", "\x0b""10"}, {"B+A", "clear"}, {"X", "hear"}, {"SEL+A", "follow"}});
         else drawHints(d, {{"A+\x03\x01", "\x0b""1"}, {"A+\x04\x05", "\x0b""10"}, {"B+A", "clear"}, {"X", "hear"}, {"Y", "block"}, {"SEL", "help"}});
@@ -2673,7 +2676,7 @@ public:
             d.textAt(40, 246, "synth, press A on it in the Instrument list.", pal::dim);
             d.textAt(40, 270, "Instrument screen.", pal::dim);
             drawInfo(d, "");
-            drawHints(d, {{"L1/R1", "instrument"}, {"SEL+\x03", "instrument screen"}, {"Y+X", "paste"}});
+            drawHints(d, {{"L1/R1", "instrument"}, {"SEL+\x03", "instrument screen"}, {"Y+B", "paste"}});
             return;
         }
         SynthPatch& p = s.synth;
@@ -2723,7 +2726,7 @@ public:
         if (modelLine) for (const auto& l : wrap(plain(synthHelp(SModel)), 51)) { if (ty > modelEnd) break; d.textAt(16, ty, l, pal::faint); ty += 22; }
         if (modelLine) ty += 6;
         for (const auto& l : wrap(plain(synthHelp(f)), 51)) { if (ty > 392) break; d.textAt(16, ty, l, pal::soft); ty += 22; }
-        drawInfo(d, "Y+A copies this instrument \x06 Y+X pastes one here");
+        drawInfo(d, "Y+A copies this instrument \x06 Y+B pastes one here");
         if (f == SPreset) drawHints(d, {{"A", "list"}, {"A+\x03\x01", "next"}, {"X", synthHeld ? "stop" : "play"}, {"B", "back"}, {"L1/R1", "instr"}});
         else drawHints(d, {{"A+\x03\x01/\x04\x05", "1/10"}, {"X", synthHeld ? "stop" : "play"}, {"B+A", "reset"}, {"B", "back"}});
     }
@@ -2994,7 +2997,7 @@ public:
             {"SEL + START", "play the song"}, {"B + START", "play now from this row"}, {"A", "insert last note"},
             {"A + \x03\x01 / \x04\x05", "change by 1 / 10 (octave)"}, {"A + B", "clear (empty step: OFF)"},
             {"B + D-PAD", "jump 16 rows / a track"}, {"X", "hear the note"}, {"Y + D-PAD", "mark a block"},
-            {"Y+A Y+B Y+X", "copy, cut, paste"}, {"L1 / R1", "previous / next track"}, {"L2 / R2", "previous / next pattern"},
+            {"Y+A Y+B Y+X", "copy, paste, cut"}, {"L1 / R1", "previous / next pattern"}, {"L2 / R2", "previous / next track"},
             {"SEL + A", "follow the playhead"}, {"SEL + Y", "copy a track or pattern"}, {"MENU", "menu, quit"}};
         d.textAt(44, 36, "BUTTONS", pal::amber);
         int y = 62;
