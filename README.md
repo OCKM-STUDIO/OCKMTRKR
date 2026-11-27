@@ -224,6 +224,8 @@ On the handheld, open the Copy page from any screen with **SELECT+Y**, or with *
 - **A pattern**: its **NAME** (A names it) and **LENGTH**, then its 16 tracks, each with how many notes it has in this pattern and the instrument it plays most. A goes into a track.
 - **A track**: its **NAME** (A names it), **NOTE COLUMNS** (A+◀▶ adds or takes off one; only an empty last one comes off), **COPY** (opens the Copy page from this track) and **CLEAR** (A twice clears its notes in this pattern). A track's name and note columns are the same in every pattern.
 
+From the pattern editor, ▲ past the first row moves onto the track titles. ◀▶ picks a track and **A** opens its page here, for that pattern; **X** goes back to the pattern.
+
 Names are up to 16 characters. The naming keyboard's **X** adds a word: Intro, Verse, Drop… for patterns, Kick, Bass, Pad… for tracks. Pattern names appear on the Song screen and under the pattern; track names appear in the pattern's track headers and on the mixer. The length of a pattern is set here, not on a song entry. On the Mac, **Edit → Name Pattern…** and **Name Track…** name the selected pattern and track, and the names show in the pattern menus, the song list and the track headers.
 
 The handheld's **MIXER** has the shared effects as two return strips between the tracks and MASTER: **DL** (delay) and **RV** (reverb). Their fader is the return's level. ▲▼ picks the other settings, shown under the strip: **T**ime and **F**eedback for the delay, **S**ize and **T**one for the reverb. A+◀▶ changes the chosen one, and B+A resets the strip.

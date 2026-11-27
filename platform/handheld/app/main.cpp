@@ -296,6 +296,7 @@ public:
     // name, length and tracks), A again into one of its tracks; B comes back out. X edits.
     enum StripItem { STempo, SSwing, SMaster, SNewLength, StripItems };
     bool onStrip = false;           // the cursor is on the strip, not the list
+    bool onTitle = false;           // Pattern: the cursor is up on the track titles (A: the track's page in PROJECT)
     int stripItem = STempo;
     int projLevel = 0;              // 0 the patterns, 1 one pattern, 2 one of its tracks
     int projPattern = 0, projTrack = 0;
@@ -1616,6 +1617,11 @@ public:
     int fxField = 0;   // on an FX row: 0 its type, 1-3 its settings
     void enterPattern(int p) { projLevel = 1; projPattern = p; patRow = PRTracks; patTop = 0; deleteArmed = -1; }
     void enterTrack(int t) { projLevel = 2; projTrack = t; trackRow = TRName; clearArmed = false; }
+    // From the Pattern screen's track title: this pattern's track page (X there comes back).
+    void openTrackPage(int t) {
+        onTitle = false; screen = ScrProject; onStrip = false; listRow = pat;
+        enterPattern(pat); patRow = PRTracks + t; enterTrack(t);
+    }
     // Out of the overview into the editor: X, so A and B stay for going in and out.
     void editFromProject() {
         if (projLevel == 0) { if (listRow < int(project.patterns.size())) openPatternAt(listRow); }
@@ -2485,6 +2491,14 @@ public:
     void patternButton(Btn b, Input& in) {
         if (b != L1 && b != R1 && b != X) follow = false;   // using the cursor keeps the view on it
         int dx = b == Left ? -1 : b == Right ? 1 : 0, dy = b == Up ? -1 : b == Down ? 1 : 0;
+        // Up past the first row: the track titles. ◀▶ picks a track, A opens its page in PROJECT.
+        if (onTitle && (b == A || !in.held(A)) && !in.held(B) && !in.held(Y)) {
+            if (dy > 0) onTitle = false;
+            else if (dx) { jumpTrack(dx); field = 0; }
+            else if (b == A) { aUsed = true; openTrackPage(lanes[size_t(lane)].track); }
+            if (dx || dy || b == A) return;
+        }
+        if (dy < 0 && row == 0 && !in.held(A) && !in.held(B) && !in.held(Y)) { selecting = false; onTitle = true; return; }
         if (dx || dy) {
             if (in.held(A)) adjust(dx, dy);
             else if (in.held(B)) {
@@ -2895,7 +2909,8 @@ public:
             const std::string& tn = project.trackNames[size_t(ln.track)];
             std::string head = tn.empty() ? "TRACK " + two(ln.track + 1) : two(ln.track + 1) + " " + fit(tn, 8);
             if (project.columns[size_t(ln.track)] > 1) head += " \x06 " + std::to_string(ln.column + 1);
-            d.textAt(x, CellH * 2, head, ln.column == 0 ? pal::text : pal::dim);
+            if (onTitle && ln.column == 0 && ln.track == lanes[size_t(lane)].track) d.textOn(x, CellH * 2, head, pal::bg, pal::amber);
+            else d.textAt(x, CellH * 2, head, ln.column == 0 ? pal::text : pal::dim);
             float peak = std::min(1.f, engine->trackPeaks[size_t(ln.track)].load());
             d.fill(x, CellH * 3 + 1, 15 * CellW, 3, pal::key);
             d.fill(x, CellH * 3 + 1, int(15 * CellW * std::sqrt(peak)), 3, pal::green);
@@ -2926,7 +2941,7 @@ public:
                 for (int f = 0; f < 5; f++) {
                     bool empty = fields[f][0] == '-';
                     int fx = x + offsets[f] * CellW;
-                    if (!selecting && r == row && l == lane && f == field) d.textOn(fx, y, fields[f], pal::bg, pal::amber);
+                    if (!selecting && !onTitle && r == row && l == lane && f == field) d.textOn(fx, y, fields[f], pal::bg, pal::amber);
                     else d.textAt(fx, y, fields[f], empty ? pal::faint : colours[f]);
                 }
             }
@@ -2950,7 +2965,9 @@ public:
         if (following) d.textOn(rowsX - 8 * CellW, footY, "FOLLOW", pal::bg, pal::green);
 
         std::string info;
-        if (selecting) {
+        if (onTitle) {
+            info = "TRACK " + two(lanes[size_t(lane)].track + 1) + " \x06 A: ITS PAGE IN PROJECT";
+        } else if (selecting) {
             info = "BLOCK  ROWS " + two(s.row0) + "-" + two(s.row1) + " \x06 " + std::to_string(s.lane1 - s.lane0 + 1) + " LANES";
         } else {
             const Cell& c = cell();
