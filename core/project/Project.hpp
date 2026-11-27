@@ -1,6 +1,6 @@
 #pragma once
 // OCKM TRKR projects (.trkr; .trackermac before 26 November 2026) in plain C++: read, find samples, load into the Engine.
-// Reads versions 8 to 20, as saved by the Mac app since patterns gained a bank and
+// Reads versions 8 to 21, as saved by the Mac app since patterns gained a bank and
 // note columns. Older projects: open and save them once on the Mac.
 // The checks mirror the Mac's normalizeProject (platform/mac/src/ProjectFormat.hpp).
 #include <array>
@@ -35,7 +35,7 @@ struct InstrumentSpec {
 };
 
 struct Project {
-    int version = 20, bpm = 120, volume = 80, swing = 50;
+    int version = 21, bpm = 120, volume = 80, swing = 50;
     int newPatternLength = DefaultPatternLength;   // the length a new pattern starts at (version 19)
     DelaySettings delay;
     ReverbSettings reverb;
@@ -47,6 +47,7 @@ struct Project {
     std::vector<int> song;
     std::vector<std::string> patternNames;     // one per pattern, "" for none (version 20)
     std::array<std::string, Tracks> trackNames{};
+    std::array<TrackFx, Tracks> trackFx{};      // two effect slots a track (version 21)
 };
 
 // A name as typed: printable ASCII, at most MaxNameLength characters.
@@ -65,7 +66,7 @@ inline bool parseProject(const std::string& text, Project& out, std::string& err
     Json p;
     std::string why;
     if (!parseJson(text, p, why)) return fail(error, "That file isn't valid JSON (" + why + ").");
-    if (!p.isObject() || !p["version"].isInt(1, 20)) return fail(error, "That isn't an OCKM TRKR project (supported versions: 8 to 20).");
+    if (!p.isObject() || !p["version"].isInt(1, 21)) return fail(error, "That isn't an OCKM TRKR project (supported versions: 8 to 21).");
     const int version = p["version"].toInt();
     if (version < 8) return fail(error, "This project is from an older OCKM TRKR (version " + std::to_string(version) + "). Open it on the Mac and save it once to update it.");
     const int maxEffect = version >= 18 ? LastEffect : version >= 17 ? int(ReverbSend) : version >= 11 ? int(Pitch) : int(Colour);   // 9 was SLC before version 14, K since; R from 17; Q from 18
@@ -254,6 +255,21 @@ inline bool parseProject(const std::string& text, Project& out, std::string& err
             r.trackNames[size_t(t)] = tracks[size_t(t)].string;
         }
     }
+    if (version >= 21) {   // each track: two slots of [type, three settings]
+        const Json& fx = p["trackFx"];
+        if (!fx.isArray() || fx.size() != size_t(Tracks)) return fail(error, "The project needs effects (or none) for 16 tracks.");
+        for (int t = 0; t < Tracks; t++) {
+            const Json& slots = fx[size_t(t)];
+            if (!slots.isArray() || slots.size() != size_t(TrackFxSlots)) return fail(error, "Each track needs two effect slots.");
+            for (int k = 0; k < TrackFxSlots; k++) {
+                const Json& e = slots[size_t(k)];
+                const int type = e.isArray() && e.size() == 4 && e[0].isString() ? trackFxFromKey(e[0].string) : -1;
+                if (type < 0) return fail(error, "A track effect has an unknown type.");
+                for (int n = 0; n < 3; n++) if (!e[size_t(n + 1)].isInt(0, trackFxMax(type, n))) return fail(error, "A track effect setting is out of range.");
+                r.trackFx[size_t(t)][size_t(k)] = {type, e[1].toInt(), e[2].toInt(), e[3].toInt()};
+            }
+        }
+    }
     out = std::move(r);
     return true;
 }
@@ -367,6 +383,8 @@ inline void applyProject(Engine& e, const Project& p, std::array<Sample, Instrum
         e.push({Command::InstrumentEQ, i, fx.eqLow, fx.eqMid, fx.eqFreq, fx.eqHigh});
         sendTable(e, i, p.instruments[size_t(i)].table);
     }
+    for (int t = 0; t < Tracks; t++)
+        for (int k = 0; k < TrackFxSlots; k++) { const TrackFxSlot& f = p.trackFx[size_t(t)][size_t(k)]; e.push({Command::TrackEffect, t, k, f.type, f.a, f.b, f.c}); }
     for (int t = 0; t < Tracks; t++) {
         const auto& m = p.mixer[size_t(t)];
         e.push({Command::TrackMixer, t, m.level, m.pan, int(m.mute), int(m.solo)});

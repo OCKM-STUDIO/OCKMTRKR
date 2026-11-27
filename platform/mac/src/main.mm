@@ -94,6 +94,7 @@ static bool testMode=false;
     EffectsWindow* songWindow;NSTableView* songTable;NSPopUpButton* songPatternMenu;NSTextField* songStatus;NSPopUpButton* newLengthMenu;
     int newPatternLength;   // the length new patterns start at (project format 19)
     NSMutableArray<NSString*>* patternNames;NSMutableArray<NSString*>* trackNames;   // "" for none (project format 20)
+    std::array<TrackFx,Tracks> trackEffects;   // two effect slots a track (project format 21)
     bool songPlayback,bankHidden;
     int selectedTrack,selectedRow,selectedInstrument,trackPage,octave; bool armed;
     int selectedField,entrySpacing,anchorRow,anchorColumn;
@@ -116,6 +117,7 @@ static bool testMode=false;
     SampleEditor* sampleEditor;NSButton* sampleEditButton;std::array<uint64_t,Instruments> sampleGenerations;
     std::array<InstrumentFX,Instruments> instrumentEffects;
     std::array<InstrumentTable,Instruments> instrumentTables;
+    EffectsWindow* trackFxWindow;NSPopUpButton* trackFxTrack;NSArray<NSArray*>* trackFxRows;
     EffectsWindow* tableWindow; NSPopUpButton* tableInstrument; NSButton* tableOn; NSPopUpButton* tableSpeed; NSPopUpButton* tableLength; NSPopUpButton* tableLoop;
     NSArray<NSArray*>* tableCells; NSArray<NSTextField*>* tableRowLabels;
     std::array<SynthPatch,Instruments> synthPatches;
@@ -417,7 +419,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     NSMutableArray* counts=[NSMutableArray array];for(int count:columnCounts)[counts addObject:@(count)];
     NSMutableArray* mix=[NSMutableArray array];for(auto m:trackMix)[mix addObject:@{@"level":@(m.level),@"pan":@(m.pan),@"mute":@(m.mute),@"solo":@(m.solo)}];
     NSMutableArray* lengths=[NSMutableArray array];for(int length:patternLengths)[lengths addObject:@(length)];
-    return @{@"version":@20,@"patternNames":[self patternNameList],@"trackNames":[trackNames copy],@"newPatternLength":@(newPatternLength),@"reverb":@{@"size":@(reverbSettings.size),@"tone":@(reverbSettings.tone),@"mix":@(reverbSettings.mix)},@"patternLengths":lengths,@"mixer":mix,@"swing":@(swingControl.integerValue),@"delay":@{@"division":@(delaySettings.division),@"feedback":@(delaySettings.feedback),@"mix":@(delaySettings.mix)},@"bpm":@(tempo.integerValue),@"volume":@(volume.integerValue),@"instruments":instruments,@"patterns":bank,@"columns":counts,@"song":songOrder};
+    return @{@"version":@21,@"trackFx":[self trackFxList],@"patternNames":[self patternNameList],@"trackNames":[trackNames copy],@"newPatternLength":@(newPatternLength),@"reverb":@{@"size":@(reverbSettings.size),@"tone":@(reverbSettings.tone),@"mix":@(reverbSettings.mix)},@"patternLengths":lengths,@"mixer":mix,@"swing":@(swingControl.integerValue),@"delay":@{@"division":@(delaySettings.division),@"feedback":@(delaySettings.feedback),@"mix":@(delaySettings.mix)},@"bpm":@(tempo.integerValue),@"volume":@(volume.integerValue),@"instruments":instruments,@"patterns":bank,@"columns":counts,@"song":songOrder};
 }
 -(void)markChanged {changed=YES;recoveryPending=YES;self.window.documentEdited=YES;}
 -(BOOL)write:(NSDictionary*)p to:(NSURL*)url {
@@ -449,6 +451,8 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     [self message:@"Your last session is restored. Playback is stopped."];
 }
 // One name per pattern, "" for none; patterns made since the names were last set have none.
+-(NSArray*)trackFxList {NSMutableArray* all=[NSMutableArray array];for(const auto& slots:trackEffects){NSMutableArray* two=[NSMutableArray array];for(const auto& f:slots)[two addObject:@[@(trackFxKey(f.type)),@(f.a),@(f.b),@(f.c)]];[all addObject:two];}return all;}
+-(void)sendTrackFx:(int)t slot:(int)k {const TrackFxSlot& f=trackEffects[t][k];engine.push({Command::TrackEffect,t,k,f.type,f.a,f.b,f.c});}
 -(NSArray*)patternNameList {NSMutableArray* names=[NSMutableArray array];for(size_t i=0;i<patterns.size();i++)[names addObject:i<patternNames.count?patternNames[i]:@""];return names;}
 // Names (project format 20): printable, up to 16 characters, "" clears one.
 -(BOOL)setPatternName:(NSString*)name index:(int)i {
@@ -518,6 +522,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     id d=p[@"delay"];delaySettings={[d[@"division"]intValue],[d[@"feedback"]intValue],[d[@"mix"]intValue]};[self sendDelayEffects];
     id rv=p[@"reverb"];reverbSettings={[rv[@"size"]intValue],[rv[@"tone"]intValue],[rv[@"mix"]intValue]};[self sendReverbEffects];
     newPatternLength=[p[@"newPatternLength"]intValue];patternNames=[p[@"patternNames"]mutableCopy];trackNames=[p[@"trackNames"]mutableCopy];
+    for(int t=0;t<Tracks;t++)for(int k=0;k<TrackFxSlots;k++){NSArray* e=p[@"trackFx"][t][k];trackEffects[t][k]={trackFxFromKey([e[0]UTF8String]),[e[1]intValue],[e[2]intValue],[e[3]intValue]};[self sendTrackFx:t slot:k];}
     patterns.clear();for(id pattern in p[@"patterns"])patterns.push_back(patternFromDictionary(pattern));patternLengths.clear();for(NSNumber* length in p[@"patternLengths"])patternLengths.push_back(length.intValue);selectedPattern=0;selectedNoteColumn=0;cells=patterns[0];
     for(int t=0;t<Tracks;t++)columnCounts[t]=[p[@"columns"][t]intValue];songOrder=[p[@"song"]mutableCopy];engine.installPatterns(patterns,patternLengths);[self sendSong];
     swingControl.integerValue=[p[@"swing"]intValue];[self swingChanged:nil];
@@ -574,6 +579,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
 #include "FillPanel.hpp"
 #include "CopyPanel.hpp"
 #include "TablePanel.hpp"
+#include "TrackFxPanel.hpp"
 #include "SynthPanel.hpp"
 #include "MixerPanel.hpp"
 -(void)drawRect:(NSRect)dirty {
@@ -624,7 +630,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     if(iconPath)NSApp.applicationIconImage=[[NSImage alloc]initWithContentsOfFile:iconPath];
     self.window=[[NSWindow alloc]initWithContentRect:NSMakeRect(0,0,1000,840) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];self.window.title=@"OCKM TRKR";self.window.delegate=self;self.window.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];self.view=[[TrackerView alloc]initWithFrame:NSMakeRect(0,0,1000,840)];self.window.contentView=self.view;self.window.contentMinSize=NSMakeSize(1000,840);[self.window setContentSize:NSMakeSize(1360,880)];[self.window setFrameAutosaveName:@"OCKM TRACKR workspace"];
     for(NSString* title in @[@"File",@"Edit",@"View"]){NSMenuItem* top=[NSMenuItem new];top.title=title;NSMenu* menu=[[NSMenu alloc]initWithTitle:title];top.submenu=menu;[NSApp.mainMenu addItem:top];
-        if([title isEqual:@"File"]){NSMenuItem* fresh=[menu addItemWithTitle:@"New Project" action:@selector(newProject:) keyEquivalent:@"n"];fresh.target=self.view;NSMenuItem* sample=[menu addItemWithTitle:@"Sample Editor…" action:@selector(showSampleEditor:) keyEquivalent:@"e"];sample.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;sample.target=self.view;NSMenuItem* song=[menu addItemWithTitle:@"Patterns & Song…" action:@selector(showSong:) keyEquivalent:@"p"];song.target=self.view;NSMenuItem* save=[menu addItemWithTitle:@"Save Project…" action:@selector(save:) keyEquivalent:@"s"];save.target=self.view;NSMenuItem* open=[menu addItemWithTitle:@"Open Project…" action:@selector(open:) keyEquivalent:@"o"];open.target=self.view;NSMenuItem* browser=[menu addItemWithTitle:@"Sample Library…" action:@selector(browse:) keyEquivalent:@"b"];browser.target=self.view;NSMenuItem* fx=[menu addItemWithTitle:@"Effects…" action:@selector(showEffects:) keyEquivalent:@"e"];fx.target=self.view;NSMenuItem* table=[menu addItemWithTitle:@"Table…" action:@selector(showTable:) keyEquivalent:@"t"];table.target=self.view;NSMenuItem* synth=[menu addItemWithTitle:@"Synth…" action:@selector(showSynth:) keyEquivalent:@"s"];synth.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;synth.target=self.view;NSMenuItem* length=[menu addItemWithTitle:@"Pattern Length" action:@selector(focusPatternLength:) keyEquivalent:@"l"];length.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;length.target=self.view;NSMenuItem* swing=[menu addItemWithTitle:@"Adjust Swing" action:@selector(focusSwing:) keyEquivalent:@"g"];swing.target=self.view;NSMenuItem* mixer=[menu addItemWithTitle:@"Track Mixer…" action:@selector(showMixer:) keyEquivalent:@"m"];mixer.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;mixer.target=self.view;}
+        if([title isEqual:@"File"]){NSMenuItem* fresh=[menu addItemWithTitle:@"New Project" action:@selector(newProject:) keyEquivalent:@"n"];fresh.target=self.view;NSMenuItem* sample=[menu addItemWithTitle:@"Sample Editor…" action:@selector(showSampleEditor:) keyEquivalent:@"e"];sample.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;sample.target=self.view;NSMenuItem* song=[menu addItemWithTitle:@"Patterns & Song…" action:@selector(showSong:) keyEquivalent:@"p"];song.target=self.view;NSMenuItem* save=[menu addItemWithTitle:@"Save Project…" action:@selector(save:) keyEquivalent:@"s"];save.target=self.view;NSMenuItem* open=[menu addItemWithTitle:@"Open Project…" action:@selector(open:) keyEquivalent:@"o"];open.target=self.view;NSMenuItem* browser=[menu addItemWithTitle:@"Sample Library…" action:@selector(browse:) keyEquivalent:@"b"];browser.target=self.view;NSMenuItem* fx=[menu addItemWithTitle:@"Effects…" action:@selector(showEffects:) keyEquivalent:@"e"];fx.target=self.view;NSMenuItem* table=[menu addItemWithTitle:@"Table…" action:@selector(showTable:) keyEquivalent:@"t"];table.target=self.view;NSMenuItem* trackFx=[menu addItemWithTitle:@"Track Effects…" action:@selector(showTrackFx:) keyEquivalent:@"t"];trackFx.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;trackFx.target=self.view;NSMenuItem* synth=[menu addItemWithTitle:@"Synth…" action:@selector(showSynth:) keyEquivalent:@"s"];synth.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;synth.target=self.view;NSMenuItem* length=[menu addItemWithTitle:@"Pattern Length" action:@selector(focusPatternLength:) keyEquivalent:@"l"];length.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;length.target=self.view;NSMenuItem* swing=[menu addItemWithTitle:@"Adjust Swing" action:@selector(focusSwing:) keyEquivalent:@"g"];swing.target=self.view;NSMenuItem* mixer=[menu addItemWithTitle:@"Track Mixer…" action:@selector(showMixer:) keyEquivalent:@"m"];mixer.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;mixer.target=self.view;}
         else if([title isEqual:@"View"]){NSMenuItem* bank=[menu addItemWithTitle:@"Show / Hide Instrument Bank" action:@selector(toggleBank:) keyEquivalent:@"b"];bank.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;bank.target=self.view;}
         else{NSMenuItem* undo=[menu addItemWithTitle:@"Undo Pattern Edit" action:@selector(undoPattern:) keyEquivalent:@"z"];undo.target=self.view;NSMenuItem* redo=[menu addItemWithTitle:@"Redo Pattern Edit" action:@selector(redoPattern:) keyEquivalent:@"z"];redo.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;redo.target=self.view;
             NSMenuItem* fill=[menu addItemWithTitle:@"Fill From/To…" action:@selector(showFill:) keyEquivalent:@"f"];fill.target=self.view;

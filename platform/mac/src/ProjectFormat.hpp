@@ -111,7 +111,7 @@ static NSDictionary* normalizePatternProject(id p,int maxEffect=int(Colour),bool
 static NSDictionary* sampleEditDictionary(SampleEdit e){NSMutableArray* chops=[NSMutableArray array];for(int marker:e.chops)[chops addObject:@(marker)];return @{@"start":@(e.start),@"end":@(e.end),@"fadeIn":@(e.fadeIn),@"fadeOut":@(e.fadeOut),@"reverse":@(e.reverse),@"normalize":@(e.normalize),@"chops":chops};}
 static SampleEdit sampleEditFromDictionary(NSDictionary* e){SampleEdit edit;edit.start=[e[@"start"]intValue];edit.end=[e[@"end"]intValue];edit.fadeIn=[e[@"fadeIn"]intValue];edit.fadeOut=[e[@"fadeOut"]intValue];edit.reverse=[e[@"reverse"]boolValue];edit.normalize=[e[@"normalize"]boolValue];id chops=e[@"chops"];if([chops isKindOfClass:NSArray.class])for(id marker in chops)edit.chops.push_back([marker intValue]);return edit;}
 static NSDictionary* normalizeProject(id p){
-    if(![p isKindOfClass:NSDictionary.class]||!projectInteger(p[@"version"],1,20))return nil;
+    if(![p isKindOfClass:NSDictionary.class]||!projectInteger(p[@"version"],1,21))return nil;
     int version=[p[@"version"]intValue];
     BOOL edits=version>=9;NSMutableDictionary* input=[p mutableCopy];if(edits)input[@"version"]=@8;
     // Before version 19 a pattern stored 32 rows; the rest start empty. Version 19 stores 64.
@@ -183,12 +183,19 @@ static NSDictionary* normalizeProject(id p){
         for(id n in pn)if(!validName(n))return nil;for(id n in tn)if(!validName(n))return nil;
         result[@"patternNames"]=pn;result[@"trackNames"]=tn;}
     else{NSMutableArray* pn=[NSMutableArray array];for(NSUInteger i=0;i<[result[@"patterns"]count];i++)[pn addObject:@""];NSMutableArray* tn=[NSMutableArray array];for(int t=0;t<Tracks;t++)[tn addObject:@""];result[@"patternNames"]=pn;result[@"trackNames"]=tn;}
+    // Version 21: two effect slots a track, each [type, three settings].
+    if(version>=21){id fx=p[@"trackFx"];if(![fx isKindOfClass:NSArray.class]||[fx count]!=Tracks)return nil;
+        for(id slots in fx){if(![slots isKindOfClass:NSArray.class]||[slots count]!=TrackFxSlots)return nil;
+            for(id e in slots){if(![e isKindOfClass:NSArray.class]||[e count]!=4||![e[0]isKindOfClass:NSString.class])return nil;int type=trackFxFromKey([e[0]UTF8String]);if(type<0)return nil;
+                for(int n=0;n<3;n++)if(!projectInteger(e[n+1],0,trackFxMax(type,n)))return nil;}}
+        result[@"trackFx"]=fx;}
+    else{NSMutableArray* fx=[NSMutableArray array];for(int t=0;t<Tracks;t++)[fx addObject:@[@[@"off",@50,@50,@50],@[@"off",@50,@50,@50]]];result[@"trackFx"]=fx;}
     // Version 18: tables, checked per instrument below.
     // Version 17: the shared reverb. Older projects had none, so it starts silent.
     if(version>=17){id v=p[@"reverb"];if(![v isKindOfClass:NSDictionary.class]||!projectInteger(v[@"size"],0,100)||!projectInteger(v[@"tone"],0,100)||!projectInteger(v[@"mix"],0,100))return nil;
         result[@"reverb"]=@{@"size":v[@"size"],@"tone":v[@"tone"],@"mix":v[@"mix"]};}
     else result[@"reverb"]=@{@"size":@60,@"tone":@60,@"mix":@0};
-    result[@"patternLengths"]=lengths;result[@"instruments"]=instruments;result[@"version"]=@20;return result;
+    result[@"patternLengths"]=lengths;result[@"instruments"]=instruments;result[@"version"]=@21;return result;
 }
 
 // A project's sample on this Mac: at its saved path; else relative to the project's folder (an

@@ -202,6 +202,44 @@ int main(){
         }
         std::cout<<"PASS: chords: shapes, level, cut by the next note, released when cleared, heard on audition, not from tables\n";
     }
+    {   // Track effects: two slots a track, after the instruments, before level and pan.
+        auto run=[](int track,TrackFxSlot fx,double hz,int frames,int slot=0){Engine e;e.samples[0]=sine(hz);e.samples[0].pcm.resize(size_t(frames)*2+96000,0);
+            for(int i=48000;i<frames;i++)e.samples[0].pcm[size_t(i)*2]=e.samples[0].pcm[size_t(i)*2+1]=float(.3*std::sin(2*3.141592653589793*hz*i/Rate));
+            e.push({Command::TrackEffect,track,slot,fx.type,fx.a,fx.b,fx.c});e.push({Command::On,0,60,127,0});std::vector<float> b(size_t(frames)*2);e.render(b.data(),unsigned(frames));return b;};
+        auto plain=run(0,{},440,24000);
+        // Off, or on another track, changes nothing.
+        assert(run(0,{TFOff,50,50,50},440,24000)==plain&&run(3,trackFxDefaults(TFChorus),440,24000)==plain);
+        // A filter: low-pass keeps 100 Hz and loses 8 kHz; high-pass the other way round.
+        auto lp=TrackFxSlot{TFFilter,0,40,0},hp=TrackFxSlot{TFFilter,2,70,0};
+        assert(rms(run(0,lp,100,24000),4000,20000)>rms(run(0,{},100,24000),4000,20000)*.8&&rms(run(0,lp,8000,24000),4000,20000)<rms(run(0,{},8000,24000),4000,20000)*.1);
+        assert(rms(run(0,hp,100,24000),4000,20000)<rms(run(0,{},100,24000),4000,20000)*.1&&rms(run(0,hp,8000,24000),4000,20000)>rms(run(0,{},8000,24000),4000,20000)*.8);
+        // Resonance lifts the cutoff: a 2.6 kHz tone through a low-pass at 2.6 kHz, flat and resonant.
+        assert(rms(run(0,{TFFilter,0,70,90},2600,24000),4000,20000)>rms(run(0,{TFFilter,0,70,0},2600,24000),4000,20000)*2);
+        // Tremolo, a square at 1/16 (120 BPM: 6000 frames a cycle), full depth: on, off, on.
+        auto trem=run(0,{TFTremolo,1,100,100},440,24000);assert(rms(trem,6200,8800)>.05&&rms(trem,9200,11800)<.005&&rms(trem,12200,14800)>.05);
+        // Auto-pan swings it from one side to the other.
+        auto pan=run(0,{TFAutoPan,1,100,100},440,24000);assert(rms(pan,6200,8800,1)>.05&&rms(pan,6200,8800,0)<.005&&rms(pan,9200,11800,0)>.05&&rms(pan,9200,11800,1)<.005);
+        // A delay at 1/8 (12000 frames at 120 BPM): a click comes back an eighth later, then quieter.
+        {Engine e;e.samples[0].pcm.assign(480*2,0);for(int i=0;i<480;i++)e.samples[0].pcm[size_t(i)*2]=e.samples[0].pcm[size_t(i)*2+1]=.4f;
+         e.push({Command::TrackEffect,0,1,TFDelay,3,50,100});e.push({Command::On,0,60,127,0});std::vector<float> b(40000*2);e.render(b.data(),40000);
+         assert(rms(b,100,400)>.1&&rms(b,1000,11000)==0&&rms(b,12100,12400)>.1&&rms(b,24100,24400)>.01&&rms(b,24100,24400)<rms(b,12100,12400));
+         e.push({Command::Stop});e.render(b.data(),40000);assert(rms(b,0,40000)==0);}   // Stop clears its tail
+        // Chorus, flanger and phaser change the sound, stay in range, and a chorus at mix 0 is the dry sound.
+        for(int t:{TFChorus,TFFlanger,TFPhaser}){auto x=run(0,trackFxDefaults(t),440,48000);double diff=0;for(size_t i=0;i<x.size();i++)diff+=std::abs(x[i]-plain[i%plain.size()]);assert(diff>1&&rms(x,1000,47000)>.02);}
+        {auto dry=run(0,{TFChorus,35,50,0},440,24000);assert(rms(dry,2000,20000)>rms(plain,2000,20000)*.99&&rms(dry,2000,20000)<rms(plain,2000,20000)*1.01);}
+        // Drive, soft and full: louder in the middle but still bounded (rms() checks |x| <= 1).
+        assert(rms(run(0,{TFDrive,100,DriveSoft,100},440,24000),4000,20000)>rms(plain,4000,20000));
+        // Both slots at once, in order.
+        {Engine e;e.samples[0]=sine(440);e.push({Command::TrackEffect,0,0,TFDrive,60,DriveHard,100});e.push({Command::TrackEffect,0,1,TFFilter,0,30,0});e.push({Command::On,0,60,127,0});
+         std::vector<float> b(24000*2);e.render(b.data(),24000);assert(rms(b,4000,20000)>.01);}
+        // The handheld's budget counts a slot in use; turning it off gives it back.
+        {Engine e;e.budget=rg40xxvBudget();e.push({Command::TrackEffect,2,0,TFChorus,35,50,50});float s[2];e.render(s,0);assert(e.voiceLoad.load()>0);
+         e.push({Command::TrackEffect,2,0,TFOff,0,0,0});e.render(s,0);assert(e.voiceLoad.load()==0);}
+        // Settings stay in range, whatever is sent.
+        assert(trackFxMax(TFDelay,0)==TrackFxDivisions-1&&trackFxMax(TFFilter,0)==2&&trackFxMax(TFChorus,2)==100&&std::string(trackFxParam(TFFlanger,2))=="FEEDBACK");
+        assert(trackFxFromKey("autopan")==TFAutoPan&&trackFxFromKey("nope")==-1);
+        std::cout<<"PASS: track effects: off leaves it alone, filter, resonance, tremolo, auto-pan, delay (and Stop), chorus, flanger, phaser, drive, two slots, budget\n";
+    }
     {   // Clearing a step lets go of the held synth note it started; editing another step doesn't.
         Engine e;e.samples[0].synth=true;Command c{Command::SynthParameters,0};c.patch.engine=BraidsEngine;c.patch.attack=0;c.patch.sustain=100;c.patch.release=0;e.push(c);
         e.push({Command::Edit,0,0,60,127,0});e.push({Command::PatternLength,0,32});e.push({Command::Play});

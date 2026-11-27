@@ -262,7 +262,7 @@ int main() {
         for (int l : old.patternLengths) assert(l <= LegacyRows);
         Project q = old;q.newPatternLength = 16;q.patternLengths[0] = 64;q.patterns[0][63][0][0] = {67, 100, 0, NoEffect, 0};
         Project back;assert(parseProject(writeProject(q), back, why));
-        assert(back.version == 20 && back.newPatternLength == 16 && back.patternLengths[0] == 64 && back.patterns[0][63][0][0].note == 67);
+        assert(back.version == 21 && back.newPatternLength == 16 && back.patternLengths[0] == 64 && back.patterns[0][63][0][0].note == 67);
         assert(writeProject(back) == writeProject(q));
         std::string text = writeProject(q);const auto at = text.find("\"newPatternLength\": 16");assert(at != std::string::npos);
         text.replace(at, 22, "\"newPatternLength\": 65");assert(!parseProject(text, back, why));
@@ -272,7 +272,13 @@ int main() {
         assert(parseProject(writeProject(q), back, why) && back.patternNames[1] == "VERSE \"B\"" && back.trackNames[0] == "KICK" && back.trackNames[15] == "PAD" && back.patternNames[0].empty());
         Project bad = q;bad.trackNames[2] = std::string(MaxNameLength + 1, 'A');assert(!parseProject(writeProject(bad), back, why));
         bad = q;bad.patternNames[0] = "TAB\there";assert(!parseProject(writeProject(bad), back, why));
-        printf("PASS: version 19 and 20: 64 rows, the new-pattern length, names, older projects padded\n");
+        // Version 21: track effects. Older projects have none.
+        assert(old.trackFx[0][0].type == TFOff && old.trackFx[15][1].type == TFOff);
+        q.trackFx[3][0] = {TFChorus, 35, 50, 60}; q.trackFx[3][1] = {TFDelay, 5, 40, 30}; q.trackFx[15][1] = {TFFilter, 2, 70, 10};
+        assert(parseProject(writeProject(q), back, why) && back.trackFx[3][0] == q.trackFx[3][0] && back.trackFx[3][1] == q.trackFx[3][1] && back.trackFx[15][1] == q.trackFx[15][1]);
+        bad = q; bad.trackFx[2][0] = {TFDelay, 9, 0, 0}; assert(!parseProject(writeProject(bad), back, why));   // only 8 delay times
+        {std::string text = writeProject(q); const auto at = text.find("\"chorus\""); text.replace(at, 8, "\"wobble\""); assert(!parseProject(text, back, why));}
+        printf("PASS: version 19 to 21: 64 rows, the new-pattern length, names, track effects, older projects padded\n");
     }
     return 0;
 }

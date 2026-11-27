@@ -287,7 +287,7 @@ public:
     int projPattern = 0, projTrack = 0;
     int listRow = 0, listTop = 0;   // the patterns: one past the last is "+ NEW PATTERN"
     int patRow = 0, patTop = 0;     // in a pattern: NAME, LENGTH, then its 16 tracks
-    int trackRow = 0;               // in a track: NAME, NOTE COLUMNS, COPY, CLEAR
+    int trackRow = 0;               // in a track: NAME, NOTE COLUMNS, FX 1, FX 2, COPY, CLEAR
     bool aOnList = false;           // A went down on a pattern: letting go without a direction goes into it
     int deleteArmed = -1;           // B+A once on an unused pattern; again deletes it
     bool clearArmed = false;        // A once on CLEAR; again clears the track in this pattern
@@ -1598,7 +1598,8 @@ public:
         say("Pattern deleted; the ones after it moved up");
     }
     enum PatternRow { PRName, PRLength, PRTracks };            // in a pattern; tracks follow
-    enum TrackRow { TRName, TRColumns, TRCopy, TRClear, TrackRows };
+    enum TrackRow { TRName, TRColumns, TRFx1, TRFx2, TRCopy, TRClear, TrackRows };
+    int fxField = 0;   // on an FX row: 0 its type, 1-3 its settings
     void enterPattern(int p) { projLevel = 1; projPattern = p; patRow = PRTracks; patTop = 0; deleteArmed = -1; }
     void enterTrack(int t) { projLevel = 2; projTrack = t; trackRow = TRName; clearArmed = false; }
     // Out of the overview into the editor: X, so A and B stay for going in and out.
@@ -1613,6 +1614,22 @@ public:
         else if (c > 1) { if (columnUsed(t, c - 1)) { say("Column " + std::to_string(c) + " has notes in a pattern: clear it first"); return; } c--; }
         lanes = projectLanes(project);
         lane = std::min(lane, int(lanes.size()) - 1);
+    }
+    void sendTrackFx(int t, int k) { const TrackFxSlot& f = project.trackFx[size_t(t)][size_t(k)]; engine->push({Command::TrackEffect, t, k, f.type, f.a, f.b, f.c}); }
+    // A+◀▶ on an effect: its type (a new one starts at its usual settings), or the chosen setting
+    // by one; A+▲▼ by ten (by one for a list such as a TIME or a TYPE).
+    void changeTrackFx(int t, int k, int dx, int dy) {
+        TrackFxSlot& f = project.trackFx[size_t(t)][size_t(k)];
+        if (f.type == TFOff) fxField = 0;   // an empty slot: only its type to choose
+        if (fxField == 0) {
+            const int step = dx ? dx : -dy;
+            f = trackFxDefaults((f.type + step + TrackFxTypes) % TrackFxTypes);
+        } else {
+            const int n = fxField - 1, max = trackFxMax(f.type, n);
+            int& v = n == 0 ? f.a : n == 1 ? f.b : f.c;
+            v = std::clamp(v + (dx ? dx : -dy * (max > 10 ? 10 : 1)), 0, max);
+        }
+        sendTrackFx(t, k);
     }
     void clearTrackIn(int p, int t) {
         PatternData& data = project.patterns[size_t(p)];
@@ -1676,10 +1693,28 @@ public:
             return;
         }
         // projLevel 2: one track of one pattern.
+        const bool onFx = trackRow == TRFx1 || trackRow == TRFx2;
         if (dx || dy) {
-            if (in.held(A)) { aUsed = true; if (trackRow == TRColumns) changeColumns(projTrack, dx ? dx : -dy); }
+            if (in.held(A)) {
+                aUsed = true;
+                if (trackRow == TRColumns) changeColumns(projTrack, dx ? dx : -dy);
+                else if (onFx) changeTrackFx(projTrack, trackRow - TRFx1, dx, dy);
+            }
             else if (dy < 0 && trackRow == 0) onStrip = true;
-            else if (dy) { trackRow = std::clamp(trackRow + dy, 0, TrackRows - 1); clearArmed = false; }
+            else if (dy) {
+                trackRow = std::clamp(trackRow + dy, 0, TrackRows - 1); clearArmed = false;
+                if (trackRow == TRFx1 || trackRow == TRFx2) if (project.trackFx[size_t(projTrack)][size_t(trackRow - TRFx1)].type == TFOff) fxField = 0;
+            }
+            else if (onFx) {   // ◀▶ along the effect: its type, then its three settings
+                const TrackFxSlot& f = project.trackFx[size_t(projTrack)][size_t(trackRow - TRFx1)];
+                fxField = std::clamp(fxField + dx, 0, f.type == TFOff ? 0 : 3);
+            }
+            return;
+        }
+        if (b == A && in.held(B) && onFx) {   // B+A: the slot off
+            bUsed = true;
+            project.trackFx[size_t(projTrack)][size_t(trackRow - TRFx1)] = {};
+            sendTrackFx(projTrack, trackRow - TRFx1); fxField = 0;
             return;
         }
         if (b != A || in.held(B) || in.held(Y)) return;
@@ -1775,21 +1810,45 @@ public:
         } else {
             const std::string& tn = project.trackNames[size_t(projTrack)];
             const int notes = notesIn(projPattern, projTrack), mi = mainInstrument(projPattern, projTrack), cols = project.columns[size_t(projTrack)];
-            const std::string labels[] = {"NAME", "NOTE COLUMNS", "COPY", "CLEAR"};
-            const std::string values[] = {tn.empty() ? "-" : tn, std::to_string(cols), "to another pattern or track", clearArmed ? "A AGAIN TO CLEAR" : "its notes in this pattern"};
+            const std::string labels[] = {"NAME", "NOTE COLUMNS", "FX 1", "FX 2", "COPY", "CLEAR"};
+            int y = ly;
             for (int r = 0; r < TrackRows; r++) {
-                const int y = ly + r * (CellH + 4);
-                const bool cur = !onStrip && r == trackRow;
-                if (cur) d.fill(0, y - 2, ScreenW, CellH + 4, pal::select);
+                const bool cur = !onStrip && r == trackRow, fx = r == TRFx1 || r == TRFx2;
+                const int h = fx ? 2 * CellH + 4 : CellH + 4;
+                if (cur) d.fill(0, y - 2, ScreenW, h, pal::select);
                 d.textAt(8, y, labels[r], cur ? pal::text : pal::dim);
-                d.textAt(8 + 14 * CellW, y, values[r], r == TRClear && clearArmed ? pal::red : r == TRName && !tn.empty() ? pal::gold : cur ? pal::text : pal::soft);
+                const int vx = 8 + 14 * CellW;
+                if (fx) {   // the type, then its three settings underneath; the chosen part lit
+                    const TrackFxSlot& f = project.trackFx[size_t(projTrack)][size_t(r - TRFx1)];
+                    const std::string type = trackFxName(f.type);
+                    if (cur && fxField == 0) d.textOn(vx - CellW, y, " " + type + " ", pal::bg, pal::amber);
+                    else d.textAt(vx, y, type, f.type ? pal::gold : pal::faint);
+                    if (f.type) {
+                        int px = vx;
+                        for (int k = 0; k < 3; k++) {
+                            const int v = k == 0 ? f.a : k == 1 ? f.b : f.c;
+                            const std::string part = std::string(trackFxParam(f.type, k)) + " " + trackFxValue(f.type, k, v);
+                            if (cur && fxField == k + 1) d.textOn(px - 4, y + CellH, " " + part + " ", pal::bg, pal::amber);
+                            else d.textAt(px, y + CellH, part, cur ? pal::text : pal::soft);
+                            px += int(part.size() + 2) * CellW;
+                        }
+                    }
+                } else {
+                    const std::string value = r == TRName ? (tn.empty() ? "-" : tn) : r == TRColumns ? std::to_string(cols) : r == TRCopy ? "to another pattern or track" : clearArmed ? "A AGAIN TO CLEAR" : "its notes in this pattern";
+                    d.textAt(vx, y, value, r == TRClear && clearArmed ? pal::red : r == TRName && !tn.empty() ? pal::gold : cur ? pal::text : pal::soft);
+                }
+                y += h;
             }
-            const int iy = ly + TrackRows * (CellH + 4) + 10;
+            const int iy = y + 6;
             d.textAt(8, iy, "IN PATTERN " + two(projPattern + 1) + ": " + (notes ? std::to_string(notes) + (notes == 1 ? " note" : " notes") : std::string("no notes")) + (mi >= 0 ? ", mostly " + two(mi + 1) + " " + instrumentName(mi) : std::string()), pal::soft);
-            d.textAt(8, iy + CellH + 2, "Its name and columns are shared by every pattern.", pal::faint);
-            static const char* trackHelp[] = {"A names this track (in every pattern)", "A+\x03\x01 adds or takes off a note column", "A opens Copy, from this track", "A twice clears it in this pattern"};
+            d.textAt(8, iy + CellH + 2, "Name, columns and effects: the same in every pattern.", pal::faint);
+            static const char* trackHelp[] = {"A names this track (in every pattern)", "A+\x03\x01 adds or takes off a note column", "", "", "A opens Copy, from this track", "A twice clears it in this pattern"};
             help = trackHelp[std::clamp(trackRow, 0, TrackRows - 1)];
-            hints = {{"A", trackRow == TRColumns ? "+\x03\x01 change" : "do it"}, {"X", "edit"}, {"B", "back"}, {"START", "play"}};
+            const bool onFx = trackRow == TRFx1 || trackRow == TRFx2;
+            if (onFx && project.trackFx[size_t(projTrack)][size_t(trackRow - TRFx1)].type == TFOff) fxField = 0;
+            if (onFx) help = fxField == 0 ? "A+\x03\x01 picks the effect \x06 \x03\x01 its settings \x06 B+A off" : "A+\x03\x01 by 1, A+\x04\x05 by 10 \x06 \x03\x01 the next setting";
+            hints = onFx ? std::vector<Hint>{{"\x03\x01", "part"}, {"A+\x03\x01", "change"}, {"B+A", "off"}, {"X", "edit"}, {"B", "back"}}
+                         : std::vector<Hint>{{"A", trackRow == TRColumns ? "+\x03\x01 change" : "do it"}, {"X", "edit"}, {"B", "back"}, {"START", "play"}};
         }
         if (onStrip) {
             static const char* stripHelp[] = {"Tempo \x06 A+\x03\x01 by 1, A+\x04\x05 by 10", "Delays every other step: off is straight, 66% a triplet feel",

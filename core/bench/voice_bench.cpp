@@ -6,6 +6,7 @@
 //
 //   voice_bench            full run: every synth model, then the limits
 //   voice_bench --quick    fewer models and shorter runs (used as a smoke test)
+//   voice_bench --track-fx what each track effect costs
 //   voice_bench --buffer N buffer size in frames (default 256, 5.3 ms at 48 kHz)
 //   voice_bench --rt       Linux: run like an audio thread. Pin to the last core,
 //                          real-time (SCHED_FIFO) priority, memory locked in RAM.
@@ -36,7 +37,8 @@ namespace {
 
 unsigned bufferFrames = 256;
 double measureSeconds = 1.0, warmSeconds = 0.25;
-bool driveAndEq = false;   // --effects: every voice also through drive (soft) and all three EQ bands, sending to the reverb
+bool driveAndEq = false;
+int trackFxType = 0;       // --track-fx: this effect on every track's first slot   // --effects: every voice also through drive (soft) and all three EQ bands, sending to the reverb
 constexpr double Target = 70;   // highest sustained load we'd ship with, in %
 
 enum Kind { SampleVoice, BraidsVoiceKind, PlaitsVoiceKind, RingsVoiceKind };
@@ -88,6 +90,7 @@ std::unique_ptr<Engine> makeEngine(const Setup& setup) {
         e->push({Command::InstrumentEffects, 0, 1, 60, 40});   // low-pass, cutoff 60, delay send 40
         e->push({Command::DelayEffects, 1, 35, 40});
     }
+    if (trackFxType) for (int t = 0; t < Tracks; t++) { const TrackFxSlot f = trackFxDefaults(trackFxType); e->push({Command::TrackEffect, t, 0, f.type, f.a, f.b, f.c}); }
     if (driveAndEq) {
         e->push({Command::InstrumentDrive, 0, 50, DriveSoft, 40});
         e->push({Command::InstrumentEQ, 0, 4, -3, 60, 2});
@@ -218,6 +221,21 @@ int main(int argc, char** argv) {
             printf("Drive and EQ add %.3f%% per voice.\n", (extra.average - plain.average) / 16);
             return 0;
         }
+        else if (!std::strcmp(argv[i], "--track-fx")) {   // what each track effect costs, on all 16 tracks
+            measureSeconds = 2;
+            const double none = measure({SampleVoice, 0, false}, 16).average;
+            printf("16 sample voices on 16 tracks, no track effects: %.2f%%\n", none);
+            printf("Each track effect, per track (a slot in use):\n");
+            std::string line = "    b.trackFx = {0";
+            for (int t = 1; t < TrackFxTypes; t++) {
+                trackFxType = t;
+                const double with = measure({SampleVoice, 0, false}, 16).average, each = std::max(0., (with - none) / 16);
+                printf("  %-9s %.3f%%\n", trackFxName(t), each);
+                char b[16]; snprintf(b, sizeof b, ", %.2ff", each); line += b;
+            }
+            printf("For VoiceBudget.hpp:\n%s};\n", line.c_str());
+            return 0;
+        }
         else if (!std::strcmp(argv[i], "--stretch")) {   // how long time-stretching 2, 8 and 30 seconds of audio takes
             for (int seconds : {2, 8, 30}) {
                 std::vector<float> audio(size_t(seconds) * 48000 * 2);
@@ -229,7 +247,7 @@ int main(int argc, char** argv) {
             }
             return 0;
         }
-        else { fprintf(stderr, "usage: %s [--quick] [--rt] [--limits] [--buffer frames] [--rings-modes 4-60] [--stretch] [--effects]\n", argv[0]); return 2; }
+        else { fprintf(stderr, "usage: %s [--quick] [--rt] [--limits] [--buffer frames] [--rings-modes 4-60] [--stretch] [--effects] [--track-fx]\n", argv[0]); return 2; }
     }
     if (quick) { measureSeconds = .1; warmSeconds = .02; }
 

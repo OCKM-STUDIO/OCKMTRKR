@@ -46,7 +46,8 @@ struct Command {
         ReverbEffects,      // a size, b tone, c level, 0..100
         Live,               // a LiveEffect bits held, b the tracks they apply to (bit per track)
         TableSettings,      // a instrument, b on, c speed, d length, e loop row (-1 off)
-        TableRowEdit        // a instrument, b row, c transpose, d volume, e fx1, f value1, g fx2, column value2
+        TableRowEdit,       // a instrument, b row, c transpose, d volume, e fx1, f value1, g fx2, column value2
+        TrackEffect         // a track, b slot, c type, d e f its three settings
     } type;
     int a=0,b=0,c=0,d=0,e=-1,f=0,g=0;
     SynthPatch patch{};
@@ -78,6 +79,10 @@ class Engine {
     std::array<DriveShape,Instruments> drives{};
     std::array<EqShape,Instruments> eqs{};
     ReverbSettings reverbSettings;SharedReverb reverb;
+    // Two effect slots on every track (TrackEffects.hpp), and what the ones in use cost.
+    std::unique_ptr<std::array<std::array<TrackFxUnit,TrackFxSlots>,Tracks>> trackFx{new std::array<std::array<TrackFxUnit,TrackFxSlots>,Tracks>};
+    uint32_t tracksWithFx=0;float fxCost=0;
+    void trackFxChanged(){tracksWithFx=0;fxCost=0;for(int t=0;t<Tracks;t++)for(const auto& u:(*trackFx)[size_t(t)])if(u.on()){tracksWithFx|=1u<<t;fxCost+=budget.limited()?budget.trackFx[size_t(u.type())]:0.f;}}
     LiveBus live;int liveTracks=0xFFFF;float throwLevel=0;   // throwLevel: the reverb's return floor while a throw rings out
     std::array<InstrumentTable,Instruments> tables{};
     std::array<float,Instruments> levelGains=[]{std::array<float,Instruments> g;g.fill(1.f);return g;}();   // each instrument's LEVEL as a gain
@@ -143,7 +148,7 @@ class Engine {
     // Free voices until `cost` fits in the budget: fading voices first, then the oldest note,
     // and a chord's notes only when nothing else is left, so a held chord stays whole.
     void makeRoom(float cost) {
-        float used=0;for(const auto& v:voices)if(v.active)used+=v.cost;
+        float used=fxCost;for(const auto& v:voices)if(v.active)used+=v.cost;
         while(used+cost>budget.total){
             Voice* victim=nullptr;
             for(auto& v:voices)if(v.active&&v.releasing&&(!victim||v.age<victim->age))victim=&v;
@@ -215,7 +220,8 @@ class Engine {
             anySolo=std::any_of(mixer.begin(),mixer.end(),[](const auto& m){return m.solo;});
         }break;
         case Command::Swing: swing=std::clamp(c.a,50,75);break;
-        case Command::Tempo: bpm=std::clamp(c.a,40,240);delay.configure(delaySettings,bpm.load()); break;
+        case Command::Tempo: bpm=std::clamp(c.a,40,240);delay.configure(delaySettings,bpm.load());for(auto& t:*trackFx)for(auto& u:t)u.retime(bpm.load()); break;
+        case Command::TrackEffect: if(c.a>=0&&c.a<Tracks&&c.b>=0&&c.b<TrackFxSlots){(*trackFx)[size_t(c.a)][size_t(c.b)].configure({c.c,c.d,c.e,c.f},bpm.load());trackFxChanged();} break;
         case Command::Volume: volume=std::clamp(c.a,0,100)/100.f; break;
         case Command::InstrumentLevel: if(c.a>=0&&c.a<Instruments)levelGains[c.a]=std::pow(10.f,std::clamp(c.b,-24,12)/20.f);break;
         case Command::InstrumentEffects: if(c.a>=0&&c.a<Instruments){auto& fx=effects[c.a];fx.filter=std::clamp(c.b,0,2);fx.cutoff=std::clamp(c.c,0,100);fx.send=std::clamp(c.d,0,100);coefficients[c.a]=filterCoefficient(fx.cutoff);}break;
@@ -240,7 +246,7 @@ public:
     float instrumentGain(int i) const {return i>=0&&i<Instruments?levelGains[size_t(i)]:1.f;}
     // Call only with audio stopped. Drain queued controls before replacing the bank.
     void installPatterns(const std::vector<PatternData>& bank,const std::vector<int>& lengths={}){float scratch[2];render(scratch,0);playing=false;resetVoices();for(int i=0;i<MaxPatterns;i++){patterns[i]=i<int(bank.size())?bank[i]:PatternData{};patternLengths[i]=i<int(lengths.size())?std::clamp(lengths[i],1,Rows):DefaultPatternLength;}advancePattern=false;}
-    Engine(){patternLengths.fill(DefaultPatternLength);mixGain.fill(1);mixLeft.fill(1);mixRight.fill(1);for(auto& meter:trackPeaks)meter.store(0);for(int i=0;i<Instruments;i++)updateEnvelopeRates(i);coefficients.fill(filterCoefficient(70));delay.configure(delaySettings,120);delay.clear();}
+    Engine(){for(auto& t:*trackFx)for(auto& u:t)u.allocate();patternLengths.fill(DefaultPatternLength);mixGain.fill(1);mixLeft.fill(1);mixRight.fill(1);for(auto& meter:trackPeaks)meter.store(0);for(int i=0;i<Instruments;i++)updateEnvelopeRates(i);coefficients.fill(filterCoefficient(70));delay.configure(delaySettings,120);delay.clear();}
     // Sample replacement is only allowed while the AudioUnit is stopped.
     std::array<Sample,Instruments> samples;
     // Set before audio starts. The default is no budget (64 voices of anything).
@@ -260,7 +266,7 @@ public:
         if(next==read.load(std::memory_order_acquire)){overflow=true; return false;}
         (*queue)[w]=c;write.store(next,std::memory_order_release);return true;
     }
-    void resetVoices() {for(auto& v:voices)v.active=false;delay.clear();reverb.clear();live.clear();throwLevel=0;for(auto& meter:trackPeaks)meter.store(0);}
+    void resetVoices() {for(auto& v:voices)v.active=false;delay.clear();reverb.clear();for(auto& t:*trackFx)for(auto& u:t)u.reset();live.clear();throwLevel=0;for(auto& meter:trackPeaks)meter.store(0);}
     void render(float* out,unsigned frames) {
         if(overflow.exchange(false)){resetVoices();playing=false;read.store(write.load(std::memory_order_acquire));}
         auto r=read.load(std::memory_order_relaxed),w=write.load(std::memory_order_acquire);
@@ -342,6 +348,7 @@ public:
                 auto smooth=[](float& value,float target){value+=(target-value)*.004f;if(std::abs(value-target)<.00001f)value=target;};
                 smooth(mixGain[t],target);smooth(mixLeft[t],std::min(1.f,(100-m.pan)/50.f));smooth(mixRight[t],std::min(1.f,m.pan/50.f));
                 float gl=mixGain[t]*mixLeft[t],gr=mixGain[t]*mixRight[t];
+                if(tracksWithFx>>t&1)for(auto& u:(*trackFx)[size_t(t)])if(u.on())u.process(dryL[t],dryR[t]);
                 float tl=dryL[t]*gl,tr=dryR[t]*gr;sendL+=echoL[t]*gl;sendR+=echoR[t]*gr;roomL+=verbL[t]*gl;roomR+=verbR[t]*gr;
                 if(liveTracks>>t&1){liveL+=tl;liveR+=tr;}else{l+=tl;rch+=tr;}
                 meterPeaks[t]=std::max({meterPeaks[t],std::abs(tl),std::abs(tr)});
@@ -358,7 +365,7 @@ public:
             p=std::max({p,std::abs(out[2*i]),std::abs(out[2*i+1])});
         }
         peak=p;for(int t=0;t<Tracks;t++)trackPeaks[t].store(meterPeaks[t],std::memory_order_relaxed);
-        int sounding=0;float used=0;for(const auto& v:voices)if(v.active){sounding++;used+=v.cost;}
+        int sounding=0;float used=fxCost;for(const auto& v:voices)if(v.active){sounding++;used+=v.cost;}
         voicesSounding.store(sounding,std::memory_order_relaxed);voiceLoad.store(budget.limited()?used/budget.total:0.f,std::memory_order_relaxed);
     }
 };

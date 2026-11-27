@@ -1,5 +1,5 @@
 #pragma once
-// Writes a Project as a .trkr file (version 20), the same keys and shapes the Mac writes,
+// Writes a Project as a .trkr file (version 21), the same keys and shapes the Mac writes,
 // so the Mac opens what the handheld saves and the handheld reads it back unchanged.
 #include <cmath>
 #include <cstdio>
@@ -37,7 +37,7 @@ inline std::string number(double v) {
 inline std::string writeProject(const Project& p) {
     using namespace project_writer;
     std::ostringstream o;
-    o << "{\n \"version\": 20,\n \"bpm\": " << p.bpm << ",\n \"volume\": " << p.volume << ",\n \"swing\": " << p.swing << ",\n \"newPatternLength\": " << p.newPatternLength << ",\n";
+    o << "{\n \"version\": 21,\n \"bpm\": " << p.bpm << ",\n \"volume\": " << p.volume << ",\n \"swing\": " << p.swing << ",\n \"newPatternLength\": " << p.newPatternLength << ",\n";
     o << " \"delay\": {\"division\": " << p.delay.division << ", \"feedback\": " << p.delay.feedback << ", \"mix\": " << p.delay.mix << "},\n";
     o << " \"reverb\": {\"size\": " << p.reverb.size << ", \"tone\": " << p.reverb.tone << ", \"mix\": " << p.reverb.mix << "},\n";
     o << " \"mixer\": [";
@@ -55,6 +55,15 @@ inline std::string writeProject(const Project& p) {
     for (size_t i = 0; i < p.patterns.size(); i++) o << (i ? ", " : "") << quoted(i < p.patternNames.size() ? p.patternNames[i] : std::string());
     o << "],\n \"trackNames\": [";
     for (int t = 0; t < Tracks; t++) o << (t ? ", " : "") << quoted(p.trackNames[size_t(t)]);
+    o << "],\n \"trackFx\": [";
+    for (int t = 0; t < Tracks; t++) {
+        o << (t ? ", " : "") << "[";
+        for (int k = 0; k < TrackFxSlots; k++) {
+            const TrackFxSlot& f = p.trackFx[size_t(t)][size_t(k)];
+            o << (k ? ", " : "") << "[" << quoted(trackFxKey(f.type)) << ", " << f.a << ", " << f.b << ", " << f.c << "]";
+        }
+        o << "]";
+    }
     o << "],\n \"instruments\": [\n";
     for (int i = 0; i < Instruments; i++) {
         const InstrumentSpec& s = p.instruments[size_t(i)];

@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include "engine/TrackEffects.hpp"
 #include "synth/BraidsSynth.hpp"
 #include "synth/PlaitsSynth.hpp"
 
@@ -16,6 +17,7 @@ struct VoiceBudget {
     std::array<float, SynthModels> braids{};
     std::array<float, PlaitsModels> plaits{};
     std::array<float, RingsModels> rings{};
+    std::array<float, TrackFxTypes> trackFx{};   // a track effect slot in use, whatever plays
     bool limited() const { return total > 0; }
 };
 
@@ -48,6 +50,10 @@ inline VoiceBudget rg40xxvBudget() {
     // all three EQ bands add 0.98% per voice (2.03% before the cheaper curves and band
     // skipping). The engine's fixed cost with the reverb is 11.4%.
     b.driveEq = 1.0f;
+    // Track effects, per slot in use: ESTIMATES until measured on the device with
+    // `voice_bench --track-fx`. The Mac's numbers (27 November 2026) scaled by the RG40XXV's
+    // usual 22x for a sample voice, and never below 0.3%.
+    b.trackFx = {0, .9f, .9f, 1.5f, .3f, .3f, .4f, .3f, .3f};
     return b;
 }
 
