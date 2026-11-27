@@ -8,6 +8,7 @@
 //   voice_bench --quick    fewer models and shorter runs (used as a smoke test)
 //   voice_bench --track-fx what each track effect costs
 //   voice_bench --bass     what a track's BSS or 03 costs
+//   voice_bench --note-starts  what starting one note costs, per engine
 //   voice_bench --buffer N buffer size in frames (default 256, 5.3 ms at 48 kHz)
 //   voice_bench --rt       Linux: run like an audio thread. Pin to the last core,
 //                          real-time (SCHED_FIFO) priority, memory locked in RAM.
@@ -240,6 +241,25 @@ int main(int argc, char** argv) {
             printf("For VoiceBudget.hpp:\n%s};\n", line.c_str());
             return 0;
         }
+        else if (!std::strcmp(argv[i], "--note-starts")) {   // what starting one note costs, per engine (all at once is a spike)
+            const double buffer = 1e6 * bufferFrames / Rate;
+            auto time = [&](auto start) {
+                for (int k = 0; k < 20; k++) start();   // warm
+                const int n = 400;
+                const auto t0 = Clock::now();
+                for (int k = 0; k < n; k++) start();
+                return std::chrono::duration<double, std::micro>(Clock::now() - t0).count() / n;
+            };
+            auto plaits = std::make_unique<PlaitsVoice>();
+            auto rings = std::make_unique<RingsVoice>();
+            auto braids = std::make_unique<BraidsVoice>();
+            const double p = time([&] { plaits->start(0); plaits->next(60, 0, 50, 50, 50); });
+            const double r = time([&] { rings->start(0); rings->next(60, 0, 50, 50, 50, 50); });
+            const double b = time([&] { braids->start(1); braids->next(60, 1, 50, 50); });
+            printf("One note start (and its first sample), in microseconds, and as a share of a %u-frame buffer (%.0f us):\n", bufferFrames, buffer);
+            printf("  Plaits %8.1f us  %5.1f%%\n  Rings  %8.1f us  %5.1f%%\n  Braids %8.1f us  %5.1f%%\n", p, 100 * p / buffer, r, 100 * r / buffer, b, 100 * b / buffer);
+            return 0;
+        }
         else if (!std::strcmp(argv[i], "--bass")) {   // what a track's BSS or 03 costs (one each a track, at most)
             measureSeconds = 2;
             const double none = measure({SampleVoice, 0, false}, 0).average;
@@ -266,7 +286,7 @@ int main(int argc, char** argv) {
             }
             return 0;
         }
-        else { fprintf(stderr, "usage: %s [--quick] [--rt] [--limits] [--buffer frames] [--rings-modes 4-60] [--stretch] [--effects] [--track-fx] [--bass]\n", argv[0]); return 2; }
+        else { fprintf(stderr, "usage: %s [--quick] [--rt] [--limits] [--buffer frames] [--rings-modes 4-60] [--stretch] [--effects] [--track-fx] [--bass] [--note-starts]\n", argv[0]); return 2; }
     }
     if (quick) { measureSeconds = .1; warmSeconds = .02; }
 
