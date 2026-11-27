@@ -262,11 +262,17 @@ int main() {
         for (int l : old.patternLengths) assert(l <= LegacyRows);
         Project q = old;q.newPatternLength = 16;q.patternLengths[0] = 64;q.patterns[0][63][0][0] = {67, 100, 0, NoEffect, 0};
         Project back;assert(parseProject(writeProject(q), back, why));
-        assert(back.version == 19 && back.newPatternLength == 16 && back.patternLengths[0] == 64 && back.patterns[0][63][0][0].note == 67);
+        assert(back.version == 20 && back.newPatternLength == 16 && back.patternLengths[0] == 64 && back.patterns[0][63][0][0].note == 67);
         assert(writeProject(back) == writeProject(q));
         std::string text = writeProject(q);const auto at = text.find("\"newPatternLength\": 16");assert(at != std::string::npos);
         text.replace(at, 22, "\"newPatternLength\": 65");assert(!parseProject(text, back, why));
-        printf("PASS: version 19: 64 rows, the new-pattern length, older projects padded\n");
+        // Version 20: pattern and track names. Older projects have none.
+        assert(old.patternNames.size() == old.patterns.size() && old.patternNames[0].empty() && old.trackNames[3].empty());
+        q.patternNames[1] = "VERSE \"B\"";q.trackNames[0] = "KICK";q.trackNames[15] = "PAD";
+        assert(parseProject(writeProject(q), back, why) && back.patternNames[1] == "VERSE \"B\"" && back.trackNames[0] == "KICK" && back.trackNames[15] == "PAD" && back.patternNames[0].empty());
+        Project bad = q;bad.trackNames[2] = std::string(MaxNameLength + 1, 'A');assert(!parseProject(writeProject(bad), back, why));
+        bad = q;bad.patternNames[0] = "TAB\there";assert(!parseProject(writeProject(bad), back, why));
+        printf("PASS: version 19 and 20: 64 rows, the new-pattern length, names, older projects padded\n");
     }
     return 0;
 }

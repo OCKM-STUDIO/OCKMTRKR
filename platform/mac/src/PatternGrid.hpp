@@ -24,7 +24,7 @@
     [color(.045,.06,.075)setFill];NSRectFill(grid.bounds);int lanes=[self totalColumns];NSRect visible=grid.visibleRect;int first=std::max(0,int((NSMinX(visible)-48)/156)),last=std::min(lanes,int(std::ceil((NSMaxX(visible)-48)/156)));
     for(int lane=first;lane<last;lane++){int t=[self trackForLane:lane],n=[self noteColumnForLane:lane];double x=48+lane*156;
         [color(t==selectedTrack?.13:.08,.15,.16)setFill];NSRectFill(NSMakeRect(x,0,150,grid.bounds.size.height));
-        text([NSString stringWithFormat:@"TRACK %02d · NOTE %d",t+1,n+1],x+4,3,10,t==selectedTrack?accent():ink(),true);
+        text([trackNames[t] length]?[NSString stringWithFormat:@"%02d %@ · NOTE %d",t+1,trackNames[t],n+1]:[NSString stringWithFormat:@"TRACK %02d · NOTE %d",t+1,n+1],x+4,3,10,t==selectedTrack?accent():ink(),true);
         NSArray* headers=@[@"NOTE",@"INS",@"VEL",@"FX",@"VAL"];for(int f=0;f<5;f++)text(headers[f],x+f*30+3,23,9,ink(),true);
     }
     int c0=anchorRow<0?[self column]:std::min(anchorColumn,[self column]),c1=anchorRow<0?[self column]:std::max(anchorColumn,[self column]);

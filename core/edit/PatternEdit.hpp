@@ -177,6 +177,7 @@ inline Project newProject() {
     for (int d = 0; d < 4; d++) { p.instruments[size_t(d)].demo = d; p.instruments[size_t(d)].oneShot = d == 1 || d == 2; }
     p.patterns.assign(1, PatternData{});
     p.patternLengths.assign(1, p.newPatternLength);
+    p.patternNames.assign(1, "");
     p.columns.fill(1);
     p.song = {0};
     return p;

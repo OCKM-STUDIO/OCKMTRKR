@@ -56,7 +56,7 @@
     }
     patterns[selectedPattern]=cells;
     [copyFromPattern removeAllItems];[copyToPattern removeAllItems];[copyFromTrack removeAllItems];[copyToTrack removeAllItems];
-    for(int i=0;i<int(patterns.size());i++){NSString* t=[NSString stringWithFormat:@"Pattern %02d · %d rows",i+1,patternLengths[i]];[copyFromPattern addItemWithTitle:t];[copyToPattern addItemWithTitle:t];}
+    for(int i=0;i<int(patterns.size());i++){NSString* t=[NSString stringWithFormat:@"%@ · %d rows",[self patternTitle:i],patternLengths[i]];[copyFromPattern addItemWithTitle:t];[copyToPattern addItemWithTitle:t];}
     if(patterns.size()<MaxPatterns)[copyToPattern addItemWithTitle:[NSString stringWithFormat:@"New pattern %02d",int(patterns.size())+1]];
     [copyFromTrack addItemWithTitle:@"All tracks"];for(int t=0;t<Tracks;t++)[copyFromTrack addItemWithTitle:[NSString stringWithFormat:@"Track %02d",t+1]];
     [copyFromPattern selectItemAtIndex:selectedPattern];[copyFromTrack selectItemAtIndex:0];[copyToPattern selectItemAtIndex:copyToPattern.numberOfItems-1];

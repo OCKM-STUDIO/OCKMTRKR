@@ -111,7 +111,7 @@ std::string upper(std::string s) { for (auto& c : s) c = char(toupper(static_cas
 // The tabs are Song, Pattern, Instrument, Mixer, Project and Live. The sound editor (sample or
 // synth) and the table are opened from the Instrument screen and belong to its tab.
 enum Screen { ScrSong, ScrPattern, ScrInstrument, ScrSound, ScrMixer, ScrProject, ScrLive, ScrTable, ScrCopy };
-constexpr Screen TabOrder[] = {ScrSong, ScrPattern, ScrInstrument, ScrMixer, ScrProject, ScrLive};
+constexpr Screen TabOrder[] = {ScrProject, ScrSong, ScrPattern, ScrInstrument, ScrMixer, ScrLive};   // the project, then its song, a pattern, the sounds
 constexpr int Tabs = 6;
 inline Screen tabOf(Screen s) { return s == ScrSound || s == ScrTable ? ScrInstrument : s == ScrCopy ? ScrSong : s; }
 
@@ -268,19 +268,30 @@ public:
     std::string keyboardText;
     int keyboardCursor = 0, keyRow = 1, keyCol = 0, quickWord = 0;
     static constexpr const char* KeyRows[] = {"1234567890", "QWERTYUIOP", "ASDFGHJKL-", "ZXCVBNM_.(", " "};   // the last is the space bar
-    static constexpr int MaxNameLength = 32;
+    static constexpr int MaxProjectName = 32;
+    enum KeyboardFor { KProject, KPattern, KTrack };
+    KeyboardFor keyboardFor = KProject;
+    int keyboardIndex = 0;   // the pattern or track being named
+    int keyboardLimit() const { return keyboardFor == KProject ? MaxProjectName : tracker::MaxNameLength; }
 
     // Song screen: the order patterns play in.
     int songRow = 0, songTop = 0;
     bool aOnSong = false;   // A went down on the Song screen: letting go without a direction opens the pattern
 
     // Project screen: tempo, swing, master and the shared delay.
-    enum ProjectRow { PTempo, PSwing, PMaster, PNewLength, PDelayTime, PFeedback, PReturn, PReverbSize, PReverbTone, PReverbLevel, ProjectRows };
-    int projectRow = 0;
+    // The PROJECT overview: a strip of settings over a list of the patterns or the tracks.
+    enum StripItem { STempo, SSwing, SMaster, SNewLength, StripItems };
+    bool onStrip = false;           // the cursor is on the strip, not the list
+    int stripItem = STempo;
+    bool tracksPage = false;        // the list shows the tracks, not the patterns
+    int listRow = 0, listTop = 0;   // patterns: one past the last is "+ NEW PATTERN"
+    bool aOnList = false;           // A went down on a list row: letting go without a direction opens it
+    int deleteArmed = -1;           // B+A once on an unused pattern; again deletes it
 
     // Mixer: strips 0-15 are the tracks, 16 the master. Meters fall back slowly, as meters do.
     int mixStrip = 0;
-    std::array<float, Tracks + 1> meterShown{};
+    std::array<float, Tracks + 3> meterShown{};
+    int returnParam = 0;   // on a return strip: 0 level, 1 time or size, 2 feedback or tone
 
     // Sample browser, opened from the Instrument screen
     struct Entry { std::string name, path; bool dir = false, wav = false; std::string meta; };
@@ -375,6 +386,11 @@ public:
     // What A writes on an empty step for the current instrument: the last note, or this
     // instrument's own note if the last note was another instrument's.
     int nextNote() const { return lastInstrument == lastNoteInstrument ? lastNote : hearNote(lastInstrument); }
+
+    // ---- names (project format 20) ----
+    const std::string& patternName(int p) const { static const std::string none; return p >= 0 && p < int(project.patternNames.size()) ? project.patternNames[size_t(p)] : none; }
+    std::string patternLabel(int p) const { return patternName(p).empty() ? "" : " \x06 " + patternName(p); }   // " · VERSE", or nothing
+    std::string trackLabel(int t) const { const std::string& n = project.trackNames[size_t(t)]; return n.empty() ? "" : " \x06 " + n; }
 
     // ---- editing ----
     void sendCell(int r, int l) { engine->push(editCommand(pat, r, lanes[size_t(l)], cellAt(pattern(), r, lanes[size_t(l)]))); }
@@ -475,6 +491,7 @@ public:
             if (int(project.patterns.size()) >= MaxPatterns) { say("32 patterns is the most"); return; }
             project.patterns.push_back(PatternData{});
             project.patternLengths.push_back(project.newPatternLength);
+            project.patternNames.resize(project.patterns.size());
             engine->push({Command::PatternLength, next, project.newPatternLength});
             say("New pattern " + two(next + 1));
         }
@@ -1261,6 +1278,7 @@ public:
         const int n = int(project.patterns.size());
         project.patterns.push_back(from >= 0 ? project.patterns[size_t(from)] : PatternData{});
         project.patternLengths.push_back(from >= 0 ? project.patternLengths[size_t(from)] : project.newPatternLength);
+        project.patternNames.resize(project.patterns.size());
         if (from >= 0) engine->push({Command::CopyPattern, from, n});
         else engine->push({Command::PatternLength, n, project.newPatternLength});
         return n;
@@ -1285,11 +1303,7 @@ public:
                     if (next >= int(project.patterns.size())) { next = addPattern(); if (next < 0) return; say("New pattern " + two(next + 1)); }
                     entry = next;
                     engine->push({Command::SongEntry, songRow, entry});
-                } else {    // its length
-                    int& len = project.patternLengths[size_t(entry)];
-                    len = std::clamp(len - dy, 1, Rows);
-                    engine->push({Command::PatternLength, entry, len});
-                }
+                } else say("A pattern's length is on PROJECT: A+\x03\x01 on the pattern");
             } else if (in.held(B)) { songRow = std::clamp(songRow + dy * 16, 0, int(project.song.size()) - 1); }
             else if (dy) songRow = std::clamp(songRow + dy, 0, int(project.song.size()) - 1);
             return;
@@ -1327,12 +1341,12 @@ public:
             if (e == playing) d.textAt(2, y, "\x01", pal::green);
             d.textAt(8 + CellW, y, three(e + 1), cur ? pal::text : pal::faint);
             d.textAt(8 + 5 * CellW, y, "P" + two(p + 1), cur ? pal::amber : pal::gold);
-            d.textAt(8 + 9 * CellW, y, two(project.patternLengths[size_t(p)]) + " STEPS", cur ? pal::soft : pal::dim);
+            d.textAt(8 + 9 * CellW, y, patternName(p).empty() ? two(project.patternLengths[size_t(p)]) + " STEPS" : fit(patternName(p), 12), cur ? pal::soft : patternName(p).empty() ? pal::dim : pal::gold);
             const auto used = tracksUsed(p);
             for (int t = 0; t < Tracks; t++) d.fill(8 + 22 * CellW + t * 13, y + 5, 10, 8, used[size_t(t)] ? (cur ? pal::amber : pal::blue) : pal::key);
         }
         const int p = project.song[size_t(songRow)];
-        drawInfo(d, "ENTRY " + three(songRow + 1) + " PLAYS PATTERN " + two(p + 1) + " \x06 A opens it \x06 A+\x03\x01 another \x06 A+\x04\x05 length");
+        drawInfo(d, "ENTRY " + three(songRow + 1) + " PLAYS " + two(p + 1) + patternLabel(p) + " \x06 " + two(project.patternLengths[size_t(p)]) + " STEPS \x06 A opens \x06 A+\x03\x01 another");
         drawHints(d, {{"START", engine->playing ? "stop" : "play from here"}, {"X", "add"}, {"B+A", "remove"}, {"Y+A", "copy"}});
     }
 
@@ -1422,7 +1436,7 @@ public:
         if (copyUndo.made) {
             const bool inSong = std::find(project.song.begin(), project.song.end(), p) != project.song.end();
             if (p != int(project.patterns.size()) - 1 || inSong) { say("Pattern " + two(p + 1) + " is in use now, so it stays"); return; }
-            project.patterns.pop_back(); project.patternLengths.pop_back();
+            project.patterns.pop_back(); project.patternLengths.pop_back(); project.patternNames.resize(project.patterns.size());
             pat = std::min(pat, int(project.patterns.size()) - 1);
             copySpec.toPattern = newPatternSlot() >= 0 ? newPatternSlot() : copySpec.fromPattern;
             copySpec.fromPattern = std::min(copySpec.fromPattern, int(project.patterns.size()) - 1);
@@ -1514,18 +1528,13 @@ public:
         drawHints(d, {{"\x04\x05", "choose"}, {"A+\x03\x01", "change"}, {"A", "copy"}, {"B+A", "undo"}, {"B", "back"}});
     }
 
-    // ---- project ----
-    void projectButton(Btn b, Input& in) {
-        const int dx = b == Left ? -1 : b == Right ? 1 : 0, dy = b == Up ? -1 : b == Down ? 1 : 0;
-        if (!dx && !dy) return;
-        if (!in.held(A)) { if (dy) projectRow = std::clamp(projectRow + dy, 0, ProjectRows - 1); return; }
-        const int step = dx ? dx : -dy * 10;
-        DelaySettings& dl = project.delay;
-        switch (ProjectRow(projectRow)) {
-        case PTempo: project.bpm = std::clamp(project.bpm + step, 40, 240); engine->push({Command::Tempo, project.bpm}); break;   // synced samples follow
-        case PSwing: project.swing = std::clamp(project.swing + (dx ? dx : -dy * 5), 50, 75); engine->push({Command::Swing, project.swing}); break;
-        case PMaster: project.volume = std::clamp(project.volume + (dx ? dx : -dy * 5), 0, 100); engine->push({Command::Volume, project.volume}); break;
-        case PNewLength: {   // A+◀▶ by a step; A+▲▼ jumps between the usual lengths
+    // ---- project: the overview ----
+    void changeStrip(int dx, int dy) {
+        switch (stripItem) {
+        case STempo: project.bpm = std::clamp(project.bpm + (dx ? dx : -dy * 10), 40, 240); engine->push({Command::Tempo, project.bpm}); break;   // synced samples follow
+        case SSwing: project.swing = std::clamp(project.swing + (dx ? dx : -dy * 5), 50, 75); engine->push({Command::Swing, project.swing}); break;
+        case SMaster: project.volume = std::clamp(project.volume + (dx ? dx : -dy * 5), 0, 100); engine->push({Command::Volume, project.volume}); break;
+        case SNewLength: {   // A+◀▶ by a step; A+▲▼ jumps between the usual lengths
             int& n = project.newPatternLength;
             if (dx) n = std::clamp(n + dx, 1, Rows);
             else {
@@ -1535,50 +1544,162 @@ public:
             }
             break;
         }
-        case PDelayTime: dl.division = std::clamp(dl.division + (dx ? dx : -dy), 0, 4); break;
-        case PFeedback: dl.feedback = std::clamp(dl.feedback + (dx ? dx : -dy * 5), 0, 85); break;
-        case PReturn: dl.mix = std::clamp(dl.mix + (dx ? dx : -dy * 5), 0, 100); break;
-        case PReverbSize: project.reverb.size = std::clamp(project.reverb.size + (dx ? dx : -dy * 10), 0, 100); break;
-        case PReverbTone: project.reverb.tone = std::clamp(project.reverb.tone + (dx ? dx : -dy * 10), 0, 100); break;
-        case PReverbLevel: project.reverb.mix = std::clamp(project.reverb.mix + (dx ? dx : -dy * 5), 0, 100); break;
+        }
+    }
+    int listRows() const { return tracksPage ? Tracks : int(project.patterns.size()) + (int(project.patterns.size()) < MaxPatterns ? 1 : 0); }
+    int songUses(int p) const { return int(std::count(project.song.begin(), project.song.end(), p)); }
+    // Which instrument a track plays most, across every pattern (-1 if none).
+    int mainInstrument(int t) const {
+        std::array<int, Instruments> n{};
+        for (const auto& data : project.patterns) for (const auto& r : data) for (const auto& c : r[size_t(t)]) if (c.note >= 0 && c.instrument >= 0) n[size_t(c.instrument)]++;
+        const auto most = std::max_element(n.begin(), n.end());
+        return *most ? int(most - n.begin()) : -1;
+    }
+    bool columnUsed(int t, int col) const {
+        for (const auto& data : project.patterns) for (const auto& r : data) if (cellUsed(r[size_t(t)][size_t(col)])) return true;
+        return false;
+    }
+    void openPatternAt(int p, int track = -1) {
+        pat = p; row = std::min(row, length() - 1);
+        if (track >= 0) for (size_t l = 0; l < lanes.size(); l++) if (lanes[l].track == track) { lane = int(l); break; }
+        screen = ScrPattern;
+    }
+    void newPatternFromList() {
+        const int n = addPattern();
+        if (n < 0) return;
+        listRow = n;
+        say("Pattern " + two(n + 1) + ": " + std::to_string(project.newPatternLength) + " steps \x06 X names it");
+    }
+    // B+A twice on a pattern the song doesn't play: it goes, and the later ones move up a number.
+    void deletePattern(int p) {
+        const int n = int(project.patterns.size());
+        if (n <= 1) { say("A project needs one pattern"); return; }
+        if (songUses(p)) { say("The song plays it: take it out of the song first"); return; }
+        if (deleteArmed != p) { deleteArmed = p; say("B+A again deletes pattern " + two(p + 1) + patternLabel(p)); return; }
+        deleteArmed = -1;
+        if (engine->playing) engine->push({Command::Stop});
+        project.patterns.erase(project.patterns.begin() + p);
+        project.patternLengths.erase(project.patternLengths.begin() + p);
+        project.patternNames.resize(size_t(n));
+        project.patternNames.erase(project.patternNames.begin() + p);
+        for (int i = p; i < n - 1; i++) engine->push({Command::CopyPattern, i + 1, i});
+        for (int& e : project.song) if (e > p) e--;
+        sendSong();
+        if (pat > p || pat >= n - 1) pat = std::max(0, pat - 1);
+        row = std::min(row, length() - 1);
+        copyUndo = {};
+        listRow = std::min(listRow, listRows() - 1);
+        say("Pattern deleted; the ones after it moved up");
+    }
+    void projectButton(Btn b, Input& in) {
+        const int dx = b == Left ? -1 : b == Right ? 1 : 0, dy = b == Up ? -1 : b == Down ? 1 : 0;
+        if (b != A || !in.held(B)) { if (b != B) deleteArmed = -1; }
+        if (onStrip) {
+            if (dx || dy) {
+                if (in.held(A)) changeStrip(dx, dy);
+                else if (dx) stripItem = std::clamp(stripItem + dx, 0, StripItems - 1);
+                else if (dy > 0) onStrip = false;
+            }
+            return;
+        }
+        listRow = std::clamp(listRow, 0, listRows() - 1);
+        const bool onNew = !tracksPage && listRow >= int(project.patterns.size());
+        if (dx || dy) {
+            if (in.held(A)) {
+                aUsed = true;
+                if (onNew) return;
+                if (tracksPage) {   // note columns: 1 to 4, and only an empty last one comes off
+                    int& c = project.columns[size_t(listRow)];
+                    if (dx > 0 || dy < 0) { if (c < NoteColumns) c++; else say("Four note columns is the most"); }
+                    else if (c > 1) { if (columnUsed(listRow, c - 1)) say("Column " + std::to_string(c) + " has notes: clear it first"); else c--; }
+                    lanes = projectLanes(project);
+                    lane = std::min(lane, int(lanes.size()) - 1);
+                } else {           // the pattern's length: by a step, or a bar (16) with ▲▼
+                    int& len = project.patternLengths[size_t(listRow)];
+                    len = std::clamp(dx ? len + dx : (dy < 0 ? (len / 16 + 1) * 16 : ((len - 1) / 16) * 16), 1, Rows);
+                    engine->push({Command::PatternLength, listRow, len});
+                }
+                return;
+            }
+            if (dx) { tracksPage = dx > 0; listRow = 0; listTop = 0; return; }
+            if (dy < 0 && listRow == 0) { onStrip = true; return; }
+            listRow = std::clamp(listRow + dy, 0, listRows() - 1);
+            return;
+        }
+        switch (b) {
+        case A:
+            if (in.held(B)) { bUsed = true; if (!tracksPage && !onNew) deletePattern(listRow); break; }
+            if (in.held(Y)) { if (!tracksPage && !onNew) openCopy(listRow); break; }
+            if (onNew) { newPatternFromList(); aUsed = true; }
+            break;
+        case X:
+            if (onNew) break;
+            if (tracksPage) openKeyboard(project.trackNames[size_t(listRow)], KTrack, listRow);
+            else openKeyboard(patternName(listRow), KPattern, listRow);
+            break;
         default: break;
         }
-        if (projectRow >= PDelayTime && projectRow <= PReturn) engine->push({Command::DelayEffects, dl.division, dl.feedback, dl.mix});
-        if (projectRow >= PReverbSize) engine->push({Command::ReverbEffects, project.reverb.size, project.reverb.tone, project.reverb.mix});
     }
     void drawProject(Draw& d) {
-        const int top = CellH * 2 + 8;
-        d.textAt(16, top, fit(name, 40), pal::amber);
-        d.textAt(16, top + CellH + 4, "MENU: save, open, rename, export", pal::faint);
-        static const char* divisions[] = {"1/16", "1/8", "DOTTED 1/8", "1/4", "1/2"};   // as the Mac names them
-        int y = top + 3 * CellH;
-        std::string help;
-        for (int r = 0; r < ProjectRows; r++) {
-            std::string label, value;
-            switch (ProjectRow(r)) {
-            case PTempo: label = "TEMPO"; value = std::to_string(project.bpm) + " BPM"; help = "A+\x03\x01 by 1, A+\x04\x05 by 10 \x06 synced loops follow"; break;
-            case PSwing: label = "SWING"; value = project.swing == 50 ? std::string("STRAIGHT") : std::to_string(project.swing) + "%"; help = "Delays every other step: 50 straight, 66 a triplet feel"; break;
-            case PNewLength: label = "NEW PATTERNS"; value = std::to_string(project.newPatternLength) + " STEPS" + (project.newPatternLength % 16 == 0 ? " \x06 " + std::to_string(project.newPatternLength / 16) + (project.newPatternLength == 16 ? " BAR" : " BARS") : std::string());
-                help = "Where new patterns start \x06 A+\x04\x05 8, 16, 32, 48, 64"; break;
-            case PMaster: label = "MASTER"; value = std::to_string(project.volume) + "%"; help = "The whole mix \x06 A+\x04\x05 by 5"; break;
-            case PDelayTime: label = "DELAY TIME"; value = divisions[std::clamp(project.delay.division, 0, 4)]; help = "Echo spacing, in time with the tempo"; break;
-            case PFeedback: label = "FEEDBACK"; value = std::to_string(project.delay.feedback) + "%"; help = "How many echoes: more feedback, more repeats"; break;
-            case PReturn: label = "DELAY LEVEL"; value = std::to_string(project.delay.mix) + "%"; help = "How loud the echoes are; each instrument sets its send"; break;
-            case PReverbSize: label = "SIZE"; value = std::to_string(project.reverb.size); help = "A small room to a long hall"; break;
-            case PReverbTone: label = "TONE"; value = std::to_string(project.reverb.tone); help = "Dark to bright"; break;
-            case PReverbLevel: label = "REVERB LEVEL"; value = std::to_string(project.reverb.mix) + "%"; help = "How loud the reverb is; each instrument sets its send"; break;
-            default: break;
-            }
-            if (r == PDelayTime) { y += 6; d.textAt(16, y, "SHARED DELAY", pal::faint); y += CellH + 2; }
-            if (r == PReverbSize) { y += 6; d.textAt(16, y, "SHARED REVERB", pal::faint); y += CellH + 2; }
-            const bool cur = r == projectRow;
-            if (cur) d.textOn(12, y, " " + label + " ", pal::bg, pal::amber); else d.textAt(16, y, label, pal::dim);
-            d.textAt(16 + 15 * CellW, y, value, cur ? pal::text : pal::soft);
-            if (cur) helpText = help;
-            y += CellH + 4;
+        const int top = CellH * 2 + 6;
+        d.textAt(8, top, fit(name, 26), pal::amber);
+        d.textAt(8 + 27 * CellW, top, "MENU: save, open...", pal::faint);
+        // The strip: tempo, swing, master and where new patterns start.
+        const std::string items[] = {std::to_string(project.bpm) + " BPM", "SWING " + (project.swing == 50 ? std::string("OFF") : std::to_string(project.swing) + "%"),
+                                     "MASTER " + std::to_string(project.volume) + "%", "NEW " + std::to_string(project.newPatternLength) + " STEPS"};
+        int x = 8;
+        const int sy = top + CellH + 6;
+        for (int i = 0; i < StripItems; i++) {
+            const bool cur = onStrip && stripItem == i;
+            if (cur) d.textOn(x, sy, " " + items[i] + " ", pal::bg, pal::amber); else d.textAt(x + CellW, sy, items[i], pal::text);
+            x += int(items[i].size() + 3) * CellW;
         }
-        drawInfo(d, helpText);
-        drawHints(d, {{"\x04\x05", "choose"}, {"A+\x03\x01", "by 1"}, {"A+\x04\x05", "by 10"}, {"START", "play"}, {"SEL+\x05", "pattern"}});
+        d.fill(0, sy + CellH + 4, ScreenW, 1, pal::line);
+        // The two lists, PATTERNS and TRACKS: ◀▶ switches.
+        const int ty = sy + CellH + 10;
+        d.textOn(8, ty, " PATTERNS ", tracksPage ? pal::dim : pal::bg, tracksPage ? pal::bg : pal::amber);
+        d.textOn(8 + 12 * CellW, ty, " TRACKS ", tracksPage ? pal::bg : pal::dim, tracksPage ? pal::amber : pal::bg);
+        d.textAt(8 + 22 * CellW, ty, tracksPage ? "16 tracks, all patterns" : std::to_string(project.patterns.size()) + " OF 32", pal::faint);
+        const int rows = 12, ly = ty + CellH + 6;
+        listRow = std::clamp(listRow, 0, listRows() - 1);
+        listTop = std::clamp(listTop, std::max(0, listRow - rows + 1), listRow);
+        std::string help;
+        for (int i = 0; i < rows && listTop + i < listRows(); i++) {
+            const int r = listTop + i, y = ly + i * CellH;
+            const bool cur = !onStrip && r == listRow;
+            if (cur) d.fill(0, y, ScreenW, CellH, pal::select);
+            if (tracksPage) {
+                const std::string& nm = project.trackNames[size_t(r)];
+                d.textAt(8, y, two(r + 1), cur ? pal::text : pal::faint);
+                d.textAt(8 + 3 * CellW, y, nm.empty() ? "-" : nm, nm.empty() ? pal::faint : cur ? pal::amber : pal::gold);
+                const int c = project.columns[size_t(r)];
+                d.textAt(8 + 20 * CellW, y, std::to_string(c) + (c == 1 ? " COLUMN " : " COLUMNS"), cur ? pal::soft : pal::dim);
+                const int mi = mainInstrument(r);
+                d.textAt(8 + 30 * CellW, y, mi < 0 ? "empty" : fit(two(mi + 1) + " " + instrumentName(mi), 21), mi < 0 ? pal::faint : cur ? pal::text : pal::soft);
+                if (cur) help = "A opens it \x06 X names it \x06 A+\x03\x01 note columns";
+            } else if (r >= int(project.patterns.size())) {
+                d.textAt(8 + 3 * CellW, y, "+ NEW PATTERN (" + std::to_string(project.newPatternLength) + " STEPS)", cur ? pal::amber : pal::faint);
+                if (cur) help = "A adds a pattern at the NEW length above";
+            } else {
+                const std::string& nm = patternName(r);
+                const int len = project.patternLengths[size_t(r)], uses = songUses(r);
+                d.textAt(8, y, two(r + 1), r == pat ? pal::amber : cur ? pal::text : pal::faint);
+                d.textAt(8 + 3 * CellW, y, nm.empty() ? "-" : nm, nm.empty() ? pal::faint : cur ? pal::amber : pal::gold);
+                d.textAt(8 + 20 * CellW, y, two(len) + (len % 16 == 0 ? " \x06 " + std::to_string(len / 16) + "B" : std::string("    ")), cur ? pal::soft : pal::dim);
+                const auto used = tracksUsed(r);
+                for (int t = 0; t < Tracks; t++) d.fill(8 + 29 * CellW + t * 11, y + 5, 9, 8, used[size_t(t)] ? (cur ? pal::amber : pal::blue) : pal::key);
+                d.textAt(8 + 44 * CellW, y, uses ? "x" + std::to_string(uses) : "--", uses ? pal::soft : pal::faint);
+                if (cur) help = deleteArmed == r ? "B+A again deletes it" : "A open \x06 X name \x06 A+\x03\x01 length \x06 Y+A copy \x06 B+A delete";
+            }
+        }
+        if (onStrip) {
+            static const char* stripHelp[] = {"Tempo \x06 A+\x03\x01 by 1, A+\x04\x05 by 10", "Delays every other step: off is straight, 66% a triplet feel",
+                                              "The whole mix \x06 A+\x04\x05 by 5", "Where new patterns start \x06 A+\x04\x05 8, 16, 32, 48, 64"};
+            help = stripHelp[stripItem];
+        }
+        drawInfo(d, help);
+        if (onStrip) drawHints(d, {{"\x03\x01", "choose"}, {"A+\x03\x01", "change"}, {"\x05", "list"}, {"START", "play"}});
+        else drawHints(d, {{"\x03\x01", tracksPage ? "patterns" : "tracks"}, {"A", "open"}, {"X", "name"}, {"A+\x03\x01", tracksPage ? "columns" : "length"}, {"START", "play"}});
     }
 
     // ---- the table editor: the instrument's rows, like a small pattern ----
@@ -1758,9 +1879,14 @@ public:
         drawHints(d, {{"\x03\x01\x04\x05", "track"}, {"A", "on/off"}, {"X", "only this / all"}, {"START", "play"}});
     }
 
-    // ---- mixer ----
-    static constexpr int MasterStrip = Tracks;
+    // ---- mixer: 16 tracks, the two shared effects' returns, and the master ----
+    static constexpr int DelayStrip = Tracks, ReverbStrip = Tracks + 1, MasterStrip = Tracks + 2;
     void sendMix(int t) { const TrackMix& m = project.mixer[size_t(t)]; engine->push({Command::TrackMixer, t, m.level, m.pan, m.mute ? 1 : 0, m.solo ? 1 : 0}); }
+    void sendReturns() {
+        const DelaySettings& dl = project.delay;
+        engine->push({Command::DelayEffects, dl.division, dl.feedback, dl.mix});
+        engine->push({Command::ReverbEffects, project.reverb.size, project.reverb.tone, project.reverb.mix});
+    }
     static std::string levelDb(int percent) {
         if (percent <= 0) return "-INF dB";
         char b[16]; snprintf(b, sizeof b, "%+.1f dB", 20 * std::log10(percent / 100.0)); return b;
@@ -1769,17 +1895,45 @@ public:
         if (pan == 50) return "CENTRE";
         return pan < 50 ? "LEFT " + std::to_string((50 - pan) * 2) : "RIGHT " + std::to_string((pan - 50) * 2);
     }
+    static constexpr const char* delayDivisions[] = {"1/16", "1/8", "DOTTED 1/8", "1/4", "1/2"};   // as the Mac names them
+    // A return strip's setting: `delta` steps of 1, or 10 (5 for levels) with ▲▼.
+    void changeReturn(int dx, int dy) {
+        DelaySettings& dl = project.delay;
+        ReverbSettings& rv = project.reverb;
+        const int fine = dx, coarse = -dy;
+        if (mixStrip == DelayStrip) {
+            if (returnParam == 0) dl.mix = std::clamp(dl.mix + (fine ? fine : coarse * 5), 0, 100);
+            else if (returnParam == 1) dl.division = std::clamp(dl.division + (fine ? fine : coarse), 0, 4);
+            else dl.feedback = std::clamp(dl.feedback + (fine ? fine : coarse * 5), 0, 85);
+        } else {
+            int& v = returnParam == 0 ? rv.mix : returnParam == 1 ? rv.size : rv.tone;
+            v = std::clamp(v + (fine ? fine : coarse * (returnParam == 0 ? 5 : 10)), 0, 100);
+        }
+        sendReturns();
+    }
     void mixerButton(Btn b, Input& in) {
         const int dx = b == Left ? -1 : b == Right ? 1 : 0, dy = b == Up ? -1 : b == Down ? 1 : 0;
-        const bool master = mixStrip == MasterStrip;
+        const bool master = mixStrip == MasterStrip, isReturn = mixStrip == DelayStrip || mixStrip == ReverbStrip;
         if (dx || dy) {
             if (in.held(A)) {
+                if (isReturn) { changeReturn(dx, dy); return; }
                 if (master) { if (dy) { project.volume = std::clamp(project.volume - dy * 5, 0, 100); engine->push({Command::Volume, project.volume}); } return; }
                 TrackMix& m = project.mixer[size_t(mixStrip)];
                 if (dy) m.level = std::clamp(m.level - dy * 5, 0, MaxTrackLevel);   // ▲ louder, 5% steps
                 else m.pan = std::clamp(m.pan + dx * 5, 0, 100);
                 sendMix(mixStrip);
             } else if (dx) mixStrip = std::clamp(mixStrip + dx, 0, MasterStrip);
+            else if (isReturn) returnParam = std::clamp(returnParam + dy, 0, 2);   // ▲▼ picks the return's setting
+            return;
+        }
+        if (b == L1) { mixStrip = std::max(0, mixStrip - 4); return; }
+        if (b == R1) { mixStrip = std::min(MasterStrip, mixStrip + 4); return; }
+        if (isReturn) {
+            if (b == A && in.held(B)) {
+                bUsed = true;
+                if (mixStrip == DelayStrip) project.delay = DelaySettings{}; else project.reverb = ReverbSettings{};
+                sendReturns(); say(mixStrip == DelayStrip ? "Delay reset" : "Reverb reset");
+            }
             return;
         }
         if (master) {
@@ -1791,8 +1945,6 @@ public:
         case X: m.mute = !m.mute; sendMix(mixStrip); break;
         case Y: m.solo = !m.solo; sendMix(mixStrip); break;
         case A: if (in.held(B)) { bUsed = true; m = TrackMix{}; sendMix(mixStrip); say("Track " + two(mixStrip + 1) + " reset"); } break;
-        case L1: mixStrip = std::max(0, mixStrip - 4); break;
-        case R1: mixStrip = std::min(MasterStrip, mixStrip + 4); break;
         default: break;
         }
     }
@@ -1995,6 +2147,7 @@ public:
             // Any other button while A or B is held makes it a combination, not a tap.
             if (b != B && in.held(B)) bUsed = true;
             if (b == A) aOnSong = screen == ScrSong && !menuOpen && !helpOpen && !in.held(B) && !in.held(Y);
+            if (b == A) aOnList = screen == ScrProject && !onStrip && !menuOpen && !helpOpen && !in.held(B) && !in.held(Y);
             if (b == A) { aUsed = false; aOpensPresets = onPresetRow(); aInSampleEditor = screen == ScrSound && !presetOpen && !menuOpen && !helpOpen && !spec().isSynth() && !in.held(B) && !in.held(Y); }
             else if (in.held(A)) aUsed = true;
             // A then B clears too, as B then A does (on Pattern, and resets in the Synth editor).
@@ -2030,7 +2183,11 @@ public:
             if (b == A && !aUsed && aOpensPresets && onPresetRow()) openPresets();
             if (b == A && !aUsed && aInSampleEditor && screen == ScrSound && !spec().isSynth()) sampleTapA();
             if (b == A && !aUsed && aOnSong && screen == ScrSong) { pat = project.song[size_t(songRow)]; row = std::min(row, length() - 1); screen = ScrPattern; }
-            if (b == A) { aInSampleEditor = false; aOnSong = false; }
+            if (b == A && !aUsed && aOnList && screen == ScrProject && !onStrip && !keyboardOpen) {
+                if (tracksPage) openPatternAt(pat, listRow);
+                else if (listRow < int(project.patterns.size())) openPatternAt(listRow);
+            }
+            if (b == A) { aInSampleEditor = false; aOnSong = false; aOnList = false; }
             if (b == A) aOpensPresets = false;
         }
         updateLive(in);
@@ -2248,7 +2405,8 @@ public:
     }
 
     // ---- naming ----
-    void openKeyboard(const std::string& text) {
+    void openKeyboard(const std::string& text, KeyboardFor what = KProject, int index = 0) {
+        keyboardFor = what; keyboardIndex = index;
         keyboardOpen = true; keyboardText = text; keyboardCursor = int(text.size()); keyRow = 1; keyCol = 0;
         keyboardUpper = text.empty() || text.back() == ' ';
     }
@@ -2270,7 +2428,7 @@ public:
         case Left: { const int n = int(std::strlen(KeyRows[keyRow])); keyCol = (keyCol + n - 1) % n; break; }
         case Right: { const int n = int(std::strlen(KeyRows[keyRow])); keyCol = (keyCol + 1) % n; break; }
         case A:
-            if (int(keyboardText.size()) < MaxNameLength) {
+            if (int(keyboardText.size()) < keyboardLimit()) {
                 char c = KeyRows[keyRow][keyCol];
                 if (c == '(' && bracketOpen()) c = ')';
                 if (std::isalpha(static_cast<unsigned char>(c)) && !keyboardUpper) c = char(std::tolower(static_cast<unsigned char>(c)));
@@ -2284,14 +2442,33 @@ public:
         case L1: keyboardCursor = std::max(0, keyboardCursor - 1); break;
         case R1: keyboardCursor = std::min(int(keyboardText.size()), keyboardCursor + 1); break;
         case X: {   // quick words, one after another
-            static const char* words[] = {"Song", "Beat", "Loop", "Jam", "Idea", "Break", "Dub", "House", "Techno", "Groove", "Sketch"};
+            static const char* projectWords[] = {"Song", "Beat", "Loop", "Jam", "Idea", "Break", "Dub", "House", "Techno", "Groove", "Sketch"};
+            static const char* patternWords[] = {"Intro", "Verse", "Chorus", "Drop", "Break", "Build", "Outro", "Fill", "Main", "Alt", "Dub"};
+            static const char* trackWords[] = {"Kick", "Snare", "Clap", "Hat", "Perc", "Bass", "Chord", "Pad", "Lead", "Stab", "FX"};
+            const char** words = keyboardFor == KProject ? projectWords : keyboardFor == KPattern ? patternWords : trackWords;
             const std::string w = std::string(keyboardCursor > 0 && keyboardText[size_t(keyboardCursor - 1)] != ' ' ? " " : "") + words[quickWord++ % 11];
-            if (int(keyboardText.size() + w.size()) <= MaxNameLength) { keyboardText.insert(size_t(keyboardCursor), w); keyboardCursor += int(w.size()); }
+            if (int(keyboardText.size() + w.size()) <= keyboardLimit()) { keyboardText.insert(size_t(keyboardCursor), w); keyboardCursor += int(w.size()); }
             break;
         }
-        case Start: finishRename(); break;
+        case Start: finishName(); break;
         case Select: selectUsed = true; keyboardOpen = false; say("Name unchanged"); break;
         default: break;
+        }
+    }
+    // START on the keyboard: a pattern or track name (blank clears it), or the project's.
+    void finishName() {
+        if (keyboardFor == KProject) { finishRename(); return; }
+        std::string n = keyboardText;
+        while (!n.empty() && n.back() == ' ') n.pop_back();
+        if (!validName(n)) { say("Letters, numbers and symbols only, up to 16"); return; }
+        keyboardOpen = false;
+        if (keyboardFor == KPattern) {
+            project.patternNames.resize(project.patterns.size());
+            project.patternNames[size_t(keyboardIndex)] = n;
+            say(n.empty() ? "Pattern " + two(keyboardIndex + 1) + " has no name" : "Pattern " + two(keyboardIndex + 1) + " is " + n);
+        } else {
+            project.trackNames[size_t(keyboardIndex)] = n;
+            say(n.empty() ? "Track " + two(keyboardIndex + 1) + " has no name" : "Track " + two(keyboardIndex + 1) + " is " + n);
         }
     }
     void finishRename() {
@@ -2313,7 +2490,7 @@ public:
     }
     void drawKeyboard(Draw& d) {
         drawOverlayBox(d, 30, 80, 580, 320);
-        d.textAt(50, 92, "NAME THIS PROJECT", pal::amber);
+        d.textAt(50, 92, keyboardFor == KProject ? "NAME THIS PROJECT" : keyboardFor == KPattern ? "NAME PATTERN " + two(keyboardIndex + 1) : "NAME TRACK " + two(keyboardIndex + 1), pal::amber);
         // The name, with its cursor.
         d.fill(50, 120, 540, 26, pal::bg);
         d.textAt(56, 124, keyboardText, pal::text);
@@ -2405,7 +2582,7 @@ public:
         d.textAt(right - int(state.size()) * CellW, 0, state, engine->playing ? pal::green : pal::dim);
 
         (void)soundIsSynth;
-        const char* tabs[] = {"SONG", "PATTERN", "INSTR", "MIXER", "PROJECT", "LIVE"};
+        const char* tabs[] = {"PROJECT", "SONG", "PATTERN", "INSTR", "MIXER", "LIVE"};
         int w = ScreenW / Tabs;
         for (int i = 0; i < Tabs; i++) {
             bool on = TabOrder[i] == tabOf(screen == ScrCopy ? copyReturn : screen);
@@ -2448,7 +2625,8 @@ public:
         for (int v = 0; v < VisibleLanes && firstLane + v < int(lanes.size()); v++) {
             const Lane& ln = lanes[size_t(firstLane + v)];
             int x = GridX + v * LaneW * CellW;
-            std::string head = "TRACK " + two(ln.track + 1);
+            const std::string& tn = project.trackNames[size_t(ln.track)];
+            std::string head = tn.empty() ? "TRACK " + two(ln.track + 1) : two(ln.track + 1) + " " + fit(tn, 8);
             if (project.columns[size_t(ln.track)] > 1) head += " \x06 " + std::to_string(ln.column + 1);
             d.textAt(x, CellH * 2, head, ln.column == 0 ? pal::text : pal::dim);
             float peak = std::min(1.f, engine->trackPeaks[size_t(ln.track)].load());
@@ -2497,7 +2675,7 @@ public:
             if (engine->cuedPattern == pat) what += " \x06 CUED";
             d.textOn(6, footY, what, pal::bg, pal::amber);
         } else {
-            d.textAt(6, footY, "PATTERN " + two(pat + 1) + " OF " + std::to_string(project.patterns.size()), pal::faint);
+            d.textAt(6, footY, "PATTERN " + two(pat + 1) + (patternName(pat).empty() ? " OF " + std::to_string(project.patterns.size()) : " \x06 " + patternName(pat)), patternName(pat).empty() ? pal::faint : pal::gold);
         }
         std::string rows = "ROWS " + two(topRow) + "-" + two(std::min(len, topRow + VisibleRows) - 1) + " OF " + std::to_string(len);
         int rowsX = ScreenW - 6 - int(rows.size()) * CellW;
@@ -2939,52 +3117,72 @@ public:
         return top + height - int((db + 40) / 52 * height);
     }
     void drawMixer(Draw& d) {
-        const int top = CellH * 2 + 6, stripW = 36, x0 = (ScreenW - (Tracks + 1) * stripW) / 2;
+        const int top = CellH * 2 + 6, stripW = 32, x0 = (ScreenW - (MasterStrip + 1) * stripW - 12) / 2;
         const int faderTop = top + CellH + 10, faderH = 220;
         bool anySolo = false;
         for (const auto& m : project.mixer) anySolo = anySolo || m.solo;
-        for (int i = 0; i <= Tracks; i++) {
-            const bool master = i == MasterStrip, cur = i == mixStrip;
-            const int sx = x0 + i * stripW + (master ? 6 : 0);
+        for (int i = 0; i <= MasterStrip; i++) {
+            const bool master = i == MasterStrip, isReturn = i == DelayStrip || i == ReverbStrip, cur = i == mixStrip;
+            const int sx = x0 + i * stripW + (i >= DelayStrip ? 6 : 0) + (master ? 6 : 0);
             if (cur) d.fill(sx, top - 2, stripW - 2, faderH + 6 * CellH, pal::select);
-            if (master) d.fill(sx - 4, top, 1, faderH + 5 * CellH, pal::line);
-            d.textAt(sx + 5, top, master ? "MS" : two(i + 1), cur ? pal::amber : pal::dim);
+            if (i == DelayStrip || master) d.fill(sx - 4, top, 1, faderH + 5 * CellH, pal::line);
+            const std::string label = master ? "MS" : i == DelayStrip ? "DL" : i == ReverbStrip ? "RV" : two(i + 1);
+            d.textAt(sx + 4, top, label, cur ? pal::amber : isReturn ? pal::gold : pal::dim);
             // Fader: a bar up to its level, the 0 dB line marked.
-            const int level = master ? project.volume : project.mixer[size_t(i)].level;
-            const bool silent = !master && (project.mixer[size_t(i)].mute || (anySolo && !project.mixer[size_t(i)].solo));
-            const int fx = sx + 6, y = faderY(level, faderTop, faderH);
+            const int level = master ? project.volume : i == DelayStrip ? project.delay.mix : i == ReverbStrip ? project.reverb.mix : project.mixer[size_t(i)].level;
+            const bool silent = !master && !isReturn && (project.mixer[size_t(i)].mute || (anySolo && !project.mixer[size_t(i)].solo));
+            const int fx = sx + 5, y = faderY(level, faderTop, faderH);
             d.fill(fx, faderTop, 8, faderH, pal::key);
-            if (!master) d.fill(fx - 2, faderY(100, faderTop, faderH), 12, 1, pal::dim);
-            d.fill(fx, y, 8, faderTop + faderH - y, silent ? pal::faint : cur ? pal::amber : pal::blue);
-            // Meter: the loudest sample lately, falling back slowly.
-            const float now = master ? engine->peak.load() : engine->trackPeaks[size_t(i)].load();
-            meterShown[size_t(i)] = std::max(now, meterShown[size_t(i)] * .92f);
-            const float level01 = meterShown[size_t(i)];
-            const double mdb = level01 > 1e-5f ? std::clamp(20 * std::log10(double(level01)), -48.0, 0.0) : -48;
-            const int mh = int((mdb + 48) / 48 * faderH);
-            d.fill(sx + 18, faderTop, 6, faderH, pal::panel);
-            if (mh > 0) d.fill(sx + 18, faderTop + faderH - mh, 6, mh, level01 > .98f ? pal::red : level01 > .5f ? pal::amber : pal::green);
-            // Pan, mute and solo under the fader.
+            if (!master && !isReturn) d.fill(fx - 2, faderY(100, faderTop, faderH), 12, 1, pal::dim);
+            const bool levelPicked = !isReturn || returnParam == 0;
+            d.fill(fx, y, 8, faderTop + faderH - y, silent ? pal::faint : cur && levelPicked ? pal::amber : isReturn ? pal::gold : pal::blue);
+            // Meter: the loudest sample lately, falling back slowly. The returns have none of their own.
+            if (!isReturn) {
+                const float now = master ? engine->peak.load() : engine->trackPeaks[size_t(i)].load();
+                meterShown[size_t(i)] = std::max(now, meterShown[size_t(i)] * .92f);
+                const float level01 = meterShown[size_t(i)];
+                const double mdb = level01 > 1e-5f ? std::clamp(20 * std::log10(double(level01)), -48.0, 0.0) : -48;
+                const int mh = int((mdb + 48) / 48 * faderH);
+                d.fill(sx + 16, faderTop, 6, faderH, pal::panel);
+                if (mh > 0) d.fill(sx + 16, faderTop + faderH - mh, 6, mh, level01 > .98f ? pal::red : level01 > .5f ? pal::amber : pal::green);
+            }
             const int py = faderTop + faderH + 8;
-            if (!master) {
+            if (isReturn) {
+                // The return's other two settings, lit when ▲▼ has picked one.
+                const char* letters = i == DelayStrip ? "TF" : "ST";
+                for (int k = 0; k < 2; k++) d.textAt(sx + 8, py + 14 + k * CellH, std::string(1, letters[k]), cur && returnParam == k + 1 ? pal::amber : pal::soft);
+            } else if (!master) {
                 const TrackMix& m = project.mixer[size_t(i)];
                 // Pan: a bar from the centre out to its side.
-                const int cx = sx + 16, px = sx + 3 + m.pan * 26 / 100;
-                d.fill(sx + 3, py + 4, 26, 1, pal::line);
+                const int cx = sx + 14, px = sx + 2 + m.pan * 24 / 100;
+                d.fill(sx + 2, py + 4, 24, 1, pal::line);
                 d.fill(cx, py, 1, 9, pal::dim);
                 if (px != cx) d.fill(std::min(cx, px), py + 2, std::abs(px - cx) + 1, 5, cur ? pal::amber : pal::soft);
-                d.textAt(sx + 9, py + 14, "M", m.mute ? pal::red : pal::faint);
-                d.textAt(sx + 9, py + 14 + CellH, "S", m.solo ? pal::amber : pal::faint);
+                d.textAt(sx + 8, py + 14, "M", m.mute ? pal::red : pal::faint);
+                d.textAt(sx + 8, py + 14 + CellH, "S", m.solo ? pal::amber : pal::faint);
             }
         }
         std::string info;
+        std::vector<Hint> hints = {{"\x03\x01", "strip"}, {"A+\x04\x05", "level"}, {"A+\x03\x01", "pan"}, {"X", "mute"}, {"Y", "solo"}};
         if (mixStrip == MasterStrip) info = "MASTER " + std::to_string(project.volume) + "% \x06 A+\x04\x05 changes";
-        else {
+        else if (mixStrip == DelayStrip) {
+            const DelaySettings& dl = project.delay;
+            const std::string parts[] = {"LEVEL " + std::to_string(dl.mix) + "%", std::string("TIME ") + delayDivisions[std::clamp(dl.division, 0, 4)], "FEEDBACK " + std::to_string(dl.feedback) + "%"};
+            info = "DELAY";
+            for (int k = 0; k < 3; k++) info += std::string(" \x06 ") + (k == returnParam ? ">" : "") + parts[k];
+            hints = {{"\x04\x05", "setting"}, {"A+\x03\x01", "change"}, {"B+A", "reset"}, {"\x03\x01", "strip"}};
+        } else if (mixStrip == ReverbStrip) {
+            const ReverbSettings& rv = project.reverb;
+            const std::string parts[] = {"LEVEL " + std::to_string(rv.mix) + "%", "SIZE " + std::to_string(rv.size), "TONE " + std::to_string(rv.tone)};
+            info = "REVERB";
+            for (int k = 0; k < 3; k++) info += std::string(" \x06 ") + (k == returnParam ? ">" : "") + parts[k];
+            hints = {{"\x04\x05", "setting"}, {"A+\x03\x01", "change"}, {"B+A", "reset"}, {"\x03\x01", "strip"}};
+        } else {
             const TrackMix& m = project.mixer[size_t(mixStrip)];
-            info = "TRACK " + two(mixStrip + 1) + " \x06 " + std::to_string(m.level) + "% (" + levelDb(m.level) + ") \x06 " + panText(m.pan) + (m.mute ? " \x06 MUTED" : "") + (m.solo ? " \x06 SOLO" : "");
+            info = "TRACK " + two(mixStrip + 1) + trackLabel(mixStrip) + " \x06 " + std::to_string(m.level) + "% (" + levelDb(m.level) + ") \x06 " + panText(m.pan) + (m.mute ? " \x06 MUTED" : "") + (m.solo ? " \x06 SOLO" : "");
         }
         drawInfo(d, info);
-        drawHints(d, {{"\x03\x01", "track"}, {"A+\x04\x05", "level"}, {"A+\x03\x01", "pan"}, {"X", "mute"}, {"Y", "solo"}});
+        drawHints(d, hints);
     }
 
     void drawPlaceholder(Draw& d, const char* title, const char* what) {

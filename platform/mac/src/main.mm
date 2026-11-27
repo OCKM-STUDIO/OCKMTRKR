@@ -93,6 +93,7 @@ static bool testMode=false;
     NSScrollView* gridScroll;PatternGrid* grid;
     EffectsWindow* songWindow;NSTableView* songTable;NSPopUpButton* songPatternMenu;NSTextField* songStatus;NSPopUpButton* newLengthMenu;
     int newPatternLength;   // the length new patterns start at (project format 19)
+    NSMutableArray<NSString*>* patternNames;NSMutableArray<NSString*>* trackNames;   // "" for none (project format 20)
     bool songPlayback,bankHidden;
     int selectedTrack,selectedRow,selectedInstrument,trackPage,octave; bool armed;
     int selectedField,entrySpacing,anchorRow,anchorColumn;
@@ -186,7 +187,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
 -(void)message:(NSString*)message{statusLabel.stringValue=message;}
 -(id)initWithFrame:(NSRect)frame {
     if(!(self=[super initWithFrame:frame]))return nil;
-    entrySpacing=1;anchorRow=-1;anchorColumn=-1;columnCounts.fill(1);newPatternLength=DefaultPatternLength;patterns.resize(1);patternLengths.push_back(DefaultPatternLength);songOrder=[NSMutableArray arrayWithObject:@0];
+    entrySpacing=1;anchorRow=-1;anchorColumn=-1;columnCounts.fill(1);newPatternLength=DefaultPatternLength;patternNames=[NSMutableArray arrayWithObject:@""];trackNames=[NSMutableArray array];for(int t=0;t<Tracks;t++)[trackNames addObject:@""];patterns.resize(1);patternLengths.push_back(DefaultPatternLength);songOrder=[NSMutableArray arrayWithObject:@0];
     synthPreferences=testMode?nil:NSUserDefaults.standardUserDefaults;[self loadSynthFavourites];[self loadSynthPresets];
     patternUndo=[NSUndoManager new];patternUndo.levelsOfUndo=128;
     NSURL* support=[NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
@@ -416,7 +417,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     NSMutableArray* counts=[NSMutableArray array];for(int count:columnCounts)[counts addObject:@(count)];
     NSMutableArray* mix=[NSMutableArray array];for(auto m:trackMix)[mix addObject:@{@"level":@(m.level),@"pan":@(m.pan),@"mute":@(m.mute),@"solo":@(m.solo)}];
     NSMutableArray* lengths=[NSMutableArray array];for(int length:patternLengths)[lengths addObject:@(length)];
-    return @{@"version":@19,@"newPatternLength":@(newPatternLength),@"reverb":@{@"size":@(reverbSettings.size),@"tone":@(reverbSettings.tone),@"mix":@(reverbSettings.mix)},@"patternLengths":lengths,@"mixer":mix,@"swing":@(swingControl.integerValue),@"delay":@{@"division":@(delaySettings.division),@"feedback":@(delaySettings.feedback),@"mix":@(delaySettings.mix)},@"bpm":@(tempo.integerValue),@"volume":@(volume.integerValue),@"instruments":instruments,@"patterns":bank,@"columns":counts,@"song":songOrder};
+    return @{@"version":@20,@"patternNames":[self patternNameList],@"trackNames":[trackNames copy],@"newPatternLength":@(newPatternLength),@"reverb":@{@"size":@(reverbSettings.size),@"tone":@(reverbSettings.tone),@"mix":@(reverbSettings.mix)},@"patternLengths":lengths,@"mixer":mix,@"swing":@(swingControl.integerValue),@"delay":@{@"division":@(delaySettings.division),@"feedback":@(delaySettings.feedback),@"mix":@(delaySettings.mix)},@"bpm":@(tempo.integerValue),@"volume":@(volume.integerValue),@"instruments":instruments,@"patterns":bank,@"columns":counts,@"song":songOrder};
 }
 -(void)markChanged {changed=YES;recoveryPending=YES;self.window.documentEdited=YES;}
 -(BOOL)write:(NSDictionary*)p to:(NSURL*)url {
@@ -447,6 +448,31 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     self.window.documentEdited=changed;recoveryPending=NO;
     [self message:@"Your last session is restored. Playback is stopped."];
 }
+// One name per pattern, "" for none; patterns made since the names were last set have none.
+-(NSArray*)patternNameList {NSMutableArray* names=[NSMutableArray array];for(size_t i=0;i<patterns.size();i++)[names addObject:i<patternNames.count?patternNames[i]:@""];return names;}
+// Names (project format 20): printable, up to 16 characters, "" clears one.
+-(BOOL)setPatternName:(NSString*)name index:(int)i {
+    name=[name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    if(i<0||i>=(int)patterns.size()||name.length>MaxNameLength)return NO;for(NSUInteger k=0;k<name.length;k++){unichar c=[name characterAtIndex:k];if(c<0x20||c>0x7e)return NO;}
+    patternNames=[[self patternNameList]mutableCopy];patternNames[i]=name;[self markChanged];[self syncSong];return YES;
+}
+-(BOOL)setTrackName:(NSString*)name index:(int)t {
+    name=[name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    if(t<0||t>=Tracks||name.length>MaxNameLength)return NO;for(NSUInteger k=0;k<name.length;k++){unichar c=[name characterAtIndex:k];if(c<0x20||c>0x7e)return NO;}
+    trackNames[t]=name;[self markChanged];[grid setNeedsDisplay:YES];return YES;
+}
+-(void)askName:(BOOL)track {
+    NSAlert* a=[NSAlert new];a.messageText=track?[NSString stringWithFormat:@"Name track %02d",selectedTrack+1]:[NSString stringWithFormat:@"Name pattern %02d",selectedPattern+1];
+    a.informativeText=@"Up to 16 letters, numbers and symbols. Leave it empty for no name.";
+    NSTextField* f=[[NSTextField alloc]initWithFrame:NSMakeRect(0,0,240,24)];f.stringValue=track?trackNames[selectedTrack]:[self patternNameList][selectedPattern];a.accessoryView=f;
+    [a addButtonWithTitle:@"Name"];[a addButtonWithTitle:@"Cancel"];a.window.initialFirstResponder=f;
+    [a beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse r){if(r!=NSAlertFirstButtonReturn)return;
+        BOOL ok=track?[self setTrackName:f.stringValue index:self->selectedTrack]:[self setPatternName:f.stringValue index:self->selectedPattern];
+        [self message:ok?@"Named.":@"Names are up to 16 letters, numbers and symbols."];[self.window makeFirstResponder:self];}];
+}
+-(void)namePattern:(id)sender {[self askName:NO];}
+-(void)nameTrack:(id)sender {[self askName:YES];}
+-(NSString*)patternTitle:(int)i {NSString* n=i<(int)patternNames.count?patternNames[i]:@"";return n.length?[NSString stringWithFormat:@"Pattern %02d · %@",i+1,n]:[NSString stringWithFormat:@"Pattern %02d",i+1];}
 -(void)rememberRows {NSDictionary* snapshot=@{@"index":@(selectedPattern),@"length":@([self patternLength]),@"rows":patternDictionary(cells)};[[patternUndo prepareWithInvocationTarget:self]restoreRows:snapshot];[patternUndo setActionName:@"Pattern edit"];}
 -(void)restoreRows:(NSDictionary*)snapshot {
     int target=[snapshot[@"index"]intValue];[self selectPattern:target];[self rememberRows];cells=patternFromDictionary(snapshot[@"rows"]);patternLengths[target]=[snapshot[@"length"]intValue];engine.push({Command::PatternLength,target,patternLengths[target]});
@@ -491,7 +517,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     for(int t=0;t<Tracks;t++){id m=p[@"mixer"][t];trackMix[t]={[m[@"level"]intValue],[m[@"pan"]intValue],[m[@"mute"]boolValue],[m[@"solo"]boolValue]};[self sendTrackMix:t];}
     id d=p[@"delay"];delaySettings={[d[@"division"]intValue],[d[@"feedback"]intValue],[d[@"mix"]intValue]};[self sendDelayEffects];
     id rv=p[@"reverb"];reverbSettings={[rv[@"size"]intValue],[rv[@"tone"]intValue],[rv[@"mix"]intValue]};[self sendReverbEffects];
-    newPatternLength=[p[@"newPatternLength"]intValue];
+    newPatternLength=[p[@"newPatternLength"]intValue];patternNames=[p[@"patternNames"]mutableCopy];trackNames=[p[@"trackNames"]mutableCopy];
     patterns.clear();for(id pattern in p[@"patterns"])patterns.push_back(patternFromDictionary(pattern));patternLengths.clear();for(NSNumber* length in p[@"patternLengths"])patternLengths.push_back(length.intValue);selectedPattern=0;selectedNoteColumn=0;cells=patterns[0];
     for(int t=0;t<Tracks;t++)columnCounts[t]=[p[@"columns"][t]intValue];songOrder=[p[@"song"]mutableCopy];engine.installPatterns(patterns,patternLengths);[self sendSong];
     swingControl.integerValue=[p[@"swing"]intValue];[self swingChanged:nil];
@@ -536,7 +562,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     selectedRow=std::min(selectedRow,[self patternLength]-1);trackPage=selectedTrack/4;selectedNoteColumn=std::min(selectedNoteColumn,columnCounts[selectedTrack]-1);[self syncSong];[self layoutGrid];
     NSString* field=@[@"NOTE",@"INSTRUMENT",@"VELOCITY",@"EFFECT",@"FX VALUE"][selectedField];
     NSString* hint=@[@"A W S E D F… notes · . note off · Return toggles writing · ⌘K pitches this step (K)",@"Type 01–48 · Option-arrows change slot",@"Type 001–127 · Option-arrows adjust loudness",@"P PAN · O OFFSET · C CHANCE · L LOW-PASS · H HIGH-PASS · D DELAY · T TIMBRE · B COLOUR · K PITCH",@"000–100: pan / chance / filter / delay / synth · OFF 000–099% · PIT: semitones 00–24, minus for down"][selectedField];
-    cursorLabel.stringValue=[NSString stringWithFormat:@"P%02d / ROW %02d / TRACK %02d.%d / %@%@ · %@\n%@",selectedPattern+1,selectedRow+1,selectedTrack+1,selectedNoteColumn+1,field,anchorRow>=0?@" · BLOCK SELECTED":@"",armed?@"WRITING NOTES":@"AUDITION ONLY",hint];
+    cursorLabel.stringValue=[NSString stringWithFormat:@"P%02d%@ / ROW %02d / TRACK %02d.%d / %@%@ · %@\n%@",selectedPattern+1,[[self patternNameList][selectedPattern] length]?[@" " stringByAppendingString:[self patternNameList][selectedPattern]]:@"",selectedRow+1,selectedTrack+1,selectedNoteColumn+1,field,anchorRow>=0?@" · BLOCK SELECTED":@"",armed?@"WRITING NOTES":@"AUDITION ONLY",hint];
     [self syncEffectsControls];[self syncTableControls];[self syncSynthControls];[self syncMixerControls];[grid setNeedsDisplay:YES];[self setNeedsDisplay:YES];
 }
 -(void)followStepInstrument {int i=cells[selectedRow][selectedTrack][selectedNoteColumn].instrument;if(i>=0)selectedInstrument=i;[self syncControls];}
@@ -603,6 +629,8 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
         else{NSMenuItem* undo=[menu addItemWithTitle:@"Undo Pattern Edit" action:@selector(undoPattern:) keyEquivalent:@"z"];undo.target=self.view;NSMenuItem* redo=[menu addItemWithTitle:@"Redo Pattern Edit" action:@selector(redoPattern:) keyEquivalent:@"z"];redo.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;redo.target=self.view;
             NSMenuItem* fill=[menu addItemWithTitle:@"Fill From/To…" action:@selector(showFill:) keyEquivalent:@"f"];fill.target=self.view;
             NSMenuItem* copyTo=[menu addItemWithTitle:@"Copy Track or Pattern…" action:@selector(showCopy:) keyEquivalent:@"c"];copyTo.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;copyTo.target=self.view;
+            NSMenuItem* namePattern=[menu addItemWithTitle:@"Name Pattern…" action:@selector(namePattern:) keyEquivalent:@""];namePattern.target=self.view;
+            NSMenuItem* nameTrack=[menu addItemWithTitle:@"Name Track…" action:@selector(nameTrack:) keyEquivalent:@""];nameTrack.target=self.view;
             [menu addItem:NSMenuItem.separatorItem];
             for(NSArray* spec in @[@[@"Cut",@"cut:",@"x"],@[@"Copy",@"copy:",@"c"],@[@"Paste",@"paste:",@"v"],@[@"Select Track",@"selectAll:",@"a"],@[@"Duplicate Below",@"duplicate:",@"d"]]){[menu addItemWithTitle:spec[0] action:NSSelectorFromString(spec[1]) keyEquivalent:spec[2]];}
         }}

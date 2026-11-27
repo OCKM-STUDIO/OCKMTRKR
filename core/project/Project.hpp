@@ -1,6 +1,6 @@
 #pragma once
 // OCKM TRKR projects (.trkr; .trackermac before 26 November 2026) in plain C++: read, find samples, load into the Engine.
-// Reads versions 8 to 19, as saved by the Mac app since patterns gained a bank and
+// Reads versions 8 to 20, as saved by the Mac app since patterns gained a bank and
 // note columns. Older projects: open and save them once on the Mac.
 // The checks mirror the Mac's normalizeProject (platform/mac/src/ProjectFormat.hpp).
 #include <array>
@@ -35,7 +35,7 @@ struct InstrumentSpec {
 };
 
 struct Project {
-    int version = 19, bpm = 120, volume = 80, swing = 50;
+    int version = 20, bpm = 120, volume = 80, swing = 50;
     int newPatternLength = DefaultPatternLength;   // the length a new pattern starts at (version 19)
     DelaySettings delay;
     ReverbSettings reverb;
@@ -45,7 +45,16 @@ struct Project {
     std::vector<int> patternLengths;
     std::array<int, Tracks> columns{};
     std::vector<int> song;
+    std::vector<std::string> patternNames;     // one per pattern, "" for none (version 20)
+    std::array<std::string, Tracks> trackNames{};
 };
+
+// A name as typed: printable ASCII, at most MaxNameLength characters.
+inline bool validName(const std::string& s) {
+    if (s.size() > size_t(MaxNameLength)) return false;
+    for (unsigned char c : s) if (c < 0x20 || c > 0x7e) return false;
+    return true;
+}
 
 namespace project_detail {
 inline bool fail(std::string& error, const std::string& why) { error = why; return false; }
@@ -56,7 +65,7 @@ inline bool parseProject(const std::string& text, Project& out, std::string& err
     Json p;
     std::string why;
     if (!parseJson(text, p, why)) return fail(error, "That file isn't valid JSON (" + why + ").");
-    if (!p.isObject() || !p["version"].isInt(1, 19)) return fail(error, "That isn't an OCKM TRKR project (supported versions: 8 to 19).");
+    if (!p.isObject() || !p["version"].isInt(1, 20)) return fail(error, "That isn't an OCKM TRKR project (supported versions: 8 to 20).");
     const int version = p["version"].toInt();
     if (version < 8) return fail(error, "This project is from an older OCKM TRKR (version " + std::to_string(version) + "). Open it on the Mac and save it once to update it.");
     const int maxEffect = version >= 18 ? LastEffect : version >= 17 ? int(ReverbSend) : version >= 11 ? int(Pitch) : int(Colour);   // 9 was SLC before version 14, K since; R from 17; Q from 18
@@ -229,6 +238,21 @@ inline bool parseProject(const std::string& text, Project& out, std::string& err
     if (version >= 19) {
         if (!p["newPatternLength"].isInt(1, Rows)) return fail(error, "The new pattern length is out of range.");
         r.newPatternLength = p["newPatternLength"].toInt();
+    }
+    r.patternNames.assign(r.patterns.size(), "");
+    if (version >= 20) {
+        const Json& names = p["patternNames"];
+        if (!names.isArray() || names.size() != r.patterns.size()) return fail(error, "The pattern names don't match the patterns.");
+        for (size_t i = 0; i < names.size(); i++) {
+            if (!names[i].isString() || !validName(names[i].string)) return fail(error, "A pattern name is too long or has odd characters.");
+            r.patternNames[i] = names[i].string;
+        }
+        const Json& tracks = p["trackNames"];
+        if (!tracks.isArray() || tracks.size() != size_t(Tracks)) return fail(error, "The project needs names (or blanks) for 16 tracks.");
+        for (int t = 0; t < Tracks; t++) {
+            if (!tracks[size_t(t)].isString() || !validName(tracks[size_t(t)].string)) return fail(error, "A track name is too long or has odd characters.");
+            r.trackNames[size_t(t)] = tracks[size_t(t)].string;
+        }
     }
     out = std::move(r);
     return true;

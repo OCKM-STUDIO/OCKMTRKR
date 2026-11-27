@@ -17,6 +17,7 @@
 namespace tracker {
 // Rows: steps a pattern can hold (64, four bars). Projects before version 19 stored 32 (LegacyRows).
 constexpr int LegacyRows=32, DefaultPatternLength=32;
+constexpr int MaxNameLength=16;   // pattern and track names (project version 20)
 constexpr int Tracks=16, Instruments=48, Rows=64, Voices=64, NoteColumns=4, MaxPatterns=32, MaxSong=128;
 constexpr double Rate=48000;
 constexpr int MaxTrackLevel=400;

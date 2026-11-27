@@ -36,14 +36,14 @@
 -(void)sendSong {for(int i=0;i<(int)songOrder.count;i++)engine.push({Command::SongEntry,i,[songOrder[i]intValue]});engine.push({Command::SongLength,(int)songOrder.count});}
 -(void)syncSong {
     [patternLengthMenu selectItemAtIndex:[self patternLength]-1];[patternMenu removeAllItems];[songPatternMenu removeAllItems];
-    for(int i=0;i<int(patterns.size());i++){NSString* title=[NSString stringWithFormat:@"Pattern %02d",i+1];[patternMenu addItemWithTitle:title];[songPatternMenu addItemWithTitle:[NSString stringWithFormat:@"%@ · %d rows",title,patternLengths[i]]];}
+    for(int i=0;i<int(patterns.size());i++){NSString* title=[self patternTitle:i];[patternMenu addItemWithTitle:title];[songPatternMenu addItemWithTitle:[NSString stringWithFormat:@"%@ · %d rows",title,patternLengths[i]]];}
     [patternMenu selectItemAtIndex:selectedPattern];[songPatternMenu selectItemAtIndex:selectedPattern];
     NSInteger selected=songTable.selectedRow;[songTable reloadData];if(selected>=0&&selected<(NSInteger)songOrder.count)[songTable selectRowIndexes:[NSIndexSet indexSetWithIndex:selected] byExtendingSelection:NO];[self refreshSongStatus];
 }
 -(NSInteger)numberOfRowsInTableView:(NSTableView*)table{return songOrder.count;}
 -(id)tableView:(NSTableView*)table objectValueForTableColumn:(NSTableColumn*)column row:(NSInteger)row {
     if([column.identifier isEqual:@"length"])return @(patternLengths[[songOrder[row]intValue]]);
-    return [column.identifier isEqual:@"position"]?[NSString stringWithFormat:@"%02ld",row+1]:[NSString stringWithFormat:@"Pattern %02d",[songOrder[row]intValue]+1];
+    return [column.identifier isEqual:@"position"]?[NSString stringWithFormat:@"%02ld",row+1]:[self patternTitle:[songOrder[row]intValue]];
 }
 -(void)editSongPattern:(id)sender {NSInteger row=songTable.selectedRow;if(row<0)return;[self selectPattern:[songOrder[row]intValue]];[songWindow orderOut:nil];[self.window makeKeyAndOrderFront:nil];[self.window makeFirstResponder:self];}
 -(void)appendSong:(id)sender {
