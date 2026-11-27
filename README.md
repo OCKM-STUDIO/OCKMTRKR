@@ -264,6 +264,8 @@ The handheld's **MIXER** has the shared effects as two return strips between the
 
 ### Starting up on the handheld
 
+On Knulli's Ports screen TRKR shows a picture of the pattern editor and its dot-matrix logo, from `images/OCKM TRKR-image.png`, `-thumb.png` and `-marquee.png` beside the launcher (Knulli finds them by name; the game list isn't edited). If they don't appear straight away, use **Update gamelists** in Knulli's menu or restart it.
+
 TRKR shows its loading screen straight away and loads the project behind it. The step row fills as loading gets through each stage. The line underneath is workshop nonsense. Any button skips the last moment of it. A project's samples are looked for at the path saved in the project, then beside the project, and only then in the samples folder, where the search stops as soon as the file turns up. Each stage's time goes to `ockmtrkr/log.txt`, in lines starting `Start-up:`.
 
 ### Saving on the handheld

@@ -6,6 +6,8 @@
 #   build/knulli/ockmtrkr/ockm-trkr, ockm-play
 #   build/knulli/ockmtrkr/projects/      (add one with tools/bundle-project.py)
 #   build/knulli/ockmtrkr/tests/         core tests and voice_bench
+#   build/knulli/images/OCKM TRKR-*.png  the Ports screen's picture, thumbnail and logo, found
+#                                        by name (Batocera's local art), so no game list is edited
 #
 # Copy it to the device with:
 #   scp -r build/knulli/* root@<device-ip>:/userdata/roms/ports/
@@ -31,6 +33,7 @@ out=build/knulli
 rm -rf $out
 mkdir -p $out/ockmtrkr/projects $out/ockmtrkr/tests
 cp "platform/handheld/knulli/OCKM TRKR.sh" $out/
+mkdir -p $out/images && cp platform/handheld/knulli/images/*.png $out/images/
 cp build/handheld/platform/handheld/ockm-trkr build/handheld/platform/handheld/ockm-play $out/ockmtrkr/
 cp build/handheld/core/core_*_test build/handheld/core/voice_bench $out/ockmtrkr/tests/
 cp LICENSE THIRD_PARTY_NOTICES.md $out/ockmtrkr/
