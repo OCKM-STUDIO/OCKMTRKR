@@ -2223,7 +2223,21 @@ public:
         TrackMix& m = project.mixer[size_t(mixStrip)];
         switch (b) {
         case X: m.mute = !m.mute; sendMix(mixStrip); break;
-        case Y: m.solo = !m.solo; sendMix(mixStrip); break;
+        case Y: {   // one track at a time: Y solos this one alone, or brings everything back; B+Y adds or takes it out
+            int others = 0;
+            for (int t = 0; t < Tracks; t++) others += t != mixStrip && project.mixer[size_t(t)].solo;
+            if (in.held(B)) { bUsed = true; m.solo = !m.solo; sendMix(mixStrip); }
+            else if (m.solo && !others) { m.solo = false; sendMix(mixStrip); }
+            else for (int t = 0; t < Tracks; t++) {
+                TrackMix& n = project.mixer[size_t(t)];
+                if (n.solo != (t == mixStrip)) { n.solo = t == mixStrip; sendMix(t); }
+            }
+            int soloed = 0;
+            for (const auto& x : project.mixer) soloed += x.solo;
+            say(soloed == 0 ? std::string("Solo off: every track plays") : soloed == 1 && m.solo ? "Track " + two(mixStrip + 1) + " alone \x06 Y: all back \x06 B+Y: add one"
+                                                                       : std::to_string(soloed) + " tracks soloed");
+            break;
+        }
         case A: if (in.held(B)) { bUsed = true; m = TrackMix{}; sendMix(mixStrip); say("Track " + two(mixStrip + 1) + " reset"); } break;
         default: break;
         }
