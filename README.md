@@ -199,10 +199,11 @@ On the handheld, open the Copy page from any screen with **SELECT+Y**, or with *
 
 ### The project overview on the handheld
 
-**PROJECT** is the first tab: the whole project on one screen. Along the top is a strip with the tempo, swing, master volume and **NEW** (the length new patterns start at). ▲ from the top of the list moves onto it; ◀▶ picks one and A+◀▶ changes it (A+▲▼ in bigger steps). Below the strip, ◀▶ switches between two lists:
+**PROJECT** is the first tab: the whole project on one screen. Along the top is a strip with the tempo, swing, master volume and **NEW** (the length new patterns start at). ▲ from the top of the list moves onto it; ◀▶ picks one and A+◀▶ changes it (A+▲▼ in bigger steps). Below it you go down a level with **A** and back up with **B**; a line shows where you are (PATTERNS ▸ 03 VERSE ▸ TRACK 01 KICK). **X** leaves for the pattern editor, at that pattern and track, from any level.
 
-- **PATTERNS**: every pattern, with its name, length in steps and bars, which tracks have notes, and how many times the song plays it. A opens it, **X** names it, A+◀▶ changes its length by a step and A+▲▼ by a bar, **Y+A** copies it on the Copy page, and **B+A** twice deletes a pattern the song doesn't play (the later ones move up a number). **+ NEW PATTERN** at the bottom adds one at the NEW length.
-- **TRACKS**: the 16 tracks across every pattern, with each one's name, its note columns and the instrument it plays most. A opens the pattern on that track, **X** names it, and A+◀▶ adds or removes a note column (only an empty last one comes off).
+- **PATTERNS**: every pattern, with its name, length in steps and bars, which tracks have notes, and how many times the song plays it. A goes into it, A+◀▶ changes its length by a step and A+▲▼ by a bar, **Y+A** copies it on the Copy page, and **B+A** twice deletes a pattern the song doesn't play (the later ones move up a number). **+ NEW PATTERN** at the bottom adds one at the NEW length.
+- **A pattern**: its **NAME** (A names it) and **LENGTH**, then its 16 tracks, each with how many notes it has in this pattern and the instrument it plays most. A goes into a track.
+- **A track**: its **NAME** (A names it), **NOTE COLUMNS** (A+◀▶ adds or takes off one; only an empty last one comes off), **COPY** (opens the Copy page from this track) and **CLEAR** (A twice clears its notes in this pattern). A track's name and note columns are the same in every pattern.
 
 Names are up to 16 characters. The naming keyboard's **X** adds a word: Intro, Verse, Drop… for patterns, Kick, Bass, Pad… for tracks. Pattern names appear on the Song screen and under the pattern; track names appear in the pattern's track headers and on the mixer. The length of a pattern is set here, not on a song entry. On the Mac, **Edit → Name Pattern…** and **Name Track…** name the selected pattern and track, and the names show in the pattern menus, the song list and the track headers.
 

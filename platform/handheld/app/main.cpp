@@ -278,15 +278,19 @@ public:
     int songRow = 0, songTop = 0;
     bool aOnSong = false;   // A went down on the Song screen: letting go without a direction opens the pattern
 
-    // Project screen: tempo, swing, master and the shared delay.
-    // The PROJECT overview: a strip of settings over a list of the patterns or the tracks.
+    // The PROJECT overview: a strip of settings over the patterns. A goes into a pattern (its
+    // name, length and tracks), A again into one of its tracks; B comes back out. X edits.
     enum StripItem { STempo, SSwing, SMaster, SNewLength, StripItems };
     bool onStrip = false;           // the cursor is on the strip, not the list
     int stripItem = STempo;
-    bool tracksPage = false;        // the list shows the tracks, not the patterns
-    int listRow = 0, listTop = 0;   // patterns: one past the last is "+ NEW PATTERN"
-    bool aOnList = false;           // A went down on a list row: letting go without a direction opens it
+    int projLevel = 0;              // 0 the patterns, 1 one pattern, 2 one of its tracks
+    int projPattern = 0, projTrack = 0;
+    int listRow = 0, listTop = 0;   // the patterns: one past the last is "+ NEW PATTERN"
+    int patRow = 0, patTop = 0;     // in a pattern: NAME, LENGTH, then its 16 tracks
+    int trackRow = 0;               // in a track: NAME, NOTE COLUMNS, COPY, CLEAR
+    bool aOnList = false;           // A went down on a pattern: letting go without a direction goes into it
     int deleteArmed = -1;           // B+A once on an unused pattern; again deletes it
+    bool clearArmed = false;        // A once on CLEAR; again clears the track in this pattern
 
     // Mixer: strips 0-15 are the tracks, 16 the master. Meters fall back slowly, as meters do.
     int mixStrip = 0;
@@ -1546,12 +1550,13 @@ public:
         }
         }
     }
-    int listRows() const { return tracksPage ? Tracks : int(project.patterns.size()) + (int(project.patterns.size()) < MaxPatterns ? 1 : 0); }
+    int listRows() const { return int(project.patterns.size()) + (int(project.patterns.size()) < MaxPatterns ? 1 : 0); }
     int songUses(int p) const { return int(std::count(project.song.begin(), project.song.end(), p)); }
-    // Which instrument a track plays most, across every pattern (-1 if none).
-    int mainInstrument(int t) const {
+    // A track in one pattern: how many notes it has, and the instrument it plays most (-1 if none).
+    int notesIn(int p, int t) const { int n = 0; for (const auto& r : project.patterns[size_t(p)]) for (const auto& c : r[size_t(t)]) if (c.note >= 0) n++; return n; }
+    int mainInstrument(int p, int t) const {
         std::array<int, Instruments> n{};
-        for (const auto& data : project.patterns) for (const auto& r : data) for (const auto& c : r[size_t(t)]) if (c.note >= 0 && c.instrument >= 0) n[size_t(c.instrument)]++;
+        for (const auto& r : project.patterns[size_t(p)]) for (const auto& c : r[size_t(t)]) if (c.note >= 0 && c.instrument >= 0) n[size_t(c.instrument)]++;
         const auto most = std::max_element(n.begin(), n.end());
         return *most ? int(most - n.begin()) : -1;
     }
@@ -1589,11 +1594,40 @@ public:
         row = std::min(row, length() - 1);
         copyUndo = {};
         listRow = std::min(listRow, listRows() - 1);
+        projLevel = 0;
         say("Pattern deleted; the ones after it moved up");
+    }
+    enum PatternRow { PRName, PRLength, PRTracks };            // in a pattern; tracks follow
+    enum TrackRow { TRName, TRColumns, TRCopy, TRClear, TrackRows };
+    void enterPattern(int p) { projLevel = 1; projPattern = p; patRow = PRTracks; patTop = 0; deleteArmed = -1; }
+    void enterTrack(int t) { projLevel = 2; projTrack = t; trackRow = TRName; clearArmed = false; }
+    // Out of the overview into the editor: X, so A and B stay for going in and out.
+    void editFromProject() {
+        if (projLevel == 0) { if (listRow < int(project.patterns.size())) openPatternAt(listRow); }
+        else if (projLevel == 1) openPatternAt(projPattern, patRow >= PRTracks ? patRow - PRTracks : -1);
+        else openPatternAt(projPattern, projTrack);
+    }
+    void changeColumns(int t, int dir) {
+        int& c = project.columns[size_t(t)];
+        if (dir > 0) { if (c < NoteColumns) c++; else { say("Four note columns is the most"); return; } }
+        else if (c > 1) { if (columnUsed(t, c - 1)) { say("Column " + std::to_string(c) + " has notes in a pattern: clear it first"); return; } c--; }
+        lanes = projectLanes(project);
+        lane = std::min(lane, int(lanes.size()) - 1);
+    }
+    void clearTrackIn(int p, int t) {
+        PatternData& data = project.patterns[size_t(p)];
+        for (int r = 0; r < Rows; r++) for (int c = 0; c < NoteColumns; c++) {
+            Cell& x = data[size_t(r)][size_t(t)][size_t(c)];
+            if (!cellUsed(x) && x.note == -1) continue;
+            x = Cell{};
+            engine->push(editCommand(p, r, {t, c}, x));
+        }
+        say("Track " + two(t + 1) + " cleared in pattern " + two(p + 1));
     }
     void projectButton(Btn b, Input& in) {
         const int dx = b == Left ? -1 : b == Right ? 1 : 0, dy = b == Up ? -1 : b == Down ? 1 : 0;
-        if (b != A || !in.held(B)) { if (b != B) deleteArmed = -1; }
+        if (!(b == A && in.held(B)) && b != B) deleteArmed = -1;
+        if (b == X) { editFromProject(); return; }
         if (onStrip) {
             if (dx || dy) {
                 if (in.held(A)) changeStrip(dx, dy);
@@ -1602,40 +1636,62 @@ public:
             }
             return;
         }
-        listRow = std::clamp(listRow, 0, listRows() - 1);
-        const bool onNew = !tracksPage && listRow >= int(project.patterns.size());
-        if (dx || dy) {
-            if (in.held(A)) {
-                aUsed = true;
-                if (onNew) return;
-                if (tracksPage) {   // note columns: 1 to 4, and only an empty last one comes off
-                    int& c = project.columns[size_t(listRow)];
-                    if (dx > 0 || dy < 0) { if (c < NoteColumns) c++; else say("Four note columns is the most"); }
-                    else if (c > 1) { if (columnUsed(listRow, c - 1)) say("Column " + std::to_string(c) + " has notes: clear it first"); else c--; }
-                    lanes = projectLanes(project);
-                    lane = std::min(lane, int(lanes.size()) - 1);
-                } else {           // the pattern's length: by a step, or a bar (16) with ▲▼
+        if (projLevel == 0) {
+            listRow = std::clamp(listRow, 0, listRows() - 1);
+            const bool onNew = listRow >= int(project.patterns.size());
+            if (dx || dy) {
+                if (in.held(A)) {   // the pattern's length: by a step, or a bar (16) with ▲▼
+                    aUsed = true;
+                    if (onNew) return;
                     int& len = project.patternLengths[size_t(listRow)];
                     len = std::clamp(dx ? len + dx : (dy < 0 ? (len / 16 + 1) * 16 : ((len - 1) / 16) * 16), 1, Rows);
                     engine->push({Command::PatternLength, listRow, len});
-                }
+                } else if (dy < 0 && listRow == 0) onStrip = true;
+                else if (dy) listRow = std::clamp(listRow + dy, 0, listRows() - 1);
                 return;
             }
-            if (dx) { tracksPage = dx > 0; listRow = 0; listTop = 0; return; }
-            if (dy < 0 && listRow == 0) { onStrip = true; return; }
-            listRow = std::clamp(listRow + dy, 0, listRows() - 1);
+            if (b != A) return;
+            if (in.held(B)) { bUsed = true; if (!onNew) deletePattern(listRow); }
+            else if (in.held(Y)) { if (!onNew) openCopy(listRow); }
+            else if (onNew) { newPatternFromList(); aUsed = true; }
+            return;   // a plain A goes in when it's let go (A+◀▶ is the length)
+        }
+        if (projLevel == 1) {
+            const int rows = PRTracks + Tracks;
+            if (dx || dy) {
+                if (in.held(A)) {
+                    aUsed = true;
+                    if (patRow == PRLength) {
+                        int& len = project.patternLengths[size_t(projPattern)];
+                        len = std::clamp(dx ? len + dx : (dy < 0 ? (len / 16 + 1) * 16 : ((len - 1) / 16) * 16), 1, Rows);
+                        engine->push({Command::PatternLength, projPattern, len});
+                    }
+                } else if (dy < 0 && patRow == 0) onStrip = true;
+                else if (dy) patRow = std::clamp(patRow + dy, 0, rows - 1);
+                return;
+            }
+            if (b != A || in.held(B) || in.held(Y)) return;
+            if (patRow == PRName) openKeyboard(patternName(projPattern), KPattern, projPattern);
+            else if (patRow >= PRTracks) { enterTrack(patRow - PRTracks); aUsed = true; }
             return;
         }
-        switch (b) {
-        case A:
-            if (in.held(B)) { bUsed = true; if (!tracksPage && !onNew) deletePattern(listRow); break; }
-            if (in.held(Y)) { if (!tracksPage && !onNew) openCopy(listRow); break; }
-            if (onNew) { newPatternFromList(); aUsed = true; }
+        // projLevel 2: one track of one pattern.
+        if (dx || dy) {
+            if (in.held(A)) { aUsed = true; if (trackRow == TRColumns) changeColumns(projTrack, dx ? dx : -dy); }
+            else if (dy < 0 && trackRow == 0) onStrip = true;
+            else if (dy) { trackRow = std::clamp(trackRow + dy, 0, TrackRows - 1); clearArmed = false; }
+            return;
+        }
+        if (b != A || in.held(B) || in.held(Y)) return;
+        switch (trackRow) {
+        case TRName: openKeyboard(project.trackNames[size_t(projTrack)], KTrack, projTrack); break;
+        case TRCopy:
+            openCopy(projPattern);
+            copySpec.fromTrack = copySpec.toTrack = projTrack;
             break;
-        case X:
-            if (onNew) break;
-            if (tracksPage) openKeyboard(project.trackNames[size_t(listRow)], KTrack, listRow);
-            else openKeyboard(patternName(listRow), KPattern, listRow);
+        case TRClear:
+            if (!clearArmed) { clearArmed = true; say("A again clears track " + two(projTrack + 1) + " in pattern " + two(projPattern + 1)); }
+            else { clearArmed = false; clearTrackIn(projPattern, projTrack); }
             break;
         default: break;
         }
@@ -1655,32 +1711,28 @@ public:
             x += int(items[i].size() + 3) * CellW;
         }
         d.fill(0, sy + CellH + 4, ScreenW, 1, pal::line);
-        // The two lists, PATTERNS and TRACKS: ◀▶ switches.
+        // Where you are: PATTERNS, then the pattern, then the track.
         const int ty = sy + CellH + 10;
-        d.textOn(8, ty, " PATTERNS ", tracksPage ? pal::dim : pal::bg, tracksPage ? pal::bg : pal::amber);
-        d.textOn(8 + 12 * CellW, ty, " TRACKS ", tracksPage ? pal::bg : pal::dim, tracksPage ? pal::amber : pal::bg);
-        d.textAt(8 + 22 * CellW, ty, tracksPage ? "16 tracks, all patterns" : std::to_string(project.patterns.size()) + " OF 32", pal::faint);
+        projPattern = std::clamp(projPattern, 0, int(project.patterns.size()) - 1);
+        std::string crumb = "PATTERNS";
+        if (projLevel >= 1) crumb += " \x01 " + two(projPattern + 1) + (patternName(projPattern).empty() ? "" : " " + patternName(projPattern));
+        if (projLevel >= 2) crumb += " \x01 TRACK " + two(projTrack + 1) + (project.trackNames[size_t(projTrack)].empty() ? "" : " " + project.trackNames[size_t(projTrack)]);
+        d.textOn(8, ty, " " + fit(crumb, 48) + " ", pal::bg, pal::amber);
         const int rows = 12, ly = ty + CellH + 6;
-        listRow = std::clamp(listRow, 0, listRows() - 1);
-        listTop = std::clamp(listTop, std::max(0, listRow - rows + 1), listRow);
         std::string help;
-        for (int i = 0; i < rows && listTop + i < listRows(); i++) {
-            const int r = listTop + i, y = ly + i * CellH;
-            const bool cur = !onStrip && r == listRow;
-            if (cur) d.fill(0, y, ScreenW, CellH, pal::select);
-            if (tracksPage) {
-                const std::string& nm = project.trackNames[size_t(r)];
-                d.textAt(8, y, two(r + 1), cur ? pal::text : pal::faint);
-                d.textAt(8 + 3 * CellW, y, nm.empty() ? "-" : nm, nm.empty() ? pal::faint : cur ? pal::amber : pal::gold);
-                const int c = project.columns[size_t(r)];
-                d.textAt(8 + 20 * CellW, y, std::to_string(c) + (c == 1 ? " COLUMN " : " COLUMNS"), cur ? pal::soft : pal::dim);
-                const int mi = mainInstrument(r);
-                d.textAt(8 + 30 * CellW, y, mi < 0 ? "empty" : fit(two(mi + 1) + " " + instrumentName(mi), 21), mi < 0 ? pal::faint : cur ? pal::text : pal::soft);
-                if (cur) help = "A opens it \x06 X names it \x06 A+\x03\x01 note columns";
-            } else if (r >= int(project.patterns.size())) {
-                d.textAt(8 + 3 * CellW, y, "+ NEW PATTERN (" + std::to_string(project.newPatternLength) + " STEPS)", cur ? pal::amber : pal::faint);
-                if (cur) help = "A adds a pattern at the NEW length above";
-            } else {
+        std::vector<Hint> hints;
+        if (projLevel == 0) {
+            listRow = std::clamp(listRow, 0, listRows() - 1);
+            listTop = std::clamp(listTop, std::max(0, listRow - rows + 1), listRow);
+            for (int i = 0; i < rows && listTop + i < listRows(); i++) {
+                const int r = listTop + i, y = ly + i * CellH;
+                const bool cur = !onStrip && r == listRow;
+                if (cur) d.fill(0, y, ScreenW, CellH, pal::select);
+                if (r >= int(project.patterns.size())) {
+                    d.textAt(8 + 3 * CellW, y, "+ NEW PATTERN (" + std::to_string(project.newPatternLength) + " STEPS)", cur ? pal::amber : pal::faint);
+                    if (cur) help = "A adds a pattern at the NEW length above";
+                    continue;
+                }
                 const std::string& nm = patternName(r);
                 const int len = project.patternLengths[size_t(r)], uses = songUses(r);
                 d.textAt(8, y, two(r + 1), r == pat ? pal::amber : cur ? pal::text : pal::faint);
@@ -1689,17 +1741,64 @@ public:
                 const auto used = tracksUsed(r);
                 for (int t = 0; t < Tracks; t++) d.fill(8 + 29 * CellW + t * 11, y + 5, 9, 8, used[size_t(t)] ? (cur ? pal::amber : pal::blue) : pal::key);
                 d.textAt(8 + 44 * CellW, y, uses ? "x" + std::to_string(uses) : "--", uses ? pal::soft : pal::faint);
-                if (cur) help = deleteArmed == r ? "B+A again deletes it" : "A open \x06 X name \x06 A+\x03\x01 length \x06 Y+A copy \x06 B+A delete";
+                if (cur) help = deleteArmed == r ? "B+A again deletes it" : "A goes in \x06 A+\x03\x01 length \x06 Y+A copy \x06 B+A delete";
             }
+            hints = {{"A", "go in"}, {"X", "edit"}, {"A+\x03\x01", "length"}, {"START", "play"}};
+        } else if (projLevel == 1) {
+            const int all = PRTracks + Tracks;
+            patRow = std::clamp(patRow, 0, all - 1);
+            patTop = std::clamp(patTop, std::max(0, patRow - rows + 1), patRow);
+            for (int i = 0; i < rows && patTop + i < all; i++) {
+                const int r = patTop + i, y = ly + i * CellH;
+                const bool cur = !onStrip && r == patRow;
+                if (cur) d.fill(0, y, ScreenW, CellH, pal::select);
+                if (r == PRName) {
+                    d.textAt(8, y, "NAME", cur ? pal::text : pal::dim);
+                    d.textAt(8 + 9 * CellW, y, patternName(projPattern).empty() ? "-" : patternName(projPattern), cur ? pal::amber : pal::gold);
+                    if (cur) help = "A names this pattern";
+                } else if (r == PRLength) {
+                    const int len = project.patternLengths[size_t(projPattern)];
+                    d.textAt(8, y, "LENGTH", cur ? pal::text : pal::dim);
+                    d.textAt(8 + 9 * CellW, y, std::to_string(len) + " STEPS" + (len % 16 == 0 ? " \x06 " + std::to_string(len / 16) + (len == 16 ? " BAR" : " BARS") : std::string()), cur ? pal::text : pal::soft);
+                    if (cur) help = "A+\x03\x01 by a step \x06 A+\x04\x05 by a bar";
+                } else {
+                    const int t = r - PRTracks, notes = notesIn(projPattern, t), mi = mainInstrument(projPattern, t);
+                    const std::string& tn = project.trackNames[size_t(t)];
+                    d.textAt(8, y, two(t + 1), cur ? pal::text : pal::faint);
+                    d.textAt(8 + 3 * CellW, y, tn.empty() ? "-" : tn, tn.empty() ? pal::faint : cur ? pal::amber : pal::gold);
+                    d.textAt(8 + 20 * CellW, y, notes ? std::to_string(notes) + (notes == 1 ? " NOTE" : " NOTES") : "empty", notes ? (cur ? pal::soft : pal::dim) : pal::faint);
+                    if (mi >= 0) d.textAt(8 + 30 * CellW, y, fit(two(mi + 1) + " " + instrumentName(mi), 21), cur ? pal::text : pal::soft);
+                    if (cur) help = "A goes into track " + two(t + 1) + " \x06 X edits it";
+                }
+            }
+            hints = {{"A", "go in"}, {"X", "edit"}, {"B", "back"}, {"START", "play"}};
+        } else {
+            const std::string& tn = project.trackNames[size_t(projTrack)];
+            const int notes = notesIn(projPattern, projTrack), mi = mainInstrument(projPattern, projTrack), cols = project.columns[size_t(projTrack)];
+            const std::string labels[] = {"NAME", "NOTE COLUMNS", "COPY", "CLEAR"};
+            const std::string values[] = {tn.empty() ? "-" : tn, std::to_string(cols), "to another pattern or track", clearArmed ? "A AGAIN TO CLEAR" : "its notes in this pattern"};
+            for (int r = 0; r < TrackRows; r++) {
+                const int y = ly + r * (CellH + 4);
+                const bool cur = !onStrip && r == trackRow;
+                if (cur) d.fill(0, y - 2, ScreenW, CellH + 4, pal::select);
+                d.textAt(8, y, labels[r], cur ? pal::text : pal::dim);
+                d.textAt(8 + 14 * CellW, y, values[r], r == TRClear && clearArmed ? pal::red : r == TRName && !tn.empty() ? pal::gold : cur ? pal::text : pal::soft);
+            }
+            const int iy = ly + TrackRows * (CellH + 4) + 10;
+            d.textAt(8, iy, "IN PATTERN " + two(projPattern + 1) + ": " + (notes ? std::to_string(notes) + (notes == 1 ? " note" : " notes") : std::string("no notes")) + (mi >= 0 ? ", mostly " + two(mi + 1) + " " + instrumentName(mi) : std::string()), pal::soft);
+            d.textAt(8, iy + CellH + 2, "Its name and columns are shared by every pattern.", pal::faint);
+            static const char* trackHelp[] = {"A names this track (in every pattern)", "A+\x03\x01 adds or takes off a note column", "A opens Copy, from this track", "A twice clears it in this pattern"};
+            help = trackHelp[std::clamp(trackRow, 0, TrackRows - 1)];
+            hints = {{"A", trackRow == TRColumns ? "+\x03\x01 change" : "do it"}, {"X", "edit"}, {"B", "back"}, {"START", "play"}};
         }
         if (onStrip) {
             static const char* stripHelp[] = {"Tempo \x06 A+\x03\x01 by 1, A+\x04\x05 by 10", "Delays every other step: off is straight, 66% a triplet feel",
                                               "The whole mix \x06 A+\x04\x05 by 5", "Where new patterns start \x06 A+\x04\x05 8, 16, 32, 48, 64"};
             help = stripHelp[stripItem];
+            hints = {{"\x03\x01", "choose"}, {"A+\x03\x01", "change"}, {"\x05", "back down"}, {"START", "play"}};
         }
         drawInfo(d, help);
-        if (onStrip) drawHints(d, {{"\x03\x01", "choose"}, {"A+\x03\x01", "change"}, {"\x05", "list"}, {"START", "play"}});
-        else drawHints(d, {{"\x03\x01", tracksPage ? "patterns" : "tracks"}, {"A", "open"}, {"X", "name"}, {"A+\x03\x01", tracksPage ? "columns" : "length"}, {"START", "play"}});
+        drawHints(d, hints);
     }
 
     // ---- the table editor: the instrument's rows, like a small pattern ----
@@ -2147,7 +2246,7 @@ public:
             // Any other button while A or B is held makes it a combination, not a tap.
             if (b != B && in.held(B)) bUsed = true;
             if (b == A) aOnSong = screen == ScrSong && !menuOpen && !helpOpen && !in.held(B) && !in.held(Y);
-            if (b == A) aOnList = screen == ScrProject && !onStrip && !menuOpen && !helpOpen && !in.held(B) && !in.held(Y);
+            if (b == A) aOnList = screen == ScrProject && !onStrip && projLevel == 0 && !menuOpen && !helpOpen && !in.held(B) && !in.held(Y);
             if (b == A) { aUsed = false; aOpensPresets = onPresetRow(); aInSampleEditor = screen == ScrSound && !presetOpen && !menuOpen && !helpOpen && !spec().isSynth() && !in.held(B) && !in.held(Y); }
             else if (in.held(A)) aUsed = true;
             // A then B clears too, as B then A does (on Pattern, and resets in the Synth editor).
@@ -2183,10 +2282,8 @@ public:
             if (b == A && !aUsed && aOpensPresets && onPresetRow()) openPresets();
             if (b == A && !aUsed && aInSampleEditor && screen == ScrSound && !spec().isSynth()) sampleTapA();
             if (b == A && !aUsed && aOnSong && screen == ScrSong) { pat = project.song[size_t(songRow)]; row = std::min(row, length() - 1); screen = ScrPattern; }
-            if (b == A && !aUsed && aOnList && screen == ScrProject && !onStrip && !keyboardOpen) {
-                if (tracksPage) openPatternAt(pat, listRow);
-                else if (listRow < int(project.patterns.size())) openPatternAt(listRow);
-            }
+            if (b == A && !aUsed && aOnList && screen == ScrProject && !onStrip && !keyboardOpen && projLevel == 0 && listRow < int(project.patterns.size()))
+                enterPattern(listRow);   // A tapped on a pattern: into it (held, A+◀▶ is its length)
             if (b == A) { aInSampleEditor = false; aOnSong = false; aOnList = false; }
             if (b == A) aOpensPresets = false;
         }
@@ -2222,6 +2319,7 @@ public:
 
     // B on its own (a tap, not part of a combination): back one level.
     void back() {
+        if (screen == ScrProject) { if (onStrip) onStrip = false; else if (projLevel > 0) { projLevel--; if (projLevel == 1) patRow = PRTracks + projTrack; else listRow = projPattern; } return; }
         if (screen == ScrPattern) { selecting = false; return; }
         if (screen == ScrInstrument) {
             if (chooserOpen) chooserOpen = false;
