@@ -2437,17 +2437,40 @@ public:
     }
 
     // Master volume sits here until the Project screen has it: ◀▶ changes it by 5%.
-    static constexpr const char* menuItems[] = {"Save", "Open", "Rename", "Export with samples", "New project", "Copy track or pattern", "Master volume", "Help: all buttons", "Quit to Knulli"};
-    enum MenuEntry { MSave, MOpen, MRename, MExport, MNew, MCopy, MVolume, MHelp, MQuit, MenuItems };
+    static constexpr const char* menuItems[] = {"Save", "Open", "Rename", "Export with samples", "New project", "Copy track or pattern", "Master volume", "Colours", "Help: all buttons", "Quit to Knulli"};
+    enum MenuEntry { MSave, MOpen, MRename, MExport, MNew, MCopy, MVolume, MColours, MHelp, MQuit, MenuItems };
+    // App settings, for every project: settings.txt beside the app (the projects folder's
+    // parent), so an update that copies the app over leaves it alone. One "key=value" a line.
+    int scheme = 0;
+    std::string settingsPath() const { return projectsDir.empty() ? std::string() : (fs::path(projectsDir).parent_path() / "settings.txt").string(); }
+    void loadSettings() {
+        std::ifstream in(settingsPath());
+        for (std::string line; std::getline(in, line);) {
+            const auto eq = line.find('=');
+            if (eq == std::string::npos || line.substr(0, eq) != "colours") continue;
+            const std::string v = line.substr(eq + 1);
+            for (int i = 0; i < SchemeCount; i++) if (v == Schemes[i].name) scheme = i;
+        }
+        useScheme(scheme);
+    }
+    void saveSettings() {
+        if (settingsPath().empty()) return;
+        std::ofstream out(settingsPath(), std::ios::trunc);
+        out << "colours=" << Schemes[scheme].name << "\n";
+    }
     void menuButton(Btn b) {
         if (b == Up) menuItem = (menuItem + MenuItems - 1) % MenuItems;
         else if (b == Down) menuItem = (menuItem + 1) % MenuItems;
         else if (b == B || b == Menu) menuOpen = false;
+        else if ((b == Left || b == Right) && menuItem == MColours) {
+            scheme = (scheme + (b == Right ? 1 : -1) + SchemeCount) % SchemeCount;
+            useScheme(scheme); saveSettings();
+        }
         else if ((b == Left || b == Right) && menuItem == MVolume) {
             project.volume = std::clamp(project.volume + (b == Right ? 5 : -5), 0, 100);
             engine->push({Command::Volume, project.volume});
         } else if (b == A) {
-            if (menuItem == MVolume) return;   // the volume changes with ◀▶; A leaves the menu open
+            if (menuItem == MVolume || menuItem == MColours) return;   // these change with ◀▶; A leaves the menu open
             menuOpen = false;
             if (menuItem == MCopy) openCopy(currentCopyPattern());
             else if (menuItem == MSave) saveProject();
@@ -3373,16 +3396,17 @@ public:
     }
 
     void drawMenu(Draw& d) {
-        drawOverlayBox(d, 150, 46, 340, 380);
-        d.textAt(170, 60, fit(name, 24), pal::dim);
+        drawOverlayBox(d, 150, 40, 340, 410);
+        d.textAt(170, 52, fit(name, 24), pal::dim);
         for (int i = 0; i < MenuItems; i++) {
-            int y = 94 + i * 30;
+            int y = 84 + i * 32;
             if (i == menuItem) d.fill(160, y - 4, 320, 26, pal::amber);
             std::string label = menuItems[i];
             if (i == MVolume) label = "Master volume  \x03 " + std::to_string(project.volume) + "% \x01";
+            if (i == MColours) label = "Colours        \x03 " + std::string(Schemes[scheme].name) + " \x01";
             d.textAt(176, y, label, i == menuItem ? pal::bg : pal::text);
         }
-        d.textAt(170, 392, menuItem == MVolume ? "\x03\x01 change \x06 B close" : "A choose \x06 B close", pal::faint);
+        d.textAt(170, 422, menuItem == MVolume || menuItem == MColours ? "\x03\x01 change \x06 B close" : "A choose \x06 B close", pal::faint);
     }
 
     void draw(Draw& d) {
@@ -3423,7 +3447,7 @@ int main(int argc, char** argv) {
     std::vector<std::string> sampleFolders;
     bool nintendo = true;
     int zoom = 1;
-    std::string shot, script;
+    std::string shot, script, colours;
     int waitMs = 0;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
@@ -3434,6 +3458,7 @@ int main(int argc, char** argv) {
         else if (a == "--samples") sampleFolders.push_back(next());
         else if (a == "--shot") shot = next();          // save the screen to a BMP after --press, then quit
         else if (a == "--press") script = next();       // comma list of presses, e.g. "Right,A,A+Right,SELECT+Right"
+        else if (a == "--colours") colours = next();     // a colour scheme by name (AMBER, ICE...), without saving it
         else if (a == "--wait") waitMs = std::atoi(next().c_str());   // with --shot: milliseconds to wait after the presses
         else if (!a.empty() && a[0] != '-') arg = a;
         else { fprintf(stderr, "usage: %s [--budget rg40xxv] [--layout nintendo|xbox] [--zoom N] [--samples DIR] [project.trkr | folder]\n", argv[0]); return 2; }
@@ -3479,6 +3504,8 @@ int main(int argc, char** argv) {
     applyProject(*engine, project, std::move(samples));
     App app(std::move(project), name, std::move(engine));
     app.projectsDir = folderGiven || shot.empty() ? projectsDir : std::string();   // a screenshot run of a single file never saves
+    app.loadSettings();
+    for (int i = 0; i < SchemeCount; i++) if (colours == Schemes[i].name) { app.scheme = i; useScheme(i); }   // --colours, for screenshots
     app.keepRecovery = keepRecovery;
     app.projectPath = path;
     {   // what's saved: the project's file as it is on disk (so a recovered session shows *)
