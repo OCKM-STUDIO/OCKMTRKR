@@ -313,7 +313,11 @@ int main() {
         q.instruments[12].type = "fmkit"; q.instruments[12].synth = builtInPresets(FmKitEngine)[8 * 2 + 3].patch;   // Warehouse Closed Hat
         assert(parseProject(writeProject(q), back, why));
         assert(back.instruments[12].synth.engine == FmKitEngine && back.instruments[12].synth.controls == q.instruments[12].synth.controls && back.instruments[12].synth.controls[0] == 3);
+        q.instruments[13].type = "rhodes"; q.instruments[13].synth = builtInPresets(RhodesEngine)[1].patch;
+        q.instruments[14].type = "hard"; q.instruments[14].synth = builtInPresets(HardEngine)[2].patch;
+        assert(parseProject(writeProject(q), back, why) && back.instruments[13].synth.engine == RhodesEngine && back.instruments[14].synth.controls == q.instruments[14].synth.controls && back.instruments[14].synth.controls[4] == -2);
         assert(writeProject(back) == writeProject(q));
+        {std::string text = writeProject(q); const auto at = text.find("\"bark\": 80"); text.replace(at, 11, "\"bark\": 180"); assert(!parseProject(text, back, why));}
         {std::string text = writeProject(q); const auto at = text.find("\"velmorph\": "); text.replace(at, 13, "\"velmorph\": 200, \"x\": "); assert(!parseProject(text, back, why));}
         {   // a version 22 file keeps its basses under "bass"
             std::string text = writeProject(q); text.replace(text.find("\"version\": 23"), 13, "\"version\": 22");
@@ -321,12 +325,12 @@ int main() {
             text = writeProject(q); text.replace(text.find("\"version\": 23"), 13, "\"version\": 22");
             for (size_t at = text.find("\"controls\""); at != std::string::npos; at = text.find("\"controls\"")) text.replace(at, 10, "\"bass\"");
             assert(!parseProject(text, back, why));   // FM Kit isn't a version 22 type
-            q.instruments[12] = InstrumentSpec{}; text = writeProject(q); text.replace(text.find("\"version\": 23"), 13, "\"version\": 22");
+            q.instruments[12] = q.instruments[13] = q.instruments[14] = InstrumentSpec{}; text = writeProject(q); text.replace(text.find("\"version\": 23"), 13, "\"version\": 22");
             for (size_t at = text.find("\"controls\""); at != std::string::npos; at = text.find("\"controls\"")) text.replace(at, 10, "\"bass\"");
             if (!parseProject(text, back, why)) printf("v22: %s\n", why.c_str());
             assert(parseProject(text, back, why) && back.instruments[10].synth.controls == q.instruments[10].synth.controls);
         }
-        printf("PASS: version 23: FM Kit drums, and version 22's basses still read\n");
+        printf("PASS: version 23: FM Kit drums and the keys, and version 22's basses still read\n");
     }
     return 0;
 }

@@ -64,6 +64,12 @@ int main(){@autoreleasepool {
      NSSlider* drum=nil;for(NSSlider* s in b->bassSliders)if(!s.hidden&&s.tag==0)drum=s;assert(drum&&drum.maxValue==7&&[[b->bassLabels[[b->bassSliders indexOfObject:drum]] stringValue] hasSuffix:@"kick"]);
      assert([b recallSynthPresetID:@"builtin:5:19"]&&b->synthPatches[6].controls==builtInPresets(FmKitEngine)[19].patch.controls&&b->synthPatches[6].controls[0]==3);   // Warehouse Closed Hat
      assert(!b->synthSavePreset.enabled);
+     // The keys: a page each, picked from the page menu; four knobs and a level.
+     [b->synthEnginePage selectItemAtIndex:8];[b synthEnginePageChanged:nil];assert(b->synthPage==PianoEngine);
+     [b useSynthEngine:PianoEngine];assert(b->synthPatches[6].engine==PianoEngine);
+     shown=0;for(NSSlider* s in b->bassSliders)shown+=!s.hidden;assert(shown==KeysControlCount);
+     assert([b recallSynthPresetID:@"builtin:8:2"]&&b->synthPatches[6].controls==builtInPresets(PianoEngine)[2].patch.controls);
+     assert([[b project][@"instruments"][6][@"type"]isEqual:@"piano"]&&[[b project][@"instruments"][6][@"synth"][@"controls"][@"snap"]intValue]==60);
      [b showBraidsPage:nil];assert(!b->synthCategory.hidden&&!b->synthSliders[0].hidden&&b->bassSliders[0].hidden);
      [b->synthWindow close];[b shutdown];
      puts("PASS: BSS and 03 pages: every control as a slider, presets, engine switching");}

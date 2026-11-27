@@ -20,6 +20,7 @@ struct VoiceBudget {
     std::array<float, TrackFxTypes> trackFx{};   // a track effect slot in use, whatever plays
     float bss = 0, acid = 0;   // a track's BSS or 03 bass (one voice each, at most, per track)
     float fmDrum = 0;          // an FM Kit hit
+    std::array<float, 5> keys{};   // a note of Rhodes, organ, piano, stab, hard stab
     bool limited() const { return total > 0; }
 };
 
@@ -62,6 +63,9 @@ inline VoiceBudget rg40xxvBudget() {
     b.acid = 6.77f;
     // An FM Kit hit: a guess until measured on the handheld with `voice_bench --drums`.
     b.fmDrum = 1.5f;
+    // A keys note, each (Rhodes, organ, piano, stab, hard stab): guesses until measured with
+    // `voice_bench --keys`, from the Mac's costs (0.13, 0.12, 0.27, 0.07, 0.79%) scaled as FM Kit's.
+    b.keys = {1.5f, 1.3f, 3.0f, 0.9f, 8.7f};
     return b;
 }
 

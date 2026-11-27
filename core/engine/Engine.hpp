@@ -12,7 +12,7 @@
 #include "engine/VoiceBudget.hpp"
 #include "synth/BraidsSynth.hpp"
 #include "synth/PlaitsSynth.hpp"
-#include "synth/DrumSynth.hpp"
+#include "synth/HitSynth.hpp"
 #include <memory>
 
 namespace tracker {
@@ -70,14 +70,14 @@ class Engine {
         // BSS or 03: the track's one bass voice. bassNote is the pitch it was last sent; after a
         // release it plays on until the instrument's own tail has been quiet a moment.
         bool bass=false,bassOff=false; int bassNote=-1,quiet=0; float velocity01=0;
-        // FM Kit: a drum hit, on its own envelope (the voice's only fades it out when cut).
-        bool drum=false; };
+        // FM Kit or keys: a note on its own envelope (the voice's only fades it out when cut).
+        bool hit=false; };
     std::array<Voice,Voices> voices{};
     std::unique_ptr<BraidsVoice[]> synthVoices{new BraidsVoice[Voices]};
     std::unique_ptr<PlaitsVoice[]> plaitsVoices{new PlaitsVoice[Voices]};
     std::unique_ptr<RingsVoice[]> ringsVoices{new RingsVoice[Voices]};
     std::unique_ptr<BassUnit[]> bassUnits{new BassUnit[Tracks]};   // BSS and 03, one each per track
-    std::unique_ptr<DrumVoice[]> drumVoices{new DrumVoice[Voices]};   // FM Kit, one a voice
+    std::unique_ptr<HitVoice[]> hitVoices{new HitVoice[Voices]};   // FM Kit and the keys, one a voice
     std::array<SynthPatch,Instruments> patches{};
     std::array<float,Instruments> attackRates{},decayRates{},releaseRates{};
     // Four-column pattern edits can enqueue 2048 cells at once. Keep headroom for undo/redo bursts.
@@ -141,10 +141,10 @@ class Engine {
         }
         *it={track,note,instrument,0,std::pow(2.,semitones/12.)*speed,velocity/127.f*levelGains[instrument],0,float(1./(.035*Rate)),true,false,false,sequence,++age};
         it->column=column;it->synth=sound.synth;it->cost=cost;it->transpose=it->synth?shift:0;it->baseStep=it->step;
-        const bool drum=sound.synth&&isDrumEngine(patches[instrument].engine);
-        if(bass||drum){
+        const bool hit=sound.synth&&ringsOut(patches[instrument].engine);
+        if(bass||hit){
             // The instrument makes its own envelope and takes the velocity itself.
-            it->bass=bass;it->drum=drum;it->env=1;it->gain=levelGains[instrument];it->velocity01=velocity/127.f;
+            it->bass=bass;it->hit=hit;it->env=1;it->gain=levelGains[instrument];it->velocity01=velocity/127.f;
         }
         else if(it->synth){auto slot=it-voices.begin();const int kind=patches[instrument].engine;if(kind==PlaitsEngine)plaitsVoices[slot].start(patches[instrument].model);else if(kind==RingsEngine)ringsVoices[slot].start(patches[instrument].model);else synthVoices[slot].start(patches[instrument].model);}
         if(effect==Timbre)it->timbreOverride=value;
@@ -165,9 +165,9 @@ class Engine {
         it->reverbSend=it->reverbOverride>=0?it->reverbOverride:fx.reverb/100.f;
         it->filter.prepare(mode,coefficient);
         if(tables[instrument].on&&tables[instrument].length>0){it->table=true;it->tableRow=0;applyTableRow(*it);it->tableGain=it->tableVolume;}
-        if(drum){   // after the table's first row too
+        if(hit){   // after the table's first row too
             const auto& patch=patches[instrument];
-            drumVoices[size_t(it-voices.begin())].start(patch.engine,patch.controls.data(),std::clamp(note+it->transpose,0,127),it->velocity01,it->timbreOverride,it->colourOverride);
+            hitVoices[size_t(it-voices.begin())].start(patch.engine,patch.controls.data(),std::clamp(note+it->transpose,0,127),it->velocity01,it->timbreOverride,it->colourOverride);
         }
         if(bass){   // after the table's first row, so a transposing table starts where it says
             BassUnit& unit=bassUnits[size_t(track)];
@@ -186,6 +186,7 @@ class Engine {
         if(p.engine==BssEngine)return budget.bss+extra;
         if(p.engine==AcidEngine)return budget.acid+extra;
         if(p.engine==FmKitEngine)return budget.fmDrum+extra;
+        if(isKeysEngine(p.engine))return budget.keys[size_t(p.engine-RhodesEngine)]+extra;
         return extra+(p.engine==PlaitsEngine?budget.plaits[std::clamp(p.model,0,PlaitsModels-1)]:budget.braids[std::clamp(p.model,0,SynthModels-1)]);
     }
     // Free voices until `cost` fits in the budget: fading voices first, then the oldest note,
@@ -388,9 +389,9 @@ public:
                 if(!v.synth&&v.sliced){if(v.sliceLength<=0||v.pos>=v.sliceLength){v.active=false;continue;}}
                 else if(!v.synth&&v.pos>=n){v.active=false;continue;}
                 if(v.auditionFrames>0&&--v.auditionFrames==0){v.releasing=true;v.releaseRate=v.synth?releaseRates[v.instrument]:float(1./(.035*Rate));}
-                if(v.bass||(v.drum&&!v.releasing)){}   // its own envelope
+                if(v.bass||(v.hit&&!v.releasing)){}   // its own envelope
                 else if(v.releasing){
-                    if(v.drum&&!v.releaseStarted){v.releaseRate=std::max(v.releaseRate,float(1./(.035*Rate)));v.releaseStarted=true;}   // cut: 35 ms at most
+                    if(v.hit&&!v.releaseStarted){v.releaseRate=std::max(v.releaseRate,float(1./(.035*Rate)));v.releaseStarted=true;}   // cut: 35 ms at most
                     if(v.synth&&!v.releaseStarted){v.releaseRate*=v.env;v.releaseStarted=true;}
                     v.env=std::max(0.f,v.env-v.releaseRate);
                 }else if(v.synth){
@@ -411,10 +412,10 @@ public:
                     float side=0;const float mid=unit.next(patch.engine,patch.controls.data(),v.timbreOverride,v.colourOverride,side);
                     vl=(mid+side)*v.gain*v.left;vr=(mid-side)*v.gain*v.right;
                     if(v.bassOff){v.quiet=std::abs(mid)+std::abs(side)<1e-5f?v.quiet+1:0;if(v.quiet>2400)v.active=false;}
-                }else if(v.drum){
+                }else if(v.hit){
                     const auto slot=&v-voices.data();
-                    if(!drumVoices[slot].busy()){v.active=false;continue;}
-                    const float sample=drumVoices[slot].next();
+                    if(!hitVoices[slot].busy()){v.active=false;continue;}
+                    const float sample=hitVoices[slot].next(patches[v.instrument].controls.data(),v.timbreOverride,v.colourOverride);
                     vl=sample*v.gain*v.env*v.left;vr=sample*v.gain*v.env*v.right;
                 }else if(v.synth){
                     const auto& patch=patches[v.instrument];

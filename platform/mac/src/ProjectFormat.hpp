@@ -126,7 +126,7 @@ static NSDictionary* normalizeProject(id p){
     if(version>=22&&[input[@"instruments"]isKindOfClass:NSArray.class]){
         NSMutableArray* bank=[input[@"instruments"] mutableCopy];
         for(NSUInteger i=0;i<bank.count;i++){id inst=bank[i];if(![inst isKindOfClass:NSDictionary.class]||![inst[@"type"]isKindOfClass:NSString.class])continue;
-            const int engine=synthEngineOf([inst[@"type"]UTF8String]);if(!usesControls(engine))continue;if(isDrumEngine(engine)&&version<23)return nil;
+            const int engine=synthEngineOf([inst[@"type"]UTF8String]);if(!usesControls(engine))continue;if(ringsOut(engine)&&version<23)return nil;
             id patch=inst[@"synth"];if(![patch isKindOfClass:NSDictionary.class]||![patch[@"engine"]isEqual:inst[@"type"]])return nil;
             id b=patch[version>=23?@"controls":@"bass"];if(![b isKindOfClass:NSDictionary.class])return nil;
             for(int k=0;k<engineControlCount(engine);k++){const auto& c=engineControls(engine)[k];if(!projectInteger(b[@(c.id)],c.min,c.max))return nil;}

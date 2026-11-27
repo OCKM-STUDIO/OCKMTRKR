@@ -51,10 +51,10 @@ target_compile_definitions(ockm_rings PRIVATE TEST)
 target_compile_options(ockm_rings PRIVATE -fwrapv ${OCKM_DSP_WARNINGS} ${OCKM_DSP_SANITIZE})
 target_link_libraries(ockm_rings PRIVATE ockm_plaits $<LINK_ONLY:ockm_braids>)
 
-# The BSS and 03 basses and FM Kit's drums: ockm-dsp's instruments (MIT, pinned in
+# The BSS and 03 basses, FM Kit's drums and the keys: ockm-dsp's instruments (MIT, pinned in
 # vendor/ockm-dsp) and the MPC Plugin SDK's dsp helpers they use (MIT, vendor/mpc-dsp), each
 # behind an adapter.
-add_library(ockm_instruments STATIC synth/BassSynth.cpp synth/DrumSynth.cpp)
+add_library(ockm_instruments STATIC synth/BassSynth.cpp synth/HitSynth.cpp)
 target_include_directories(ockm_instruments PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_include_directories(ockm_instruments SYSTEM PRIVATE ${VENDOR}/ockm-dsp ${VENDOR}/mpc-dsp)
 target_compile_features(ockm_instruments PRIVATE cxx_std_17)
@@ -84,7 +84,7 @@ target_link_libraries(preset_render PRIVATE ockm_core)
 
 if(OCKM_CORE_TESTS)
   add_test(NAME core.voice_bench_smoke COMMAND voice_bench --quick)
-  foreach(test engine effects synth bass drums mixer arrangement pattern_length sample_edit voice_budget project edit presets stretch pitch loudness)
+  foreach(test engine effects synth bass drums keys mixer arrangement pattern_length sample_edit voice_budget project edit presets stretch pitch loudness)
     add_executable(core_${test}_test tests/${test}.cpp)
     target_link_libraries(core_${test}_test PRIVATE ockm_core)
     add_test(NAME core.${test} COMMAND core_${test}_test WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})

@@ -100,7 +100,7 @@ const char* effectName(int e) {
     return e >= 0 && e <= LastEffect ? names[e] : "?";
 }
 
-// The synth engines: Braids 0, Plaits 1, Rings 2, BSS 3, 03 4, FM Kit 5.
+// The synth engines: Braids 0, Plaits 1, Rings 2, BSS 3, 03 4, FM Kit 5, then the keys 6 to 10.
 int engineOf(const std::string& type) { return std::max(0, synthEngineOf(type)); }
 const char* engineType(int engine) { return synthTypeKey(engine); }
 const char* engineTitle(int engine) { return synthEngineName(engine); }
@@ -109,6 +109,7 @@ const char* modelName(int engine, int model) {
     if (engine == BssEngine) return "Soft bass";
     if (engine == AcidEngine) return "Acid bass";
     if (engine == FmKitEngine) return "FM drums";
+    if (isKeysEngine(engine)) return "Keys";
     model = std::clamp(model, 0, modelCount(engine) - 1);
     return engine == PlaitsEngine ? plaitsModelNames[model] : engine == RingsEngine ? ringsModelNames[model] : synthModelNames[model];
 }
@@ -246,7 +247,7 @@ public:
     // The "what goes here?" menu: A on the instrument list.
     // The synths come in families, so the menu stays short: A on a family lists its engines
     // (straight to the presets when it has only one), B goes back up.
-    enum Choice { CEdit, CSample, CSynth, CBass, CDrums, CEmpty, CPlaits, CBraids, CRings, CBss, CAcid, CFmKit };
+    enum Choice { CEdit, CSample, CSynth, CBass, CDrums, CKeys, CEmpty, CPlaits, CBraids, CRings, CBss, CAcid, CFmKit, CRhodes, COrgan, CPiano, CStab, CHard };
     bool chooserOpen = false;
     int chooserItem = 0;
     int chooserFamily = -1;   // the family whose engines are listed, -1 for the top
@@ -615,7 +616,7 @@ public:
         int step = dx ? dx : -dy;   // +1 / -1 for cycling fields
         switch (f) {
         case IType: {
-            static const char* types[] = {"sample", "braids", "plaits", "rings", "bss", "acid", "fmkit"};
+            static const char* types[] = {"sample", "braids", "plaits", "rings", "bss", "acid", "fmkit", "rhodes", "organ", "piano", "stab", "hard"};
             constexpr int n = int(sizeof types / sizeof types[0]);
             int t = 0;
             for (int k = 0; k < n; k++) if (s.type == types[k]) t = k;
@@ -712,15 +713,17 @@ public:
         if (family == CSynth) return {CPlaits, CBraids, CRings};
         if (family == CBass) return {CBss, CAcid};
         if (family == CDrums) return {CFmKit};
+        if (family == CKeys) return {CRhodes, COrgan, CPiano, CStab, CHard};
         return {};
     }
     static int engineOfChoice(Choice c) {
-        return c == CPlaits ? PlaitsEngine : c == CBraids ? BraidsEngine : c == CRings ? RingsEngine : c == CBss ? BssEngine : c == CAcid ? AcidEngine : FmKitEngine;
+        return c == CPlaits ? PlaitsEngine : c == CBraids ? BraidsEngine : c == CRings ? RingsEngine : c == CBss ? BssEngine : c == CAcid ? AcidEngine
+            : c == CRhodes ? RhodesEngine : c == COrgan ? OrganEngine : c == CPiano ? PianoEngine : c == CStab ? StabEngine : c == CHard ? HardEngine : FmKitEngine;
     }
     std::vector<Choice> choices() const {
         if (chooserFamily >= 0) return familyOf(Choice(chooserFamily));
-        if (!slotUsed()) return {CSample, CSynth, CBass, CDrums};
-        return {CEdit, CSample, CSynth, CBass, CDrums, CEmpty};
+        if (!slotUsed()) return {CSample, CSynth, CBass, CDrums, CKeys};
+        return {CEdit, CSample, CSynth, CBass, CDrums, CKeys, CEmpty};
     }
     void openChooser() { chooserOpen = true; chooserItem = 0; chooserFamily = -1; }
     // B in the menu: up from a family's engines, else closed.
@@ -758,8 +761,8 @@ public:
             case CRings: choosePreset(RingsEngine); break;
             case CBss: choosePreset(BssEngine); break;
             case CAcid: choosePreset(AcidEngine); break;
-            case CFmKit: choosePreset(FmKitEngine); break;
-            case CSynth: case CBass: case CDrums: break;
+            case CFmKit: case CRhodes: case COrgan: case CPiano: case CStab: case CHard: choosePreset(engineOfChoice(picked)); break;
+            case CSynth: case CBass: case CDrums: case CKeys: break;
             case CEmpty: emptySlot(); say("Instrument " + two(inst + 1) + " is empty"); break;
             }
         }
@@ -854,6 +857,11 @@ public:
     }
     std::string synthHelp(SynthField f) const {
         const SynthPatch& p = project.instruments[size_t(inst)].synth;
+        if (isKeysEngine(p.engine)) {
+            if (f >= SControl) return engineHelp(p.engine, int(f) - SControl);
+            if (f == SPreset) return "OCKM GENERATOR's sounds. A+\x03\x01 steps through them, A opens the list.";
+            return "Each note rings out by itself; a chord goes across the note columns.";
+        }
         if (isDrumEngine(p.engine)) {
             if (f >= SControl) return engineHelp(p.engine, int(f) - SControl);
             if (f == SPreset) return "OCKM FM Kit's eight kits, a preset for each drum. A+\x03\x01 steps through them, A opens the list.";
@@ -3104,7 +3112,7 @@ public:
     }
 
     // S sample, # sliced sample (notes choose slices), B Braids, P Plaits, R Rings.
-    static std::string badge(const InstrumentSpec& s) { return s.type == "plaits" ? "P" : s.type == "braids" ? "B" : s.type == "rings" ? "R" : s.type == "bss" ? "b" : s.type == "acid" ? "3" : s.type == "fmkit" ? "F" : (s.path.empty() && s.demo < 0) ? " " : s.sliceKeys ? "#" : "S"; }
+    static std::string badge(const InstrumentSpec& s) { return s.type == "plaits" ? "P" : s.type == "braids" ? "B" : s.type == "rings" ? "R" : s.type == "bss" ? "b" : s.type == "acid" ? "3" : s.type == "fmkit" ? "F" : s.type == "rhodes" || s.type == "organ" || s.type == "piano" || s.type == "stab" || s.type == "hard" ? "K" : (s.path.empty() && s.demo < 0) ? " " : s.sliceKeys ? "#" : "S"; }
 
     void drawInstrument(Draw& d) {
         if (browsing) { drawBrowser(d); return; }
@@ -3509,7 +3517,7 @@ public:
         const int w = 440, rowH = 34, h = 70 + int(items.size()) * rowH + 30, x = (ScreenW - w) / 2, y = 88;
         drawOverlayBox(d, x, y, w, h);
         d.textAt(x + 16, y + 12, fit(two(inst + 1) + " \x06 " + instrumentName(inst), 30), pal::amber);
-        const char* families[] = {"", "", "Synths", "Basses", "Drums"};
+        const char* families[] = {"", "", "Synths", "Basses", "Drums", "Keys"};
         d.textAt(x + 16, y + 36, chooserFamily >= 0 ? std::string(families[chooserFamily]) + ": pick one" : slotUsed() ? "Change or edit this instrument" : "What goes here?", pal::dim);
         chooserItem = std::clamp(chooserItem, 0, int(items.size()) - 1);
         bool synth = spec().isSynth();
@@ -3529,7 +3537,13 @@ public:
             case CRings: label = "Rings..."; what = "resonator"; break;
             case CBss: label = "BSS..."; what = "soft bass, mono"; break;
             case CAcid: label = "03..."; what = "acid bass, mono"; break;
+            case CKeys: label = "Keys..."; what = "rhodes, organ, piano, stab"; break;
             case CFmKit: label = "FM Kit..."; what = "eight FM drums"; break;
+            case CRhodes: label = "Rhodes..."; what = "electric piano"; break;
+            case COrgan: label = "Organ..."; what = "house organ"; break;
+            case CPiano: label = "Piano..."; what = "house piano"; break;
+            case CStab: label = "Stab..."; what = "chord stab, pad"; break;
+            case CHard: label = "Hard..."; what = "hard stab, driven"; break;
             case CEmpty: label = "Empty"; what = "clear this slot"; break;
             }
             d.textAt(x + 20, ry, label, cur ? pal::bg : pal::text);

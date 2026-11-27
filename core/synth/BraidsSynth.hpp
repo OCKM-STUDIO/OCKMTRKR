@@ -31,10 +31,10 @@ struct SynthPatch {
 };
 inline bool knownEngine(int e){return e==BraidsEngine||e==PlaitsEngine||e==RingsEngine||usesControls(e);}
 // An instrument's type in project files, and back ("sample" or anything else: -1).
-inline const char* synthTypeKey(int e){return e==PlaitsEngine?"plaits":e==RingsEngine?"rings":e==BssEngine?"bss":e==AcidEngine?"acid":e==FmKitEngine?"fmkit":"braids";}
-inline int synthEngineOf(const std::string& type){for(int e:{BraidsEngine,PlaitsEngine,RingsEngine,BssEngine,AcidEngine,FmKitEngine})if(type==synthTypeKey(e))return e;return -1;}
+inline const char* synthTypeKey(int e){return e==PlaitsEngine?"plaits":e==RingsEngine?"rings":e==BssEngine?"bss":e==AcidEngine?"acid":e==FmKitEngine?"fmkit":e==RhodesEngine?"rhodes":e==OrganEngine?"organ":e==PianoEngine?"piano":e==StabEngine?"stab":e==HardEngine?"hard":"braids";}
+inline int synthEngineOf(const std::string& type){for(int e:{BraidsEngine,PlaitsEngine,RingsEngine,BssEngine,AcidEngine,FmKitEngine,RhodesEngine,OrganEngine,PianoEngine,StabEngine,HardEngine})if(type==synthTypeKey(e))return e;return -1;}
 // What the screens call each engine.
-inline const char* synthEngineName(int e){return e==PlaitsEngine?"Plaits":e==RingsEngine?"Rings":e==BssEngine?"BSS":e==AcidEngine?"03":e==FmKitEngine?"FM Kit":"Braids";}
+inline const char* synthEngineName(int e){return e==PlaitsEngine?"Plaits":e==RingsEngine?"Rings":e==BssEngine?"BSS":e==AcidEngine?"03":e==FmKitEngine?"FM Kit":e==RhodesEngine?"Rhodes":e==OrganEngine?"Organ":e==PianoEngine?"Piano":e==StabEngine?"Stab":e==HardEngine?"Hard stab":"Braids";}
 inline SynthPatch clampPatch(SynthPatch p){
     p.engine=knownEngine(p.engine)?p.engine:BraidsEngine;
     p.model=usesControls(p.engine)?0:std::clamp(p.model,0,(p.engine==PlaitsEngine?PlaitsModels:p.engine==RingsEngine?RingsModels:SynthModels)-1);p.position=std::clamp(p.position,0,100);

@@ -68,7 +68,7 @@ static NSString* presetsKey(int kind){return kind==PlaitsEngine?@"plaitsPresetsV
 }
 -(BOOL)recallSynthPresetID:(id)identifier {
     NSDictionary* preset=nil;int soundEngine=BraidsEngine;
-    for(int kind:{BraidsEngine,PlaitsEngine,RingsEngine,BssEngine,AcidEngine,FmKitEngine})if(!preset){preset=[self synthPresetWithID:identifier engine:kind];soundEngine=kind;}
+    for(int kind:{BraidsEngine,PlaitsEngine,RingsEngine,BssEngine,AcidEngine,FmKitEngine,RhodesEngine,OrganEngine,PianoEngine,StabEngine,HardEngine})if(!preset){preset=[self synthPresetWithID:identifier engine:kind];soundEngine=kind;}
     if(!preset)return NO;
     if(!engine.samples[selectedInstrument].synth){if(!engine.samples[selectedInstrument].empty())return NO;if(![self createSynthAtSlot:selectedInstrument engine:soundEngine])return NO;}
     SynthPatch sound=synthFromDictionary(preset[@"patch"]);sound.engine=soundEngine;synthPatches[selectedInstrument]=clampPatch(sound);synthPresetOrigins[@(selectedInstrument)]=preset[@"id"];synthPage=soundEngine;

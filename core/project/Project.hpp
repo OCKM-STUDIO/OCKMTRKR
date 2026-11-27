@@ -19,7 +19,7 @@
 namespace tracker {
 
 struct InstrumentSpec {
-    std::string type = "sample";   // "sample", "braids", "plaits", "rings", "bss" or "acid" (version 22), "fmkit" (version 23)
+    std::string type = "sample";   // "sample", "braids", "plaits", "rings", "bss" or "acid" (version 22), "fmkit", "rhodes", "organ", "piano", "stab" or "hard" (version 23)
     std::string path;              // where the Mac found the sample; empty for demos and synths
     int root = 60, demo = -1;
     bool oneShot = false;
@@ -147,8 +147,10 @@ inline bool parseProject(const std::string& text, Project& out, std::string& err
             s.bpm10 = int(std::lround(bpm.number * 10)); s.sync = in["sync"].toInt() != 0; s.stretch = in["stretch"].toInt() != 0;
         }
         s.type = in["type"].string;
-        const bool plaits = s.type == "plaits", braids = s.type == "braids", rings = s.type == "rings", bss = s.type == "bss", acid = s.type == "acid", fmkit = s.type == "fmkit";
-        if (s.type != "sample" && !braids && !(plaits && version >= 12) && !(rings && version >= 13) && !((bss || acid) && version >= 22) && !(fmkit && version >= 23)) return fail(error, where + " has an unknown type.");
+        const bool plaits = s.type == "plaits", braids = s.type == "braids", rings = s.type == "rings", bss = s.type == "bss", acid = s.type == "acid";
+        const int controlled = synthEngineOf(s.type);
+        const bool hits = controlled >= 0 && ringsOut(controlled);   // FM Kit and the keys
+        if (s.type != "sample" && !braids && !(plaits && version >= 12) && !(rings && version >= 13) && !((bss || acid) && version >= 22) && !(hits && version >= 23)) return fail(error, where + " has an unknown type.");
         const Json& patch = in["synth"];
         if (!patch.isObject() || !patch["model"].isInt(0, (plaits ? PlaitsModels : rings ? RingsModels : SynthModels) - 1)) return fail(error, where + " has an invalid synth model.");
         for (const char* key : {"timbre", "colour", "attack", "decay", "sustain", "release"})
@@ -157,13 +159,13 @@ inline bool parseProject(const std::string& text, Project& out, std::string& err
         if (plaits && !patch.has("harmonics")) return fail(error, where + " is missing Plaits harmonics.");
         if (rings && (!patch["harmonics"].isInt(0, 100) || !patch["position"].isInt(0, 100))) return fail(error, where + " is missing Rings settings.");
         if (patch.has("position") && !patch["position"].isInt(0, 100)) return fail(error, where + " has synth settings out of range.");
-        if ((braids || plaits || rings || bss || acid || fmkit) && (!s.path.empty() || s.demo != -1 || s.oneShot || s.root != 60 || s.sliceKeys || s.tune || s.fine || s.bpm10 || s.sync || s.stretch)) return fail(error, where + " mixes a synth with sample settings.");
+        if ((braids || plaits || rings || bss || acid || hits) && (!s.path.empty() || s.demo != -1 || s.oneShot || s.root != 60 || s.sliceKeys || s.tune || s.fine || s.bpm10 || s.sync || s.stretch)) return fail(error, where + " mixes a synth with sample settings.");
         SynthPatch& sp = s.synth;
         sp.model = patch["model"].toInt(); sp.timbre = patch["timbre"].toInt(); sp.colour = patch["colour"].toInt();
         sp.attack = patch["attack"].toInt(); sp.decay = patch["decay"].toInt(); sp.sustain = patch["sustain"].toInt(); sp.release = patch["release"].toInt();
         if (patch.has("harmonics")) sp.harmonics = patch["harmonics"].toInt();
         if (patch.has("position")) sp.position = patch["position"].toInt();
-        sp.engine = plaits ? PlaitsEngine : rings ? RingsEngine : bss ? BssEngine : acid ? AcidEngine : fmkit ? FmKitEngine : BraidsEngine;
+        sp.engine = plaits ? PlaitsEngine : rings ? RingsEngine : bss ? BssEngine : acid ? AcidEngine : hits ? controlled : BraidsEngine;
         // BSS, 03 and FM Kit: their controls by id, each one there and in range ("bass" in
         // version 22, "controls" since).
         if (usesControls(sp.engine)) {

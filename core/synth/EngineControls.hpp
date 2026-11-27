@@ -1,18 +1,24 @@
 #pragma once
 // Synth engines whose sound is a table of their own controls, kept by id in projects (as in
-// the OCKM apps they come from): OCKM BSS and OCKM-03 (mono, one per track: BassSynth.hpp)
-// and OCKM FM Kit's drums (DrumSynth.hpp). The screens show the controls in pages of up to four.
+// the OCKM apps they come from): OCKM BSS and OCKM-03 (mono, one per track: BassSynth.hpp),
+// OCKM FM Kit's drums and OCKM GENERATOR's keys (a note a voice, ringing out: HitSynth.hpp).
+// The screens show the controls in pages of up to four.
 
 namespace tracker {
 
 constexpr int BssEngine = 3, AcidEngine = 4, FmKitEngine = 5;
+constexpr int RhodesEngine = 6, OrganEngine = 7, PianoEngine = 8, StabEngine = 9, HardEngine = 10;
 constexpr int EngineControlCount = 15;   // the most any has
 // Mono, one voice a track, sliding from note to note.
 constexpr bool isBassEngine(int engine) { return engine == BssEngine || engine == AcidEngine; }
 // One drum a note, ringing out by itself.
 constexpr bool isDrumEngine(int engine) { return engine == FmKitEngine; }
+// OCKM GENERATOR's keys: a note a voice, each on its own envelope.
+constexpr bool isKeysEngine(int engine) { return engine >= RhodesEngine && engine <= HardEngine; }
+// Each note its own voice, ringing out by itself: the drums and the keys.
+constexpr bool ringsOut(int engine) { return isDrumEngine(engine) || isKeysEngine(engine); }
 // The engines whose sound is their own controls, below (not the Braids, Plaits and Rings knobs).
-constexpr bool usesControls(int engine) { return isBassEngine(engine) || isDrumEngine(engine); }
+constexpr bool usesControls(int engine) { return isBassEngine(engine) || ringsOut(engine); }
 
 // A control: its id (kept in projects, never renamed), its name, its range and default, and
 // a switch's position names ("saw|square"), else "".
@@ -69,19 +75,46 @@ inline constexpr int fmKits[FmKits][FmDrums][5] = {
      {2, 65, 70, 65, 60}, {0, 40, 30, 70, 50}, {2, 35, 30, 70, 50}, {7, 40, 60, 65, 90}}};
 inline constexpr int fmKitFeel[FmKits][3] = {{0, 0, 0}, {25, 30, 10}, {15, 40, 45}, {10, 50, 0}, {20, 30, 80}, {15, 25, 35}, {40, 20, 25}, {15, 35, 30}};
 
+// OCKM GENERATOR's keys (ockm-dsp's instruments/rhodes.h, organ.h, piano.h, stab.h, hard.h,
+// MIT, OCKM): v1's four knobs each, and a level in dB.
+inline constexpr EngineControl rhodesControls[] = {
+    {"tone", "Tone", 0, 100, 50, ""}, {"bark", "Bark", 0, 100, 40, ""}, {"tremolo", "Tremolo", 0, 100, 30, ""},
+    {"length", "Length", 0, 100, 50, ""}, {"level", "Level dB", -24, 12, 0, ""}};
+inline constexpr EngineControl organControls[] = {
+    {"drawbars", "Drawbars", 0, 100, 50, ""}, {"click", "Click", 0, 100, 40, ""}, {"sub", "Sub", 0, 100, 30, ""},
+    {"length", "Length", 0, 100, 40, ""}, {"level", "Level dB", -24, 12, 0, ""}};
+inline constexpr EngineControl pianoControls[] = {
+    {"brightness", "Brightness", 0, 100, 50, ""}, {"octave", "Octave", 0, 100, 30, ""}, {"snap", "Snap", 0, 100, 40, ""},
+    {"length", "Length", 0, 100, 40, ""}, {"level", "Level dB", -24, 12, 0, ""}};
+inline constexpr EngineControl stabControls[] = {
+    {"brightness", "Brightness", 0, 100, 45, ""}, {"detune", "Detune", 0, 100, 50, ""}, {"attack", "Attack", 0, 100, 0, ""},
+    {"length", "Length", 0, 100, 32, ""}, {"level", "Level dB", -24, 12, 0, ""}};
+inline constexpr EngineControl hardControls[] = {
+    {"cutoff", "Cutoff", 0, 100, 45, ""}, {"resonance", "Resonance", 0, 100, 60, ""}, {"drive", "Drive", 0, 100, 60, ""},
+    {"length", "Length", 0, 100, 30, ""}, {"level", "Level dB", -24, 12, 0, ""}};
+inline constexpr EnginePage keysPages[] = {{"MAIN", {0, 1, 2, 3}, 4}, {"MORE", {4, 0, 0, 0}, 1}};
+
 inline constexpr int bssControlCount = int(sizeof bssControls / sizeof bssControls[0]);
 inline constexpr int acidControlCount = int(sizeof acidControls / sizeof acidControls[0]);
 inline constexpr int fmControlCount = int(sizeof fmControls / sizeof fmControls[0]);
 static_assert(bssControlCount <= EngineControlCount && acidControlCount <= EngineControlCount && fmControlCount <= EngineControlCount);
 
-constexpr const EngineControl* engineControls(int engine) { return engine == AcidEngine ? acidControls : engine == FmKitEngine ? fmControls : bssControls; }
-constexpr int engineControlCount(int engine) { return engine == AcidEngine ? acidControlCount : engine == BssEngine ? bssControlCount : engine == FmKitEngine ? fmControlCount : 0; }
-constexpr const EnginePage* enginePages(int engine) { return engine == AcidEngine ? acidPages : engine == FmKitEngine ? fmPages : bssPages; }
-constexpr int enginePageCount(int engine) { return engine == AcidEngine ? 2 : engine == FmKitEngine ? 3 : 4; }
+constexpr int KeysControlCount = 5;
+constexpr const EngineControl* engineControls(int engine) {
+    return engine == AcidEngine ? acidControls : engine == FmKitEngine ? fmControls : engine == RhodesEngine ? rhodesControls
+        : engine == OrganEngine ? organControls : engine == PianoEngine ? pianoControls : engine == StabEngine ? stabControls
+        : engine == HardEngine ? hardControls : bssControls;
+}
+constexpr int engineControlCount(int engine) {
+    return engine == AcidEngine ? acidControlCount : engine == BssEngine ? bssControlCount : engine == FmKitEngine ? fmControlCount
+        : isKeysEngine(engine) ? KeysControlCount : 0;
+}
+constexpr const EnginePage* enginePages(int engine) { return engine == AcidEngine ? acidPages : engine == FmKitEngine ? fmPages : isKeysEngine(engine) ? keysPages : bssPages; }
+constexpr int enginePageCount(int engine) { return engine == AcidEngine || isKeysEngine(engine) ? 2 : engine == FmKitEngine ? 3 : 4; }
 // T and B on a step (or in a table) move these: the basses' cutoff and envelope depth; a
-// drum's Tone and Morph.
+// drum's Tone and Morph; the keys' first two knobs.
 constexpr int engineTimbreControl(int engine) { return engine == AcidEngine ? 1 : engine == FmKitEngine ? 3 : 0; }
-constexpr int engineColourControl(int engine) { return engine == FmKitEngine ? 5 : 3; }
+constexpr int engineColourControl(int engine) { return engine == FmKitEngine ? 5 : isKeysEngine(engine) ? 1 : 3; }
 constexpr int engineFind(int engine, const char* id) {
     for (int i = 0; i < engineControlCount(engine); i++) {
         const char* a = engineControls(engine)[i].id; const char* b = id;
@@ -113,6 +146,18 @@ inline const char* engineHelp(int engine, int k) {
         "Variation - every hit a little different, like a real player.", "Vel > morph - harder hits push Morph up, softer pull it down."};
     if (engine == AcidEngine) return k >= 0 && k < acidControlCount ? acid[k] : "";
     if (engine == FmKitEngine) return k >= 0 && k < fmControlCount ? fm[k] : "";
+    static const char* keys[5][4] = {
+        {"Tone - the FM body's brightness and the tine. T on a step moves it.", "Bark - how hard the body bites when hit hard. B on a step moves it.",
+         "Tremolo - the 4.5 Hz wobble.", "Length - how long a note rings."},
+        {"Drawbars - the octave and twelfth over the note. T on a step moves them.", "Click - the percussive click as a key goes down. B on a step moves it.",
+         "Sub - a sine an octave below.", "Length - how long a note holds before it closes."},
+        {"Brightness - how slowly the upper partials fall away. T on a step moves it.", "Octave - the even partials up, for a hollower piano. B on a step moves it.",
+         "Snap - how quickly the strike settles.", "Length - how long a note rings."},
+        {"Brightness - the filter's opening. T on a step moves it.", "Detune - the four saws pulled apart. B on a step moves it.",
+         "Attack - from a stab (0) to a slow pad.", "Length - how long a note rings."},
+        {"Cutoff - the ladder filter's opening. T on a step moves it.", "Resonance - the filter's peak. B on a step moves it.",
+         "Drive - how hard it's pushed.", "Length - how long a note rings."}};
+    if (isKeysEngine(engine)) return k == 4 ? "Level - its loudness, in dB." : k >= 0 && k < 4 ? keys[engine - RhodesEngine][k] : "";
     return k >= 0 && k < bssControlCount ? bss[k] : "";
 }
 // The control at position k when the pages are read in order (every control is on one page).

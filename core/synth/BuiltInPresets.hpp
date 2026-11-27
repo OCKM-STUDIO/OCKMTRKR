@@ -50,6 +50,10 @@ constexpr SynthPatch fm(int k, int d) {
     p.controls[7] = fmKitFeel[k][0]; p.controls[8] = fmKitFeel[k][1]; p.controls[6] = fmKitFeel[k][2];
     return p;
 }
+// Keys: the engine's four knobs and level.
+constexpr SynthPatch keys(int engine, int a, int b, int c, int d, int level) {
+    SynthPatch p = bass(engine, {}); p.controls[0] = a; p.controls[1] = b; p.controls[2] = c; p.controls[3] = d; p.controls[4] = level; return p;
+}
 } // namespace preset_detail
 
 // Envelope values: 0 = 2 ms, 30 = 21 ms, 50 = 0.1 s, 70 = 0.48 s, 80 = 1 s, 90 = 2.3 s, 100 = 5 s.
@@ -281,17 +285,51 @@ inline constexpr BuiltInPreset fmPresets[] = {
     {"Acid Partner Perc", PresetDrums, 60, preset_detail::fm(7, 7)},
 };
 
+// The keys: OCKM GENERATOR v1's sounds (ockm-dsp's instruments), their level matches rounded to
+// the dB, heard on C-4.
+inline constexpr BuiltInPreset rhodesPresets[] = {
+    {"Deep Rhodes",     PresetKeys, 60, preset_detail::keys(RhodesEngine, 50, 40, 30, 50, 0)},
+    {"Barking Rhodes",  PresetKeys, 60, preset_detail::keys(RhodesEngine, 60, 80, 10, 45, -2)},
+    {"Trem Rhodes",     PresetKeys, 60, preset_detail::keys(RhodesEngine, 40, 20, 70, 70, -2)},
+};
+inline constexpr BuiltInPreset organPresets[] = {
+    {"House Organ",     PresetKeys, 60, preset_detail::keys(OrganEngine, 50, 40, 30, 40, 0)},
+    {"Full Organ",      PresetKeys, 60, preset_detail::keys(OrganEngine, 80, 20, 60, 50, -3)},
+    {"Click Organ",     PresetKeys, 60, preset_detail::keys(OrganEngine, 30, 80, 10, 25, 1)},
+};
+inline constexpr BuiltInPreset pianoPresets[] = {
+    {"House Piano",     PresetKeys, 60, preset_detail::keys(PianoEngine, 50, 30, 40, 40, 0)},
+    {"Soft Piano",      PresetKeys, 60, preset_detail::keys(PianoEngine, 30, 20, 20, 60, 0)},
+    {"Bright Piano",    PresetKeys, 60, preset_detail::keys(PianoEngine, 75, 60, 60, 35, -2)},
+};
+inline constexpr BuiltInPreset stabPresets[] = {
+    {"Dub Stab",        PresetPluck, 60, preset_detail::keys(StabEngine, 45, 50, 0, 32, 0)},
+    {"Dark Stab",       PresetPluck, 60, preset_detail::keys(StabEngine, 25, 40, 0, 22, 2)},
+    {"Slow Pad",        PresetPad,   60, preset_detail::keys(StabEngine, 40, 60, 70, 80, -5)},
+    {"Bright Stab",     PresetPluck, 60, preset_detail::keys(StabEngine, 75, 30, 5, 35, -2)},
+};
+inline constexpr BuiltInPreset hardPresets[] = {
+    {"Hard Stab",       PresetPluck, 60, preset_detail::keys(HardEngine, 45, 60, 60, 30, 0)},
+    {"Screamer",        PresetPluck, 60, preset_detail::keys(HardEngine, 70, 50, 80, 25, 2)},
+    {"Rounded Stab",    PresetPluck, 60, preset_detail::keys(HardEngine, 30, 30, 30, 35, -2)},
+};
+
 inline constexpr int plaitsPresetCount = int(sizeof plaitsPresets / sizeof plaitsPresets[0]);
 inline constexpr int braidsPresetCount = int(sizeof braidsPresets / sizeof braidsPresets[0]);
 inline constexpr int ringsPresetCount = int(sizeof ringsPresets / sizeof ringsPresets[0]);
 inline constexpr int bssPresetCount = int(sizeof bssPresets / sizeof bssPresets[0]);
 inline constexpr int acidPresetCount = int(sizeof acidPresets / sizeof acidPresets[0]);
 inline constexpr int fmPresetCount = int(sizeof fmPresets / sizeof fmPresets[0]);
+template <class T, int N> constexpr int countOf(const T (&)[N]) { return N; }
 inline const BuiltInPreset* builtInPresets(int engine) {
-    return engine == PlaitsEngine ? plaitsPresets : engine == RingsEngine ? ringsPresets : engine == BssEngine ? bssPresets : engine == AcidEngine ? acidPresets : engine == FmKitEngine ? fmPresets : braidsPresets;
+    return engine == PlaitsEngine ? plaitsPresets : engine == RingsEngine ? ringsPresets : engine == BssEngine ? bssPresets : engine == AcidEngine ? acidPresets : engine == FmKitEngine ? fmPresets
+        : engine == RhodesEngine ? rhodesPresets : engine == OrganEngine ? organPresets : engine == PianoEngine ? pianoPresets
+        : engine == StabEngine ? stabPresets : engine == HardEngine ? hardPresets : braidsPresets;
 }
 inline int builtInPresetCount(int engine) {
-    return engine == PlaitsEngine ? plaitsPresetCount : engine == RingsEngine ? ringsPresetCount : engine == BssEngine ? bssPresetCount : engine == AcidEngine ? acidPresetCount : engine == FmKitEngine ? fmPresetCount : braidsPresetCount;
+    return engine == PlaitsEngine ? plaitsPresetCount : engine == RingsEngine ? ringsPresetCount : engine == BssEngine ? bssPresetCount : engine == AcidEngine ? acidPresetCount : engine == FmKitEngine ? fmPresetCount
+        : engine == RhodesEngine ? countOf(rhodesPresets) : engine == OrganEngine ? countOf(organPresets) : engine == PianoEngine ? countOf(pianoPresets)
+        : engine == StabEngine ? countOf(stabPresets) : engine == HardEngine ? countOf(hardPresets) : braidsPresetCount;
 }
 
 // Whether a patch is exactly a preset's sound (to show "edited" once it isn't).

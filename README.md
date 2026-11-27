@@ -69,9 +69,19 @@ On the handheld they're **Bass… → BSS…** and **Bass… → 03…** in an i
 - Nine controls in three pages: MAIN (drum, tune, decay, tone), MORE (morph, drive, level) and FEEL (variation, vel > morph). Choosing another drum starts it from the Init kit's settings for that drum, as on the plugin.
 - **T** moves Tone and **B** moves Morph on the hit's step (a drum takes them as it starts).
 
-On the handheld, an instrument's menu is grouped so it stays short: **Sample…**, **Synth…** (Plaits, Braids, Rings), **Bass…** (BSS, 03) and **Drums…** (FM Kit). A family with one engine goes straight to its presets; **B** goes back up. In the instrument list FM Kit is marked **F**. On the Mac it's the **FM Kit page (⌘9)** in the Synth window; ⇧⌘9 uses it in the current slot. An FM Kit hit is costed at 1.5% of the handheld's processor until it's measured there with `voice_bench --drums` (about 0.13% a hit on an M-series Mac).
+On the handheld, an instrument's menu is grouped so it stays short: **Sample…**, **Synth…** (Plaits, Braids, Rings), **Bass…** (BSS, 03) and **Drums…** (FM Kit) and **Keys…** (Rhodes, organ, piano, stab, hard stab). A family with one engine goes straight to its presets; **B** goes back up. In the instrument list FM Kit is marked **F**. On the Mac it's the **FM Kit page (⌘9)** in the Synth window; ⇧⌘9 uses it in the current slot. An FM Kit hit is costed at 1.5% of the handheld's processor until it's measured there with `voice_bench --drums` (about 0.13% a hit on an M-series Mac).
 
-The built-in presets (Plaits, Braids, Rings, BSS, 03 and FM Kit) are listed in each page's Presets menu under your own saved ones.
+## Keys: Rhodes, organ, piano, stab and hard stab
+
+Five keys from OCKM GENERATOR, from ockm-dsp, the same sound: **Rhodes** (FM body, tine, bark, tremolo), **Organ** (sine drawbars, a click, a sub), **Piano** (the house piano), **Stab** (four detuned saws, from a dub stab to a slow pad) and **Hard stab** (wide saws through a driven ladder filter). Each has v1's four knobs (MAIN) and a level in dB (MORE), and v1's three or four sounds as presets.
+
+- Every note is a voice of its own and rings out on its own envelope (its Length); letting go doesn't stop it. A new note in the same column cuts the one before with a short fade, and an OFF cuts it within 35 ms.
+- A chord goes across a track's note columns, a note in each, or with **Q**.
+- **T** and **B** move the first two knobs (Rhodes: tone and bark; organ: drawbars and click; piano: brightness and octave; stab: brightness and detune; hard stab: cutoff and resonance), and follow a table as the note plays.
+
+On the handheld they're under **Keys…** in an instrument's menu, marked **K** in the instrument list. On the Mac each has a page in the Synth window's page menu. Their costs on the handheld are guesses until measured with `voice_bench --keys`; the hard stab is the dearest by far (about six times a Rhodes note on the Mac).
+
+The built-in presets (Plaits, Braids, Rings, BSS, 03, FM Kit and the keys) are listed in each page's Presets menu under your own saved ones.
 
 **Shift-Command-P** in the synth window opens **Save preset…**. Give the sound a name and press Return to save its model, Timbre, Colour, Attack, Decay, Sustain and Release. **Command-3** focuses the Presets menu; choose a name to recall it into the current synth slot (or an empty slot). Presets are available across projects and launches, and are also listed in Favourites. Filters, delay and track mix remain separate.
 
