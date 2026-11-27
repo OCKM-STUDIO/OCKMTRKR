@@ -2380,8 +2380,8 @@ public:
             if (b == A) aOnList = screen == ScrProject && !onStrip && projLevel == 0 && !menuOpen && !helpOpen && !in.held(B) && !in.held(Y);
             if (b == A) { aUsed = false; aOpensPresets = onPresetRow(); aInSampleEditor = screen == ScrSound && !presetOpen && !menuOpen && !helpOpen && !spec().isSynth() && !in.held(B) && !in.held(Y); }
             else if (in.held(A)) aUsed = true;
-            // A then B clears too, as B then A does (on Pattern, and resets in the Synth editor).
-            if (b == B && in.held(A) && !menuOpen && !helpOpen && (screen == ScrPattern || (screen == ScrSound && !presetOpen))) {
+            // A then B clears too, as B then A does (on Pattern, resets in the Synth editor, stops a track on JAM).
+            if (b == B && in.held(A) && !menuOpen && !helpOpen && (screen == ScrPattern || (screen == ScrSound && !presetOpen) || (screen == ScrJam && !in.held(L2)))) {
                 bUsed = true;
                 screenButton(A, in);
                 continue;

@@ -290,6 +290,9 @@ void jamTick(){
     for(int t=0;t<Tracks;t++){jamClip[size_t(t)].store(clipPattern[size_t(t)],std::memory_order_relaxed);jamCued[size_t(t)].store(clipCued[size_t(t)],std::memory_order_relaxed);jamPosition[size_t(t)].store(clipCursor[size_t(t)],std::memory_order_relaxed);}
     jamClock.store(jamStep,std::memory_order_relaxed);
     jamStep++;
+    // Every track stopped and nothing waiting: the jam is over and the transport stops.
+    bool any=false;for(int t=0;t<Tracks;t++)if(clipPattern[size_t(t)]>=0||clipCued[size_t(t)]!=-2)any=true;
+    if(!any){jamming=false;playing=false;}
 }
 void startPlayback(int start){for(auto& v:voices)if(v.sequence)v.active=false;playing=true;cursor=std::clamp(start,0,patternLengths[activePattern]-1);swingOdd=cursor%2;untilRow=0;advancePattern=false;playingPattern=activePattern;songPosition=songMode?orderPosition:-1;}
 public:
@@ -330,7 +333,7 @@ public:
         float p=0;std::array<float,Tracks> meterPeaks{};
         for(unsigned i=0;i<frames;i++) {
             if(playing&&untilRow<=0) {
-                if(jamming){jamTick();jamActive.store(true,std::memory_order_relaxed);}
+                if(jamming){jamTick();jamActive.store(jamming,std::memory_order_relaxed);}
                 else{
                 jamActive.store(false,std::memory_order_relaxed);
                 if(advancePattern){if(cuedPattern>=0){songMode=false;activePattern=cuedPattern;cuedPattern=-1;}else if(songMode){orderPosition=(orderPosition+1)%songLength;activePattern=song[orderPosition];}advancePattern=false;}

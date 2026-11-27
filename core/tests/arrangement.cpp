@@ -42,6 +42,8 @@ int main(){
         // A stop on the beat (4 steps): waits, then lets the track's note go.
         tick(1);j.push({Command::JamLaunch,0,-1,4});tick(1);assert(j.jamClip[0]==1&&j.notesOn(0)==1);   // step 31: not yet
         tick(2);assert(j.jamClip[0]==-1&&j.notesOn(0)==0);   // step 32: stopped
+        // Stopping every track ends the jam and stops the transport.
+        j.push({Command::JamLaunch,-1,-1,0});tick(1);assert(!j.playing&&!j.jamActive);
         // A whole row (every track) at once, on the next bar.
         j.push({Command::JamLaunch,-1,4,16});tick(16);for(int t=0;t<Tracks;t++)assert(j.jamClip[size_t(t)]==4);
         // The song takes over from a jam; Stop ends it.
