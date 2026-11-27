@@ -248,7 +248,7 @@ The handheld's **MIXER** has the shared effects as two return strips between the
 
 - **A** launches the clip under the cursor, on the next boundary of **LAUNCH ON** (L1/R1: NOW, 1 BEAT, 1 BAR, 2, 4 or 8 BARS). NOW joins at the step the clip would be on had it been playing all along, so it stays in time. **X** launches it now whatever the setting.
 - **B+A** (or A then B) stops the track, on the same boundary (its number blinks red until then). When the last track stops, the jam ends and the transport stops.
-- **START** launches a whole row, every track from that pattern; **B+START** stops everything.
+- **START** launches a whole row, every track from that pattern; **B+START** stops everything. On any other screen, START stops a jam that's playing.
 - **Y** captures what's playing as a new pattern (named JAM nn): each track from its clip, shorter clips repeated to the longest one's length, stopped tracks empty.
 - From the song or a playing pattern, the first launch starts the jam with every track carrying on where it was. Starting the song (or a pattern from the Pattern screen) takes over from the jam again.
 

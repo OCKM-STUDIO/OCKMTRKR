@@ -532,6 +532,8 @@ public:
         if (song) { engine->push({Command::PlaySong, 0, 0}); follow = true; say("Song"); return; }
         if (now) { engine->push({Command::Play, row, pat}); follow = false; return; }
         if (!engine->playing) { engine->push({Command::Play, 0, pat}); follow = true; return; }
+        // A jam has no cueing (each track plays its own clip): START stops it, from any screen but JAM.
+        if (engine->jamActive) { engine->push({Command::Stop}); say("Jam stopped"); return; }
         int playing = engine->playingPattern, cued = engine->cuedPattern;
         if (playing == pat) {
             if (cued >= 0) { engine->push({Command::Cue, 0, -1}); say("Cue cancelled; pattern " + two(pat + 1) + " keeps playing"); }
