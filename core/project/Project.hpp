@@ -284,23 +284,48 @@ inline bool readProjectFile(const std::string& path, Project& out, std::string& 
 
 // Finds a project's samples on this machine. Projects store the Mac's absolute
 // paths, so a sample is found at that path if it exists, otherwise by its file
-// name anywhere under the search folders (the project's own folder first).
+// name: first directly in each search folder (the project's own folder first),
+// then anywhere under them. That search stops at the first match and carries on
+// from there for the next sample, so a big samples folder (tens of thousands of
+// files on an SD card) is read only as far as it needs to be.
 class SampleFinder {
     std::vector<std::filesystem::path> folders;
-    std::map<std::string, std::filesystem::path> byName;
-    bool indexed = false;
-    void index() {
-        indexed = true;
+    std::map<std::string, std::filesystem::path> byName;   // every file seen so far
+    size_t folderAt = 0;                                    // the search: which folder, and where in it
+    bool walking = false;
+    std::filesystem::recursive_directory_iterator walk;
+    std::string seen(const std::string& a, const std::string& b) const {
+        auto it = byName.find(a);
+        if (it == byName.end()) it = byName.find(b);
+        return it == byName.end() ? std::string() : it->second.string();
+    }
+    // Reads on through the folders until a file called `a` or `b` turns up.
+    bool searchFor(const std::string& a, const std::string& b) {
         namespace fs = std::filesystem;
-        for (const auto& folder : folders) {
-            std::error_code ec;
-            for (fs::recursive_directory_iterator it(folder, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
-                if (it->is_regular_file(ec)) byName.emplace(it->path().filename().string(), it->path());
+        std::error_code ec;
+        while (folderAt < folders.size()) {
+            if (!walking) {
+                walk = fs::recursive_directory_iterator(folders[folderAt], fs::directory_options::skip_permission_denied, ec);
+                walking = !ec;
+                if (!walking) { folderAt++; ec.clear(); continue; }
             }
+            if (walk == fs::recursive_directory_iterator()) { walking = false; folderAt++; continue; }
+            const fs::path path = walk->path();
+            const bool file = walk->is_regular_file(ec);
+            walk.increment(ec);
+            if (ec) { walking = false; folderAt++; ec.clear(); }
+            if (!file) continue;
+            const std::string name = path.filename().string();
+            byName.emplace(name, path);
+            if (name == a || name == b) return true;
         }
+        return false;
     }
 public:
-    void addFolder(const std::string& folder) { if (!folder.empty()) folders.emplace_back(folder); indexed = false; byName.clear(); }
+    void addFolder(const std::string& folder) {
+        if (!folder.empty()) folders.emplace_back(folder);
+        byName.clear(); folderAt = 0; walking = false;
+    }
     std::string find(const std::string& macPath) {
         namespace fs = std::filesystem;
         std::error_code ec;
@@ -309,12 +334,14 @@ public:
         if (!macPath.empty() && macPath[0] != '/')
             for (const auto& folder : folders) if (fs::is_regular_file(folder / macPath, ec)) return (folder / macPath).string();
         // The Mac saves POSIX paths, so the file name is the text after the last '/'.
-        std::string name = macPath.substr(macPath.find_last_of('/') + 1);
-        if (!indexed) index();
-        auto it = byName.find(name);
         // A sample converted to WAV for this device keeps its name with a .wav ending.
-        if (it == byName.end()) it = byName.find(fs::path(name).stem().string() + ".wav");
-        return it == byName.end() ? std::string() : it->second.string();
+        const std::string name = macPath.substr(macPath.find_last_of('/') + 1), wav = fs::path(name).stem().string() + ".wav";
+        if (name.empty()) return {};
+        for (const auto& folder : folders)
+            for (const auto& n : {name, wav}) if (fs::is_regular_file(folder / n, ec)) return (folder / n).string();
+        std::string found = seen(name, wav);
+        if (found.empty() && searchFor(name, wav)) found = seen(name, wav);
+        return found;
     }
 };
 

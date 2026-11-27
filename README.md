@@ -244,6 +244,10 @@ The handheld's **MIXER** has the shared effects as two return strips between the
 
 **MENU → Colours** changes the colour scheme with ◀▶, straight away, for every project: AMBER (the original), ICE, MOSS, ROSE, PAPER (light), CONTRAST (black, white and yellow), SUNSET, OCEAN, ACID, POCKET, COBALT, MONO, LAVA, SAKURA (light), TEAL NIGHT and NEON. It's an app setting, kept in `settings.txt` beside the app (one `key=value` a line, such as `colours=OCEAN`), so copying a new build over leaves it alone. The Mac follows the system's dark appearance.
 
+### Starting up on the handheld
+
+TRKR shows its loading screen straight away and loads the project behind it. The step row fills as loading gets through each stage. The line underneath is workshop nonsense. Any button skips the last moment of it. A project's samples are looked for at the path saved in the project, then beside the project, and only then in the samples folder, where the search stops as soon as the file turns up. Each stage's time goes to `ockmtrkr/log.txt`, in lines starting `Start-up:`.
+
 ### Saving on the handheld
 
 The menu (**MENU** button) has **Save**, **Open**, **Rename**, **Export with samples** and **New project**. Projects live in the `projects` folder next to the app. **Save** gives a new project an automatic name (Song 001, Song 002…); **Rename** opens a keyboard to name it (A types, B deletes, Y switches capitals, X adds a word, L1/R1 move the cursor, START is done, SELECT cancels) and renames its file. A `*` after the name means unsaved changes. The project is also kept every few seconds in `projects/.recovery.trkr`, so after a flat battery or a quit the handheld carries on where you left off. **Open** lists saved projects, newest first, and saves the current one first if it has changes; so does **New project**.

@@ -165,6 +165,25 @@ int main() {
         assert(missing.size() == 1 && missing[0].find("missing.wav") != std::string::npos && samples[9].empty());
         printf("PASS: finds samples by file name, fits edits, reports missing files\n");
     }
+    // A sample beside the project is found without searching; the search stops at a match and
+    // carries on from there; a second folder is searched after the first.
+    {
+        namespace fs = std::filesystem;
+        const fs::path top = dir / "finder";
+        fs::create_directories(top / "deep" / "er");
+        fs::create_directories(top / "other");
+        for (const char* f : {"near.wav", "deep/near.wav", "deep/a.wav", "deep/er/b.wav", "other/c.wav"}) std::ofstream((top / f).string()) << "x";
+        SampleFinder finder;
+        finder.addFolder((top / "deep").string());
+        finder.addFolder((top / "other").string());
+        assert(finder.find("/Mac/near.wav") == (top / "deep" / "near.wav").string());
+        assert(finder.find("/Mac/b.wav") == (top / "deep" / "er" / "b.wav").string());
+        assert(finder.find("/Mac/c.wav") == (top / "other" / "c.wav").string());
+        assert(finder.find("/Mac/a.wav") == (top / "deep" / "a.wav").string());
+        assert(finder.find("/Mac/gone.wav").empty() && finder.find("/Mac/gone.wav").empty());
+        assert(finder.find("/Mac/b.aif") == (top / "deep" / "er" / "b.wav").string());
+        printf("PASS: finds samples beside the project first, and searches only as far as it needs\n");
+    }
 
     // The fixture plays: demo sounds, slices and all three synths, through the song order.
     {

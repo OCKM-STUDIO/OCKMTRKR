@@ -13,6 +13,7 @@
 #include <sys/stat.h>
 #include <atomic>
 #include <cmath>
+#include <chrono>
 #include <csignal>
 #include <cstring>
 #include <condition_variable>
@@ -160,6 +161,19 @@ void audioCallback(void* user, Uint8* stream, int bytes) {
 }
 
 struct Hint { const char* key; const char* text; };
+
+// The app's settings sit beside it, one folder up from the projects.
+inline std::string settingsPathFor(const std::string& projectsDir) {
+    return projectsDir.empty() ? std::string() : (fs::path(projectsDir).parent_path() / "settings.txt").string();
+}
+// The colour scheme in the settings file (0, AMBER, if there's none).
+inline int readSchemeSetting(const std::string& file) {
+    std::ifstream in(file);
+    for (std::string line; std::getline(in, line);)
+        if (line.rfind("colours=", 0) == 0)
+            for (int i = 0; i < SchemeCount; i++) if (line.substr(8) == Schemes[i].name) return i;
+    return 0;
+}
 
 class App {
 public:
@@ -2515,7 +2529,7 @@ public:
     // App settings, for every project: settings.txt beside the app (the projects folder's
     // parent), so an update that copies the app over leaves it alone. One "key=value" a line.
     int scheme = 0;
-    std::string settingsPath() const { return projectsDir.empty() ? std::string() : (fs::path(projectsDir).parent_path() / "settings.txt").string(); }
+    std::string settingsPath() const { return settingsPathFor(projectsDir); }
     void loadSettings() {
         std::ifstream in(settingsPath());
         for (std::string line; std::getline(in, line);) {
@@ -3515,13 +3529,59 @@ std::string findProject(const std::string& arg) {
 
 } // namespace
 
+// The loading screen: the name in big dot-matrix letters that light up one by one, a
+// sixteen-step row whose lit steps are the real progress and whose playhead runs over them,
+// and a line of workshop nonsense that changes every so often.
+struct Splash {
+    static constexpr const char* Lines[] = {
+        "Cranking up the gaskets", "Dusting off the samples", "Warming the valves", "Untangling the patch cables",
+        "Tightening the hi-hats", "Oiling the swing", "Counting to sixteen", "Topping up the reverb tank",
+        "Herding the semitones", "Polishing the kick drum", "Tuning the oscillators by ear", "Waking the sequencer",
+        "Defrosting the filters", "Calibrating the wobble", "Bribing the metronome", "Sweeping up stray zeros",
+        "Re-tensioning the snare", "Charging the capacitors", "Greasing the faders", "Finding the one",
+        "Rewinding the tape", "Asking the 303 nicely", "Folding the wavetables", "Feeding the delay line",
+    };
+    static constexpr int LineCount = int(sizeof(Lines) / sizeof(Lines[0]));
+    static constexpr const char* Stages[] = {"Opening the project", "Finding the samples", "Building the engine", "Tidying up", "Ready"};
+    int first = int(std::time(nullptr) % LineCount);
+    void draw(Draw& d, int ms, int stage, const std::string& name) {
+        using namespace ockm_font;
+        // OCKM TRKR, six screen pixels to a dot; each dot fades in as a sweep passes.
+        const std::string logo = "OCKM TRKR";
+        const int dot = 6, pitch = (GlyphW + 1) * dot, w = int(logo.size()) * pitch - dot, x0 = (ScreenW - w) / 2, y0 = 120;
+        unsigned char bits[GlyphW * GlyphH];
+        for (size_t i = 0; i < logo.size(); i++) {
+            glyphBits(static_cast<unsigned char>(logo[i]), bits);
+            for (int y = 0; y < GlyphH; y++)
+                for (int x = 0; x < GlyphW; x++) {
+                    const int gx = int(i) * pitch + x * dot;
+                    const bool lit = bits[y * GlyphW + x] && ms > gx * 600 / w;   // across in 0.6 s
+                    if (bits[y * GlyphW + x]) d.fill(x0 + gx, y0 + y * dot, dot - 1, dot - 1, lit ? (logo[i] == ' ' ? pal::bg : pal::amber) : pal::line);
+                }
+        }
+        // Sixteen steps: lit as far as loading has got; the playhead runs at 120 BPM.
+        const int steps = 16, box = 26, gap = 6, sx = (ScreenW - (steps * box + (steps - 1) * gap)) / 2, sy = 250;
+        const int done = stage * steps / 4, head = (ms / 125) % steps;
+        for (int i = 0; i < steps; i++) {
+            ui::Colour c = i < done ? (i % 4 == 0 ? pal::gold : pal::amber) : (i % 4 == 0 ? pal::key : pal::line);
+            if (i == head) c = pal::green;
+            d.fill(sx + i * (box + gap), sy, box, box, c);
+        }
+        // The nonsense, a new line every 0.9 s, its dots ticking.
+        const std::string line = std::string(Lines[(first + ms / 900) % LineCount]) + std::string(size_t(ms / 300 % 4), '.');
+        d.textAt((ScreenW - int(line.size()) * CellW) / 2 - (ms / 300 % 4) * CellW / 2, 310, line, pal::text);
+        const std::string what = stage >= 4 && !name.empty() ? "Opening " + name : Stages[std::clamp(stage, 0, 4)];
+        d.textAt((ScreenW - int(what.size()) * CellW) / 2, 340, what, pal::dim);
+    }
+};
+
 int main(int argc, char** argv) {
     std::string arg, budgetName;
     std::vector<std::string> sampleFolders;
     bool nintendo = true;
     int zoom = 1;
     std::string shot, script, colours;
-    int waitMs = 0;
+    int waitMs = 0, splashMs = -1;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         auto next = [&]() -> std::string { return i + 1 < argc ? argv[++i] : std::string(); };
@@ -3532,62 +3592,152 @@ int main(int argc, char** argv) {
         else if (a == "--shot") shot = next();          // save the screen to a BMP after --press, then quit
         else if (a == "--press") script = next();       // comma list of presses, e.g. "Right,A,A+Right,SELECT+Right"
         else if (a == "--colours") colours = next();     // a colour scheme by name (AMBER, ICE...), without saving it
+        else if (a == "--splash") splashMs = std::atoi(next().c_str());   // with --shot: the loading screen as it looks that many ms in
         else if (a == "--wait") waitMs = std::atoi(next().c_str());   // with --shot: milliseconds to wait after the presses
         else if (!a.empty() && a[0] != '-') arg = a;
         else { fprintf(stderr, "usage: %s [--budget rg40xxv] [--layout nintendo|xbox] [--zoom N] [--samples DIR] [project.trkr | folder]\n", argv[0]); return 2; }
     }
     setvbuf(stdout, nullptr, _IOLBF, 0);
 
-    Project project = newProject();
-    std::string name = "New project", path = findProject(arg), error;
+    // Start-up times go to the log, to keep an eye on how long it takes.
+    const auto started = std::chrono::steady_clock::now();
+    auto sinceStart = [started] { return int(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count()); };
+    std::mutex logLock;
+    auto mark = [&](const char* stage) { std::lock_guard<std::mutex> hold(logLock); printf("Start-up: %-16s at %5d ms\n", stage, sinceStart()); };
+
+    const std::string firstPath = findProject(arg);
     // Given a folder (the launcher's projects folder), TRKR saves there and keeps a recovery
     // file, reopened at launch so you carry on where you left off. Screenshot runs never write.
     std::error_code dirError;
     const bool folderGiven = !arg.empty() && fs::is_directory(arg, dirError);
-    const std::string projectsDir = folderGiven ? fs::absolute(arg, dirError).lexically_normal().string() : (path.empty() ? std::string() : fs::absolute(fs::path(path).parent_path(), dirError).lexically_normal().string());
+    const std::string projectsDir = folderGiven ? fs::absolute(arg, dirError).lexically_normal().string() : (firstPath.empty() ? std::string() : fs::absolute(fs::path(firstPath).parent_path(), dirError).lexically_normal().string());
     const bool keepRecovery = folderGiven;
-    bool recovered = false;
-    if (keepRecovery) {
-        const fs::path recovery = fs::path(projectsDir) / ".recovery.trkr";
-        Project loaded;
-        if (fs::exists(recovery, dirError) && readProjectFile(recovery.string(), loaded, error)) {
-            project = std::move(loaded); recovered = true;
-            std::ifstream session((fs::path(projectsDir) / ".session").string());
-            std::string savedPath, savedName;
-            std::getline(session, savedPath); std::getline(session, savedName);
-            path = savedPath; name = savedName.empty() ? "New project" : savedName;
-            printf("Carrying on from the last session (%s)\n", name.c_str());
-        }
-    }
-    if (!recovered && !path.empty()) {
-        Project loaded;
-        if (readProjectFile(path, loaded, error)) { project = std::move(loaded); name = fs::path(path).stem().string(); printf("Project: %s\n", path.c_str()); }
-        else { printf("Could not open %s: %s. Starting a new project.\n", path.c_str(), error.c_str()); path.clear(); }
-    }
-    SampleFinder finder;
-    if (!path.empty()) finder.addFolder(fs::path(path).parent_path().string());
-    for (const auto& f : sampleFolders) finder.addFolder(f);
-    std::array<Sample, Instruments> samples;
-    std::vector<std::string> missing;
-    if (!loadProjectSamples(project, finder, samples, missing, error)) { printf("%s Starting a new project.\n", error.c_str()); project = newProject(); name = "New project"; missing.clear(); loadProjectSamples(project, finder, samples, missing, error); }
-    for (const auto& m : missing) printf("Missing sample, left silent. %s\n", m.c_str());
+    // The colours, now, so the loading screen wears them too.
+    const std::string settingsFile = folderGiven || shot.empty() ? settingsPathFor(projectsDir) : std::string();
+    useScheme(readSchemeSetting(settingsFile));
+    for (int i = 0; i < SchemeCount; i++) if (colours == Schemes[i].name) useScheme(i);
 
-    auto engine = std::make_unique<Engine>();
-    if (budgetName == "rg40xxv") { engine->budget = rg40xxvBudget(); setRingsModalModes(rg40xxvRingsModes); }
-    applyProject(*engine, project, std::move(samples));
-    App app(std::move(project), name, std::move(engine));
+    // The screen comes first, so there's something to look at while the project loads.
+    std::signal(SIGINT, onSignal);
+    std::signal(SIGTERM, onSignal);
+    SDL_SetHint("SDL_THREAD_FORCE_REALTIME_TIME_CRITICAL", "1");
+    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
+    if (SDL_Init(SDL_INIT_AUDIO | SDL_INIT_VIDEO | SDL_INIT_JOYSTICK | SDL_INIT_GAMECONTROLLER) != 0) { printf("SDL could not start: %s\n", SDL_GetError()); return 1; }
+    SDL_Window* win = SDL_CreateWindow("OCKM TRKR", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, ScreenW * zoom, ScreenH * zoom, SDL_WINDOW_SHOWN);
+    SDL_Renderer* renderer = win ? SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC) : nullptr;
+    if (!renderer) { printf("No screen: %s\n", SDL_GetError()); SDL_Quit(); return 1; }
+    SDL_RenderSetLogicalSize(renderer, ScreenW, ScreenH);
+    Draw draw(renderer);
+    std::vector<SDL_GameController*> pads;
+    for (int i = 0; i < SDL_NumJoysticks(); i++)
+        if (SDL_IsGameController(i)) if (auto* c = SDL_GameControllerOpen(i)) { pads.push_back(c); printf("Controller: %s\n", SDL_GameControllerName(c)); }
+    Splash splash;
+    if (splashMs >= 0 && !shot.empty()) {
+        splash.first = 0;
+        draw.clear(pal::bg);
+        splash.draw(draw, splashMs, 2, "");
+        SDL_Surface* sf = SDL_CreateRGBSurfaceWithFormat(0, ScreenW * zoom, ScreenH * zoom, 24, SDL_PIXELFORMAT_RGB24);
+        SDL_RenderReadPixels(renderer, nullptr, SDL_PIXELFORMAT_RGB24, sf->pixels, sf->pitch);
+        SDL_SaveBMP(sf, shot.c_str());
+        SDL_FreeSurface(sf);
+        SDL_Quit();
+        return 0;
+    }
+    draw.clear(pal::bg);
+    splash.draw(draw, 0, 0, "");
+    draw.present();
+    mark("screen open");
+
+    // The project, its samples and the engine load on another thread while the screen animates.
+    struct Loaded {
+        Project project = newProject();
+        std::string name = "New project", path, error, savedText, autosavedText;
+        bool recovered = false;
+        std::vector<std::string> missing;
+        std::unique_ptr<Engine> engine;
+    } L;
+    L.path = firstPath;
+    std::atomic<int> loadStage{0};
+    std::atomic<bool> loaded{false};
+    std::thread loader([&] {
+        if (keepRecovery) {
+            const fs::path recovery = fs::path(projectsDir) / ".recovery.trkr";
+            Project kept;
+            std::error_code ec;
+            if (fs::exists(recovery, ec) && readProjectFile(recovery.string(), kept, L.error)) {
+                L.project = std::move(kept); L.recovered = true;
+                std::ifstream session((fs::path(projectsDir) / ".session").string());
+                std::string savedPath, savedName;
+                std::getline(session, savedPath); std::getline(session, savedName);
+                L.path = savedPath; L.name = savedName.empty() ? "New project" : savedName;
+                printf("Carrying on from the last session (%s)\n", L.name.c_str());
+            }
+        }
+        if (!L.recovered && !L.path.empty()) {
+            Project read;
+            if (readProjectFile(L.path, read, L.error)) { L.project = std::move(read); L.name = fs::path(L.path).stem().string(); printf("Project: %s\n", L.path.c_str()); }
+            else { printf("Could not open %s: %s. Starting a new project.\n", L.path.c_str(), L.error.c_str()); L.path.clear(); }
+        }
+        mark("project read");
+        loadStage = 1;
+        SampleFinder finder;
+        if (!L.path.empty()) finder.addFolder(fs::path(L.path).parent_path().string());
+        for (const auto& f : sampleFolders) finder.addFolder(f);
+        std::array<Sample, Instruments> samples;
+        if (!loadProjectSamples(L.project, finder, samples, L.missing, L.error)) {
+            printf("%s Starting a new project.\n", L.error.c_str());
+            L.project = newProject(); L.name = "New project"; L.missing.clear();
+            loadProjectSamples(L.project, finder, samples, L.missing, L.error);
+        }
+        for (const auto& m : L.missing) printf("Missing sample, left silent. %s\n", m.c_str());
+        mark("samples loaded");
+        loadStage = 2;
+        L.engine = std::make_unique<Engine>();
+        if (budgetName == "rg40xxv") { L.engine->budget = rg40xxvBudget(); setRingsModalModes(rg40xxvRingsModes); }
+        applyProject(*L.engine, L.project, std::move(samples));
+        mark("engine ready");
+        loadStage = 3;
+        // What's saved: the project's file as it is on disk (so a recovered session shows *).
+        Project onDisk; std::string why;
+        L.savedText = !L.path.empty() && readProjectFile(L.path, onDisk, why) ? writeProject(onDisk) : writeProject(newProject());
+        L.autosavedText = L.recovered || !keepRecovery ? writeProject(L.project) : std::string();   // nothing to recover to without a folder
+        loadStage = 4;
+        loaded = true;
+    });
+
+    Audio audio;
+    SDL_AudioSpec want{}, have{};
+    want.freq = int(Rate); want.format = AUDIO_F32SYS; want.channels = 2; want.samples = 256;
+    want.callback = audioCallback; want.userdata = &audio;
+    SDL_AudioDeviceID device = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);   // starts paused: nothing plays until the engine is in
+    if (!device && getenv("AUDIODEV")) { printf("Output %s could not be opened; trying the default.\n", getenv("AUDIODEV")); unsetenv("AUDIODEV"); device = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0); }
+    mark("audio open");
+
+    // The loading screen: at least a moment, so its first line can be read; any button skips that.
+    const int shortest = shot.empty() ? 1400 : 0;
+    for (bool skip = false; !loaded || (!skip && sinceStart() < shortest);) {
+        SDL_Event e;
+        while (SDL_PollEvent(&e))
+            if (e.type == SDL_CONTROLLERBUTTONDOWN || e.type == SDL_KEYDOWN || e.type == SDL_QUIT) skip = true;
+        if (stopRequested) skip = true;
+        draw.clear(pal::bg);
+        splash.draw(draw, sinceStart(), loadStage.load(), loaded ? L.name : std::string());
+        draw.present();
+        if (!shot.empty() && !loaded) SDL_Delay(5);
+    }
+    loader.join();
+    mark("loaded");
+    if (!device) { printf("No audio device: %s\n", SDL_GetError()); SDL_Quit(); return 1; }
+
+    App app(std::move(L.project), L.name, std::move(L.engine));
     app.projectsDir = folderGiven || shot.empty() ? projectsDir : std::string();   // a screenshot run of a single file never saves
     app.loadSettings();
     for (int i = 0; i < SchemeCount; i++) if (colours == Schemes[i].name) { app.scheme = i; useScheme(i); }   // --colours, for screenshots
     app.keepRecovery = keepRecovery;
-    app.projectPath = path;
-    {   // what's saved: the project's file as it is on disk (so a recovered session shows *)
-        Project onDisk; std::string why;
-        app.savedText = !path.empty() && readProjectFile(path, onDisk, why) ? writeProject(onDisk) : writeProject(newProject());
-        app.autosavedText = recovered ? writeProject(app.project) : std::string();
-        app.unsaved = writeProject(app.project) != app.savedText;
-        if (!keepRecovery) app.autosavedText = writeProject(app.project);   // nothing to recover to
-    }
+    app.projectPath = L.path;
+    app.savedText = std::move(L.savedText);
+    app.autosavedText = std::move(L.autosavedText);
+    app.unsaved = writeProject(app.project) != app.savedText;
     {
         // The browser's top folder: --samples, else /userdata/samples on the handheld,
         // else ~/Music/SAMPLES_TO_GO on a Mac, else the project's folder.
@@ -3595,41 +3745,19 @@ int main(int argc, char** argv) {
         std::string home = getenv("HOME") ? getenv("HOME") : "";
         for (const std::string& c : {sampleFolders.empty() ? std::string() : sampleFolders[0], std::string("/userdata/samples"), home + "/Music/SAMPLES_TO_GO"})
             if (!c.empty() && fs::is_directory(c, ec)) { app.samplesRoot = fs::canonical(c, ec).string(); break; }
-        if (!path.empty()) app.projectDir = fs::absolute(fs::path(path).parent_path(), ec).lexically_normal().string();
+        if (!L.path.empty()) app.projectDir = fs::absolute(fs::path(L.path).parent_path(), ec).lexically_normal().string();
         if (app.samplesRoot.empty()) app.samplesRoot = app.projectDir.empty() ? fs::current_path(ec).string() : app.projectDir;
         printf("Samples folder: %s\n", app.samplesRoot.c_str());
     }
-    if (!missing.empty()) app.say(std::to_string(missing.size()) + " sample(s) missing; see the log");
-    else if (recovered) app.say("Carrying on where you left off");
+    if (!L.missing.empty()) app.say(std::to_string(L.missing.size()) + " sample(s) missing; see the log");
+    else if (L.recovered) app.say("Carrying on where you left off");
 
-    std::signal(SIGINT, onSignal);
-    std::signal(SIGTERM, onSignal);
-    SDL_SetHint("SDL_THREAD_FORCE_REALTIME_TIME_CRITICAL", "1");
-    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
-    if (SDL_Init(SDL_INIT_AUDIO | SDL_INIT_VIDEO | SDL_INIT_JOYSTICK | SDL_INIT_GAMECONTROLLER) != 0) { printf("SDL could not start: %s\n", SDL_GetError()); return 1; }
-
-    Audio audio;
     audio.engine = app.engine.get();
     app.audio = &audio;
-    SDL_AudioSpec want{}, have{};
-    want.freq = int(Rate); want.format = AUDIO_F32SYS; want.channels = 2; want.samples = 256;
-    want.callback = audioCallback; want.userdata = &audio;
-    SDL_AudioDeviceID device = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);
-    if (!device && getenv("AUDIODEV")) { printf("Output %s could not be opened; trying the default.\n", getenv("AUDIODEV")); unsetenv("AUDIODEV"); device = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0); }
-    if (!device) { printf("No audio device: %s\n", SDL_GetError()); SDL_Quit(); return 1; }
     app.device = device;
     app.latencyFrames = have.samples;
     printf("Audio: %d Hz, %d-frame buffer, output %s\n", have.freq, have.samples, getenv("AUDIODEV") ? getenv("AUDIODEV") : "default");
 
-    SDL_Window* win = SDL_CreateWindow("OCKM TRKR", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, ScreenW * zoom, ScreenH * zoom, SDL_WINDOW_SHOWN);
-    SDL_Renderer* renderer = win ? SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC) : nullptr;
-    if (!renderer) { printf("No screen: %s\n", SDL_GetError()); SDL_Quit(); return 1; }
-    SDL_RenderSetLogicalSize(renderer, ScreenW, ScreenH);
-    Draw draw(renderer);
-
-    std::vector<SDL_GameController*> pads;
-    for (int i = 0; i < SDL_NumJoysticks(); i++)
-        if (SDL_IsGameController(i)) if (auto* c = SDL_GameControllerOpen(i)) { pads.push_back(c); printf("Controller: %s\n", SDL_GameControllerName(c)); }
 
     Input input;
     input.nintendo = nintendo;
@@ -3681,6 +3809,7 @@ int main(int argc, char** argv) {
             app.quit = true;
         }
         draw.present();
+        if (frames == 0) mark("first frame");
         if (SDL_TICKS_PASSED(SDL_GetTicks(), lastLog + 5000)) {
             lastLog = SDL_GetTicks();
             printf("Voices %d, budget %.0f%%, worst audio buffer %.0f%%\n", app.engine->voicesSounding.load(), 100 * app.engine->voiceLoad.load(), 100 * audio.worst.exchange(0));
