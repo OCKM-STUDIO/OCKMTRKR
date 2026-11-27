@@ -55,10 +55,10 @@ inline VoiceBudget rg40xxvBudget() {
     // 2026 (16 sample voices on 16 tracks, one slot each): chorus, flanger, phaser, tremolo,
     // auto-pan, delay, drive, filter. A slot costs about half a voice of Plaits or more.
     b.trackFx = {0, 1.33f, 1.23f, 1.68f, 0.61f, 0.64f, 0.81f, 0.57f, 0.52f};
-    // BSS and 03, a track: ESTIMATES, 25 times the Mac's (the ratio the track effects showed),
-    // until `voice_bench --bass` has been run on the device.
-    b.bss = 5.5f;
-    b.acid = 11.5f;
+    // BSS and 03, a track (one voice each at most), measured with `voice_bench --bass` on 27
+    // November 2026. BSS is costed with Swarm at full (3.01 without it).
+    b.bss = 4.49f;
+    b.acid = 6.77f;
     return b;
 }
 
