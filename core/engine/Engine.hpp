@@ -47,7 +47,8 @@ struct Command {
         Live,               // a LiveEffect bits held, b the tracks they apply to (bit per track)
         TableSettings,      // a instrument, b on, c speed, d length, e loop row (-1 off)
         TableRowEdit,       // a instrument, b row, c transpose, d volume, e fx1, f value1, g fx2, column value2
-        TrackEffect         // a track, b slot, c type, d e f its three settings
+        TrackEffect,        // a track, b slot, c type, d e f its three settings
+        JamLaunch           // a track (-1 every track), b pattern (-1 stops it), c quantise in steps (0 now)
     } type;
     int a=0,b=0,c=0,d=0,e=-1,f=0,g=0;
     SynthPatch patch{};
@@ -73,6 +74,11 @@ class Engine {
     std::unique_ptr<PatternData[]> patterns{new PatternData[MaxPatterns]};
     std::array<int,MaxPatterns> patternLengths{};bool swingOdd=false;
     std::array<int,MaxSong> song{};int songLength=1,activePattern=0,orderPosition=0;bool songMode=false,advancePattern=false;
+    // JAM: every track plays its own pattern (its clip) at its own position, on one clock.
+    // clipCued: -2 nothing waiting, -1 a stop, else the pattern to launch, when jamStep reaches a
+    // multiple of cueSteps (0: now, joining at the step it would be on had it been playing).
+    bool jamming=false;long jamStep=0;
+    std::array<int,Tracks> clipPattern{},clipCursor{},clipCued{},cueSteps{};
     double untilRow=0; int cursor=0,swing=50; float volume=.45f; uint64_t age=0;
     std::array<InstrumentFX,Instruments> effects{};
     std::array<float,Instruments> coefficients{};
@@ -198,15 +204,16 @@ class Engine {
         case Command::Off: off(c.b); break;
         case Command::Audition: {auto before=age;on(c.a,c.b,100,c.d,false,c.e==Chord?int(Chord):int(NoEffect),c.f);if(age!=before)for(auto& v:voices)if(v.active&&v.age>before&&!v.sequence)v.auditionFrames=int(Rate*.6);break;}   // e Chord, f its shape: hear the whole chord
         case Command::SynthParameters: if(c.a>=0&&c.a<Instruments){patches[c.a]=clampPatch(c.patch);updateEnvelopeRates(c.a);}break;
-        case Command::PlaySong: songMode=true;orderPosition=std::clamp(c.b,0,songLength-1);activePattern=song[orderPosition];startPlayback(c.a);break;
-        case Command::Play: songMode=false;activePattern=std::clamp(c.b,0,MaxPatterns-1);cuedPattern=-1;startPlayback(c.a);break;
+        case Command::JamLaunch: jamLaunch(c.a,c.b,c.c);break;
+        case Command::PlaySong: jamming=false;songMode=true;orderPosition=std::clamp(c.b,0,songLength-1);activePattern=song[orderPosition];startPlayback(c.a);break;
+        case Command::Play: jamming=false;songMode=false;activePattern=std::clamp(c.b,0,MaxPatterns-1);cuedPattern=-1;startPlayback(c.a);break;
         // Play pattern b when the current one reaches its end (leaves song mode then). b = -1 cancels.
         case Command::Cue: cuedPattern=c.b<0?-1:std::clamp(c.b,0,MaxPatterns-1);break;
         case Command::SongEntry: if(c.a>=0&&c.a<MaxSong)song[c.a]=std::clamp(c.b,0,MaxPatterns-1);break;
         case Command::SongLength: songLength=std::clamp(c.a,1,MaxSong);orderPosition=std::min(orderPosition,songLength-1);break;
         case Command::CopyPattern: if(c.a>=0&&c.a<MaxPatterns&&c.b>=0&&c.b<MaxPatterns){patterns[c.b]=patterns[c.a];patternLengths[c.b]=patternLengths[c.a];}break;
         case Command::PatternLength: if(c.a>=0&&c.a<MaxPatterns){patternLengths[c.a]=std::clamp(c.b,1,Rows);if(c.a==activePattern&&cursor>=patternLengths[c.a]){cursor=0;advancePattern=true;}}break;
-        case Command::Stop: playing=false;cuedPattern=-1; [[fallthrough]];
+        case Command::Stop: playing=false;cuedPattern=-1;jamming=false;jamActive.store(false); [[fallthrough]];
         case Command::Panic: resetVoices(); sustain=false; break;
         case Command::Edit: if(c.a>=0&&c.a<Rows&&c.b>=0&&c.b<Tracks&&c.pattern>=0&&c.pattern<MaxPatterns&&c.column>=0&&c.column<NoteColumns){
             Cell& cell=patterns[c.pattern][c.a][c.b][c.column];
@@ -239,6 +246,51 @@ class Engine {
     }
     void off(int note) { for(auto& v:voices) if(v.active&&!v.releasing&&!v.sequence&&v.note==note&&(v.synth||!samples[v.instrument].oneShot)) {if(sustain) v.held=true; else {v.releasing=true;v.releaseRate=v.synth?releaseRates[v.instrument]:float(1./(.035*Rate));}} }
 void updateEnvelopeRates(int i){const auto& p=patches[i];attackRates[i]=1.f/(envelopeSeconds(p.attack)*Rate);decayRates[i]=(1-p.sustain/100.f)/(envelopeSeconds(p.decay)*Rate);releaseRates[i]=1.f/(envelopeSeconds(p.release)*Rate);}
+// Into the jam: from the song or pattern playing, every track carries on where it was;
+// from silence, every track starts stopped and the clock at its first step.
+void jamLaunch(int track,int pattern,int quantise){
+    if(!jamming){
+        if(playing){clipPattern.fill(activePattern);clipCursor.fill(cursor);jamStep=cursor;}
+        else{clipPattern.fill(-1);clipCursor.fill(0);jamStep=0;playing=true;untilRow=0;swingOdd=false;for(auto& v:voices)if(v.sequence)v.active=false;}
+        clipCued.fill(-2);jamming=true;songMode=false;cuedPattern=-1;
+    }
+    const int p=pattern<0?-1:std::clamp(pattern,0,MaxPatterns-1),q=std::clamp(quantise,0,4096);
+    for(int t=0;t<Tracks;t++)if(track<0||track==t){clipCued[size_t(t)]=p;cueSteps[size_t(t)]=q;}
+}
+// One step of one track's note columns from a pattern's row: notes, OFFs and automation.
+void playRow(int p,int r,int t){
+    for(int col=0;col<NoteColumns;col++){
+        const Cell& cell=patterns[p][r][t][col];
+        if(cell.note==-1){automate(t,cell.effect,cell.value,col);continue;}
+        if(cell.note>=0&&cell.effect==Chance){random=random*1664525+1013904223;if(int(random%100)>=cell.value)continue;}
+        // New notes choke only this sequencer lane, with a 2ms anti-click tail. A Rings
+        // resonator rings out over its own release instead: the ring is the sound.
+        for(auto& v:voices) if(v.active&&v.sequence&&v.track==t&&v.column==col){v.releasing=true;v.releaseStarted=false;const bool ringOut=v.synth&&patches[v.instrument].engine==RingsEngine;v.releaseRate=cell.note==-2||ringOut?(v.synth?releaseRates[v.instrument]:float(1./(.035*Rate))):float(1./(.002*Rate));}
+        if(cell.note>=0){const auto before=age;on(t,cell.note,cell.velocity,cell.instrument,true,cell.effect,cell.value,col);
+            if(age!=before)for(auto& v:voices)if(v.active&&v.age>before){v.stepPattern=p;v.stepRow=r;v.stepNote=cell.note;v.stepChord=cell.effect==Chord?cell.value:-1;}}
+    }
+}
+// A step of the jam: launches and stops that are due, then each playing clip's row.
+void jamTick(){
+    int shown=-1;
+    for(int t=0;t<Tracks;t++){
+        const int cued=clipCued[size_t(t)],q=cueSteps[size_t(t)];
+        if(cued!=-2&&(q<=0||jamStep%q==0)){
+            if(cued==-1){clipPattern[size_t(t)]=-1;for(auto& v:voices)if(v.active&&v.sequence&&v.track==t&&!v.releasing){v.releasing=true;v.releaseStarted=false;v.releaseRate=v.synth?releaseRates[v.instrument]:float(1./(.035*Rate));}}
+            else{clipPattern[size_t(t)]=cued;clipCursor[size_t(t)]=q<=0?int(jamStep%patternLengths[cued]):0;}
+            clipCued[size_t(t)]=-2;
+        }
+        const int p=clipPattern[size_t(t)];
+        if(p<0)continue;
+        const int r=clipCursor[size_t(t)]%patternLengths[p];
+        playRow(p,r,t);
+        clipCursor[size_t(t)]=(r+1)%patternLengths[p];
+        if(shown<0){shown=t;row=r;playingPattern=p;}
+    }
+    for(int t=0;t<Tracks;t++){jamClip[size_t(t)].store(clipPattern[size_t(t)],std::memory_order_relaxed);jamCued[size_t(t)].store(clipCued[size_t(t)],std::memory_order_relaxed);jamPosition[size_t(t)].store(clipCursor[size_t(t)],std::memory_order_relaxed);}
+    jamClock.store(jamStep,std::memory_order_relaxed);
+    jamStep++;
+}
 void startPlayback(int start){for(auto& v:voices)if(v.sequence)v.active=false;playing=true;cursor=std::clamp(start,0,patternLengths[activePattern]-1);swingOdd=cursor%2;untilRow=0;advancePattern=false;playingPattern=activePattern;songPosition=songMode?orderPosition:-1;}
 public:
     // The master volume (0..1), so a preview outside the engine can match a note's level.
@@ -253,6 +305,10 @@ public:
     VoiceBudget budget;
     // Updated once per render: voices sounding, and their cost as a share of the budget (0 when unlimited).
     std::atomic<int> voicesSounding{0};
+    // The jam as last stepped, for the screen: each track's clip (-1 stopped), what's waiting
+    // (-2 nothing, -1 a stop, else a pattern), its next row, and the clock in steps.
+    std::array<std::atomic<int>,Tracks> jamClip{},jamCued{},jamPosition{};
+    std::atomic<long> jamClock{0};std::atomic<bool> jamActive{false};
     // Notes sounding (not fading) on a track: for tests. Read it with the audio stopped.
     int notesOn(int track) const { int n=0; for(const auto& v:voices) if(v.active&&!v.releasing&&v.track==track) n++; return n; }
     std::atomic<float> voiceLoad{0};
@@ -274,19 +330,15 @@ public:
         float p=0;std::array<float,Tracks> meterPeaks{};
         for(unsigned i=0;i<frames;i++) {
             if(playing&&untilRow<=0) {
+                if(jamming){jamTick();jamActive.store(true,std::memory_order_relaxed);}
+                else{
+                jamActive.store(false,std::memory_order_relaxed);
                 if(advancePattern){if(cuedPattern>=0){songMode=false;activePattern=cuedPattern;cuedPattern=-1;}else if(songMode){orderPosition=(orderPosition+1)%songLength;activePattern=song[orderPosition];}advancePattern=false;}
                 row=cursor;playingPattern=activePattern;songPosition=songMode?orderPosition:-1;
-                for(int t=0;t<Tracks;t++)for(int col=0;col<NoteColumns;col++) {
-                    const Cell& cell=patterns[activePattern][cursor][t][col];
-                    if(cell.note==-1){automate(t,cell.effect,cell.value,col);continue;}
-                    if(cell.note>=0&&cell.effect==Chance){random=random*1664525+1013904223;if(int(random%100)>=cell.value)continue;}
-                    // New notes choke only this sequencer lane, with a 2ms anti-click tail. A Rings
-                    // resonator rings out over its own release instead: the ring is the sound.
-                    for(auto& v:voices) if(v.active&&v.sequence&&v.track==t&&v.column==col){v.releasing=true;v.releaseStarted=false;const bool ringOut=v.synth&&patches[v.instrument].engine==RingsEngine;v.releaseRate=cell.note==-2||ringOut?(v.synth?releaseRates[v.instrument]:float(1./(.035*Rate))):float(1./(.002*Rate));}
-                    if(cell.note>=0){const auto before=age;on(t,cell.note,cell.velocity,cell.instrument,true,cell.effect,cell.value,col);
-                        if(age!=before)for(auto& v:voices)if(v.active&&v.age>before){v.stepPattern=activePattern;v.stepRow=cursor;v.stepNote=cell.note;v.stepChord=cell.effect==Chord?cell.value:-1;}}
+                for(int t=0;t<Tracks;t++)playRow(activePattern,cursor,t);
+                cursor=(cursor+1)%patternLengths[activePattern];if(cursor==0)advancePattern=true;
                 }
-                untilRow+=Rate*60./bpm.load()/4.*(swingOdd?(100-swing)/50.:swing/50.);swingOdd=!swingOdd;cursor=(cursor+1)%patternLengths[activePattern];if(cursor==0)advancePattern=true;
+                untilRow+=Rate*60./bpm.load()/4.*(swingOdd?(100-swing)/50.:swing/50.);swingOdd=!swingOdd;
             }
             if(playing)untilRow--;
             float l=0,rch=0,sendL=0,sendR=0,roomL=0,roomR=0,liveL=0,liveR=0;

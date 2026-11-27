@@ -23,5 +23,33 @@ int main(){
     // Loading a full bank while stopped avoids overflowing the command queue.
     std::vector<PatternData> bank(MaxPatterns);bank[31][31][15][3]={80,100,0};e.installPatterns(bank);assert(!e.playing&&!e.overflow);e.push({Command::Play,31,31});e.render(audio.data(),1);assert(e.lastNote==80);
     e.push({Command::Stop});e.render(audio.data(),6000);for(float f:audio)assert(f==0);
+    {   // JAM: each track plays its own pattern (clip) on one clock; launches wait for the quantise.
+        Engine j;j.samples[0].pcm.assign(48000*20*2,.2f);std::vector<float> step(6000*2);
+        auto note=[&](int pattern,int row,int track,int n){Command c{Command::Edit,row,track,n,100,0};c.pattern=pattern;c.column=0;j.push(c);};
+        for(int p=0;p<6;p++)for(int t=0;t<4;t++)note(p,0,t,48+p);   // every clip starts with a long note
+        j.push({Command::PatternLength,1,16});j.push({Command::PatternLength,2,12});j.push({Command::PatternLength,3,8});
+        auto tick=[&](int n){for(int k=0;k<n;k++)j.render(step.data(),6000);};
+        // From silence: track 0 launches pattern 2 (01-based 02) on the bar; the clock starts at once.
+        j.push({Command::JamLaunch,0,1,16});tick(1);
+        assert(j.jamActive&&j.playing&&j.jamClip[0]==1&&j.jamClip[1]==-1&&j.jamPosition[0]==1&&j.notesOn(0)==1&&j.notesOn(1)==0);
+        // Track 1 launched at step 5 waits for the next bar (step 16), then starts at its first row.
+        tick(4);j.push({Command::JamLaunch,1,2,16});tick(1);assert(j.jamClip[1]==-1&&j.jamCued[1]==2);
+        tick(10);assert(j.jamClip[1]==-1);tick(1);assert(j.jamClip[1]==2&&j.jamPosition[1]==1&&j.jamCued[1]==-2&&j.notesOn(1)==1);
+        // Each clip loops at its own length: pattern 2 has 12 rows, pattern 1 has 16 (after step 28).
+        tick(12);assert(j.jamPosition[1]==1&&j.jamPosition[0]==13);
+        // NOW joins at the step it would be on: step 29 of an 8-row clip is its row 5, so next is 6.
+        j.push({Command::JamLaunch,2,3,0});tick(1);assert(j.jamClip[2]==3&&j.jamPosition[2]==6);
+        // A stop on the beat (4 steps): waits, then lets the track's note go.
+        tick(1);j.push({Command::JamLaunch,0,-1,4});tick(1);assert(j.jamClip[0]==1&&j.notesOn(0)==1);   // step 31: not yet
+        tick(2);assert(j.jamClip[0]==-1&&j.notesOn(0)==0);   // step 32: stopped
+        // A whole row (every track) at once, on the next bar.
+        j.push({Command::JamLaunch,-1,4,16});tick(16);for(int t=0;t<Tracks;t++)assert(j.jamClip[size_t(t)]==4);
+        // The song takes over from a jam; Stop ends it.
+        j.push({Command::PlaySong,0,0});tick(1);assert(!j.jamActive&&j.playing);j.push({Command::Stop});tick(1);assert(!j.playing&&!j.jamActive);
+        // Into a jam from a playing pattern: every track carries on from where it was.
+        j.push({Command::Play,0,5});tick(5);j.push({Command::JamLaunch,3,1,16});tick(1);
+        assert(j.jamActive&&j.jamClip[0]==5&&j.jamPosition[0]==6&&j.jamClip[3]==5&&j.jamCued[3]==1);
+        std::cout<<"PASS: jam: launches on the quantise, per-clip lengths, NOW joins in step, stops, whole rows, the song takes over, from a playing pattern\n";
+    }
     std::cout<<"PASS: overlapping note columns, independent OFF and blank-row automation, song ordering/repeats/loop boundaries, pattern looping, independent copies, full-bank installation\n";
 }
