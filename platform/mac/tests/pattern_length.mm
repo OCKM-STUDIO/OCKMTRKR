@@ -23,7 +23,7 @@ int main(){@autoreleasepool {
     [v->patternUndo removeAllActions];[v->patternUndo beginUndoGrouping];[v setPatternLength:4];[v->patternUndo endUndoGrouping];[v selectPattern:1];[v->patternUndo undo];drain();assert(v->selectedPattern==0&&[v patternLength]==8&&v->patternLengths[1]==3);
     // Version 19: new patterns start at the project's length, up to 64 rows, and it's saved.
     {TrackerView* n=[[TrackerView alloc]initWithFrame:NSMakeRect(0,0,1000,840)];assert(n->newPatternLength==32);n->newPatternLength=16;[n newPattern:nil];assert([n patternLength]==16);
-     [n setPatternLength:64];assert([n patternLength]==64);n->cells[63][0][0]={60,100,0,0,0};NSDictionary* s19=[n project];assert([s19[@"version"]intValue]==21&&[s19[@"newPatternLength"]intValue]==16);
+     [n setPatternLength:64];assert([n patternLength]==64);n->cells[63][0][0]={60,100,0,0,0};NSDictionary* s19=[n project];assert([s19[@"version"]intValue]==22&&[s19[@"newPatternLength"]intValue]==16);
      TrackerView* m=[[TrackerView alloc]initWithFrame:NSMakeRect(0,0,1000,840)];assert([m restoreProject:s19]&&m->newPatternLength==16&&m->patternLengths[1]==64&&m->patterns[1][63][0][0].note==60);
      NSMutableDictionary* bad=[s19 mutableCopy];bad[@"newPatternLength"]=@65;assert(![m restoreProject:bad]);
      // Version 20: names come back, and a name that's too long is refused.

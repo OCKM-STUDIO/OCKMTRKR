@@ -281,7 +281,7 @@ int main() {
         for (int l : old.patternLengths) assert(l <= LegacyRows);
         Project q = old;q.newPatternLength = 16;q.patternLengths[0] = 64;q.patterns[0][63][0][0] = {67, 100, 0, NoEffect, 0};
         Project back;assert(parseProject(writeProject(q), back, why));
-        assert(back.version == 21 && back.newPatternLength == 16 && back.patternLengths[0] == 64 && back.patterns[0][63][0][0].note == 67);
+        assert(back.version == 22 && back.newPatternLength == 16 && back.patternLengths[0] == 64 && back.patterns[0][63][0][0].note == 67);
         assert(writeProject(back) == writeProject(q));
         std::string text = writeProject(q);const auto at = text.find("\"newPatternLength\": 16");assert(at != std::string::npos);
         text.replace(at, 22, "\"newPatternLength\": 65");assert(!parseProject(text, back, why));
@@ -298,6 +298,17 @@ int main() {
         bad = q; bad.trackFx[2][0] = {TFDelay, 9, 0, 0}; assert(!parseProject(writeProject(bad), back, why));   // only 8 delay times
         {std::string text = writeProject(q); const auto at = text.find("\"chorus\""); text.replace(at, 8, "\"wobble\""); assert(!parseProject(text, back, why));}
         printf("PASS: version 19 to 21: 64 rows, the new-pattern length, names, track effects, older projects padded\n");
+        // Version 22: BSS and 03 instruments, their controls by id, and the A effect on steps.
+        q.instruments[10].type = "bss"; q.instruments[10].synth = builtInPresets(BssEngine)[4].patch;
+        q.instruments[11].type = "acid"; q.instruments[11].synth = builtInPresets(AcidEngine)[3].patch;
+        q.patterns[0][1][2][0] = {40, 100, 11, Acid, AcidBoth};
+        assert(parseProject(writeProject(q), back, why));
+        assert(back.instruments[10].synth.engine == BssEngine && back.instruments[10].synth.bass == q.instruments[10].synth.bass);
+        assert(back.instruments[11].synth.engine == AcidEngine && back.instruments[11].synth.bass[7] == 28 && back.patterns[0][1][2][0].effect == Acid && back.patterns[0][1][2][0].value == AcidBoth);
+        assert(writeProject(back) == writeProject(q));
+        {std::string text = writeProject(q); const auto at = text.find("\"grit\": 28"); text.replace(at, 11, "\"grit\": 101"); assert(!parseProject(text, back, why));}
+        {std::string text = writeProject(q); const auto at = text.find("\"swarm\": "); text.replace(at, 9, "\"swarn\": "); assert(!parseProject(text, back, why));}
+        printf("PASS: version 22: BSS and 03 instruments and the A effect\n");
     }
     return 0;
 }

@@ -21,8 +21,12 @@ constexpr int MaxNameLength=16;   // pattern and track names (project version 20
 constexpr int Tracks=16, Instruments=48, Rows=64, Voices=64, NoteColumns=4, MaxPatterns=32, MaxSong=128;
 constexpr double Rate=48000;
 constexpr int MaxTrackLevel=400;
-enum Effect { NoEffect, Pan, Offset, Chance, LowPass, HighPass, DelaySend, Timbre, Colour, Pitch, ReverbSend, Chord };
-constexpr int LastEffect=Chord;
+enum Effect { NoEffect, Pan, Offset, Chance, LowPass, HighPass, DelaySend, Timbre, Colour, Pitch, ReverbSend, Chord, Acid };
+constexpr int LastEffect=Acid;
+// A on a BSS or 03 note: an accent, a slide from the note before, or both.
+enum AcidMove { AcidAccent, AcidSlide, AcidBoth };
+inline bool acidAccent(int effect,int value){return effect==Acid&&(value==AcidAccent||value==AcidBoth);}
+inline bool acidSlide(int effect,int value){return effect==Acid&&(value==AcidSlide||value==AcidBoth);}
 constexpr int LastTableEffect=ReverbSend;   // a table changes a sounding note, so it can't start a chord
 // Q (chord): the step's note plus up to three more, in semitones above it. The value picks the shape.
 struct ChordShape { const char* tag; const char* name; int count; int notes[4]; };
@@ -35,7 +39,7 @@ inline constexpr ChordShape ChordShapes[]={
 constexpr int ChordCount=int(sizeof(ChordShapes)/sizeof(ChordShapes[0]));
 // Pitch (K) shifts one step by -24..+24 semitones, stored 0..48 with 24 as no change.
 constexpr int PitchCentre=24;
-inline int effectMaxValue(int effect){return effect==Offset?99:effect==Pitch?2*PitchCentre:effect==Chord?ChordCount-1:100;}
+inline int effectMaxValue(int effect){return effect==Offset?99:effect==Pitch?2*PitchCentre:effect==Chord?ChordCount-1:effect==Acid?AcidBoth:100;}
 struct TrackMix { int level=100,pan=50; bool mute=false,solo=false; };
 struct Cell { int note=-1, velocity=100, instrument=-1, effect=NoEffect, value=0; };
 using PatternData = std::array<std::array<std::array<Cell,NoteColumns>,Tracks>,Rows>;
@@ -61,11 +65,15 @@ class Engine {
         int stepPattern=-1,stepRow=-1;   // the step that started it, if the sequencer did
         bool chordNote=false;            // one of a chord's notes: given up for room last
         int stepNote=-1,stepChord=-1;    // that step's note, and its chord shape (-1 for none): a chord's notes all belong to it
-        bool table=false; int tableRow=0,tableTranspose=0; double tableFrames=0,baseStep=1; float tableVolume=1,tableGain=1; };
+        bool table=false; int tableRow=0,tableTranspose=0; double tableFrames=0,baseStep=1; float tableVolume=1,tableGain=1;
+        // BSS or 03: the track's one bass voice. bassNote is the pitch it was last sent; after a
+        // release it plays on until the instrument's own tail has been quiet a moment.
+        bool bass=false,bassOff=false; int bassNote=-1,quiet=0; float velocity01=0; };
     std::array<Voice,Voices> voices{};
     std::unique_ptr<BraidsVoice[]> synthVoices{new BraidsVoice[Voices]};
     std::unique_ptr<PlaitsVoice[]> plaitsVoices{new PlaitsVoice[Voices]};
     std::unique_ptr<RingsVoice[]> ringsVoices{new RingsVoice[Voices]};
+    std::unique_ptr<BassUnit[]> bassUnits{new BassUnit[Tracks]};   // BSS and 03, one each per track
     std::array<SynthPatch,Instruments> patches{};
     std::array<float,Instruments> attackRates{},decayRates{},releaseRates{};
     // Four-column pattern edits can enqueue 2048 cells at once. Keep headroom for undo/redo bursts.
@@ -99,6 +107,8 @@ class Engine {
     bool sustain=false; uint32_t random=0x12345678;
     void on(int track,int note,int velocity,int instrument,bool sequence=false,int effect=NoEffect,int value=0,int column=0) {
         if(track<0||track>=Tracks||note<0||note>127||instrument<0||instrument>=Instruments||samples[instrument].empty()) return;
+        const bool bass=samples[instrument].synth&&isBassEngine(patches[instrument].engine);
+        if(bass&&effect==Chord)effect=NoEffect;   // mono: a chord's root alone
         // A chord is one voice per note, quieter each so the chord is about as loud as one note.
         if(effect==Chord){
             const ChordShape& shape=ChordShapes[std::clamp(value,0,ChordCount-1)];
@@ -117,12 +127,21 @@ class Engine {
         const double semitones=(slice>=0?0.:note-sound.root)+(sound.stretch?0.:sound.tune+sound.fine/100.)+shift;
         const double speed=!sound.synth&&!sound.stretch&&sound.sync&&sound.bpm10>0?bpm.load()*10./sound.bpm10:1.;
         const float cost=voiceCost(instrument);
-        if(budget.limited())makeRoom(cost);
-        auto it=std::find_if(voices.begin(),voices.end(),[](auto& v){return !v.active;});
-        if(it==voices.end()) it=std::min_element(voices.begin(),voices.end(),[](auto&a,auto&b){return a.age<b.age;});
+        // A bass note takes over the track's bass voice, if one is sounding: that's what lets it slide.
+        auto it=bass?std::find_if(voices.begin(),voices.end(),[track](auto& v){return v.active&&v.bass&&v.track==track;}):voices.end();
+        const bool takingOver=it!=voices.end();
+        if(!takingOver){
+            if(budget.limited())makeRoom(cost);
+            it=std::find_if(voices.begin(),voices.end(),[](auto& v){return !v.active;});
+            if(it==voices.end()) it=std::min_element(voices.begin(),voices.end(),[](auto&a,auto&b){return a.age<b.age;});
+        }
         *it={track,note,instrument,0,std::pow(2.,semitones/12.)*speed,velocity/127.f*levelGains[instrument],0,float(1./(.035*Rate)),true,false,false,sequence,++age};
         it->column=column;it->synth=sound.synth;it->cost=cost;it->transpose=it->synth?shift:0;it->baseStep=it->step;
-        if(it->synth){auto slot=it-voices.begin();const int kind=patches[instrument].engine;if(kind==PlaitsEngine)plaitsVoices[slot].start(patches[instrument].model);else if(kind==RingsEngine)ringsVoices[slot].start(patches[instrument].model);else synthVoices[slot].start(patches[instrument].model);}
+        if(bass){
+            // The instrument makes its own envelope and takes the velocity itself.
+            it->bass=true;it->env=1;it->gain=levelGains[instrument];it->velocity01=velocity/127.f;
+        }
+        else if(it->synth){auto slot=it-voices.begin();const int kind=patches[instrument].engine;if(kind==PlaitsEngine)plaitsVoices[slot].start(patches[instrument].model);else if(kind==RingsEngine)ringsVoices[slot].start(patches[instrument].model);else synthVoices[slot].start(patches[instrument].model);}
         if(effect==Timbre)it->timbreOverride=value;
         if(effect==Colour)it->colourOverride=value;
         if(slice>=0&&!sound.slices.empty()){
@@ -141,6 +160,12 @@ class Engine {
         it->reverbSend=it->reverbOverride>=0?it->reverbOverride:fx.reverb/100.f;
         it->filter.prepare(mode,coefficient);
         if(tables[instrument].on&&tables[instrument].length>0){it->table=true;it->tableRow=0;applyTableRow(*it);it->tableGain=it->tableVolume;}
+        if(bass){   // after the table's first row, so a transposing table starts where it says
+            BassUnit& unit=bassUnits[size_t(track)];
+            if(!takingOver)unit.allOff();
+            it->bassNote=std::clamp(note+it->transpose,0,127);
+            unit.noteOn(patches[instrument].engine,it->bassNote,it->velocity01,acidAccent(effect,value),takingOver&&acidSlide(effect,value));
+        }
         lastNote.store(note);
     }
     float voiceCost(int instrument) const {
@@ -149,6 +174,8 @@ class Engine {
         if(!samples[instrument].synth)return budget.sample+extra;
         const auto& p=patches[instrument];
         if(p.engine==RingsEngine)return budget.rings[std::clamp(p.model,0,RingsModels-1)]+extra;
+        if(p.engine==BssEngine)return budget.bss+extra;
+        if(p.engine==AcidEngine)return budget.acid+extra;
         return extra+(p.engine==PlaitsEngine?budget.plaits[std::clamp(p.model,0,PlaitsModels-1)]:budget.braids[std::clamp(p.model,0,SynthModels-1)]);
     }
     // Free voices until `cost` fits in the budget: fading voices first, then the oldest note,
@@ -351,7 +378,8 @@ public:
                 if(!v.synth&&v.sliced){if(v.sliceLength<=0||v.pos>=v.sliceLength){v.active=false;continue;}}
                 else if(!v.synth&&v.pos>=n){v.active=false;continue;}
                 if(v.auditionFrames>0&&--v.auditionFrames==0){v.releasing=true;v.releaseRate=v.synth?releaseRates[v.instrument]:float(1./(.035*Rate));}
-                if(v.releasing){
+                if(v.bass){}   // its own envelope
+                else if(v.releasing){
                     if(v.synth&&!v.releaseStarted){v.releaseRate*=v.env;v.releaseStarted=true;}
                     v.env=std::max(0.f,v.env-v.releaseRate);
                 }else if(v.synth){
@@ -363,7 +391,16 @@ public:
                 v.left+=(v.targetLeft-v.left)*.002f;v.right+=(v.targetRight-v.right)*.002f;
                 if(v.table){advanceTable(v);v.tableGain+=(v.tableVolume-v.tableGain)*.02f;}   // about 1 ms, so a gate is crisp but doesn't click
                 float vl,vr;
-                if(v.synth){
+                if(v.bass){
+                    const auto& patch=patches[v.instrument];
+                    BassUnit& unit=bassUnits[size_t(v.track)];
+                    if(v.releasing&&!v.bassOff){unit.noteOff();v.bassOff=true;}
+                    const int pitch=std::clamp(v.note+v.transpose,0,127);   // K, or a table, moves it: a slide there
+                    if(!v.releasing&&pitch!=v.bassNote){unit.noteOn(patch.engine,pitch,v.velocity01,false,true);v.bassNote=pitch;}
+                    float side=0;const float mid=unit.next(patch.engine,patch.bass.data(),v.timbreOverride,v.colourOverride,side);
+                    vl=(mid+side)*v.gain*v.left;vr=(mid-side)*v.gain*v.right;
+                    if(v.bassOff){v.quiet=std::abs(mid)+std::abs(side)<1e-5f?v.quiet+1:0;if(v.quiet>2400)v.active=false;}
+                }else if(v.synth){
                     const auto& patch=patches[v.instrument];
                     int timbre=v.timbreOverride>=0?v.timbreOverride:patch.timbre,colour=v.colourOverride>=0?v.colourOverride:patch.colour;
                     const auto slot=&v-voices.data();

@@ -23,9 +23,9 @@ inline std::vector<Lane> projectLanes(const Project& p) {
     return lanes;
 }
 
-// One letter per effect, as the Mac types them: P O C L H D T B K R Q.
+// One letter per effect, as the Mac types them: P O C L H D T B K R Q A.
 inline char effectLetter(int effect) {
-    static const char letters[] = "-POCLHDTBKRQ";
+    static const char letters[] = "-POCLHDTBKRQA";
     return effect >= 0 && effect <= LastEffect ? letters[effect] : '?';
 }
 

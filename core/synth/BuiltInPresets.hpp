@@ -5,6 +5,8 @@
 // Your own presets are saved separately and never replace these.
 #include "synth/PlaitsModelInfo.hpp"
 #include "synth/RingsModelInfo.hpp"
+#include <initializer_list>
+#include <utility>
 
 namespace tracker {
 
@@ -28,6 +30,17 @@ constexpr SynthPatch braids(int model, int timbre, int colour, int a, int d, int
 constexpr SynthPatch rings(int model, int structure, int brightness, int damping, int position, int a, int d, int s, int r) {
     SynthPatch p; p.engine = RingsEngine; p.model = model; p.harmonics = structure; p.timbre = brightness; p.colour = damping; p.position = position;
     p.attack = a; p.decay = d; p.sustain = s; p.release = r; return p;
+}
+// BSS and 03: the engine's defaults, then the values named (by control id).
+constexpr SynthPatch bass(int engine, std::initializer_list<std::pair<const char*, int>> values) {
+    SynthPatch p; p.engine = engine; p.model = 0;
+    for (int i = 0; i < bassControlCount(engine); i++) p.bass[size_t(i)] = bassControls(engine)[i].def;
+    for (const auto& v : values) { const int i = bassFind(engine, v.first); if (i >= 0) p.bass[size_t(i)] = v.second; }
+    return p;
+}
+// 03: the app's screen order: wave, cutoff, resonance, env mod, decay, accent, slide, grit.
+constexpr SynthPatch acid(int wave, int cutoff, int reso, int envmod, int decay, int accent, int slide, int grit) {
+    return bass(AcidEngine, {{"wave", wave}, {"cutoff", cutoff}, {"reso", reso}, {"envmod", envmod}, {"decay", decay}, {"accent", accent}, {"slide", slide}, {"grit", grit}});
 }
 } // namespace preset_detail
 
@@ -148,14 +161,65 @@ inline constexpr BuiltInPreset ringsPresets[] = {
     {"Shimmer",         PresetFX,    72, preset_detail::rings(5, 60, 80, 85, 70,  0, 50, 100, 90)},
 };
 
+// BSS: OCKM BSS's soft bass. The plugin's nine (ockm-dsp's BssInstrument), then the app's ten
+// (ockm-bss, bss_app.cpp), as tuned there.
+inline constexpr BuiltInPreset bssPresets[] = {
+    {"Init Soft Bass",    PresetBass, 36, preset_detail::bass(BssEngine, {})},
+    {"Kick Thud",         PresetBass, 36, preset_detail::bass(BssEngine, {{"cutoff", 10}, {"decay", 3}, {"sub", 70}})},
+    {"Deep Round Sub",    PresetBass, 36, preset_detail::bass(BssEngine, {{"cutoff", 18}, {"decay", 55}, {"saw", 10}, {"sub", 70}})},
+    {"Warm House Pluck",  PresetBass, 36, preset_detail::bass(BssEngine, {{"cutoff", 48}, {"decay", 20}})},
+    {"Rubber Glide",      PresetBass, 36, preset_detail::bass(BssEngine, {{"cutoff", 36}, {"decay", 60}, {"glide", 35}, {"reso", 40}})},
+    {"Buzzy Techno",      PresetBass, 36, preset_detail::bass(BssEngine, {{"cutoff", 78}, {"decay", 50}, {"drive", 20}})},
+    {"Muffled Dub",       PresetBass, 36, preset_detail::bass(BssEngine, {{"cutoff", 14}, {"decay", 85}, {"release", 35}, {"detune", 30}})},
+    {"Full Growl",        PresetBass, 36, preset_detail::bass(BssEngine, {{"cutoff", 100}, {"decay", 92}, {"reso", 35}, {"detune", 25}})},
+    {"Open Sweep",        PresetBass, 36, preset_detail::bass(BssEngine, {{"cutoff", 24}, {"decay", 30}, {"reso", 55}})},
+    {"Pure Sub",          PresetBass, 36, preset_detail::bass(BssEngine, {{"cutoff", 8}, {"decay", 85}, {"sub", 90}, {"saw", 0}, {"sustain", 80}, {"release", 20}, {"tone", 20}, {"envamt", 10}})},
+    {"Dark Rumble",       PresetBass, 36, preset_detail::bass(BssEngine, {{"cutoff", 12}, {"decay", 90}, {"sub", 85}, {"saw", 10}, {"sustain", 70}, {"release", 45}, {"tone", 15}})},
+    {"Deep House Finger", PresetBass, 36, preset_detail::bass(BssEngine, {{"cutoff", 30}, {"decay", 30}, {"reso", 15}, {"envamt", 45}, {"sub", 55}, {"saw", 35}, {"sustain", 10}, {"tone", 35}})},
+    {"Bright Pluck",      PresetBass, 36, preset_detail::bass(BssEngine, {{"cutoff", 70}, {"decay", 18}, {"reso", 30}, {"envamt", 80}, {"saw", 60}, {"sub", 40}, {"tone", 70}, {"velfilt", 60}})},
+    {"Soft Synth Bass",   PresetBass, 36, preset_detail::bass(BssEngine, {{"cutoff", 40}, {"decay", 60}, {"reso", 35}, {"envamt", 35}, {"sub", 50}, {"saw", 80}, {"detune", 15}, {"sustain", 65}, {"release", 15}, {"drive", 15}, {"tone", 45}})},
+    {"Round Synth Bass",  PresetBass, 36, preset_detail::bass(BssEngine, {{"cutoff", 32}, {"decay", 70}, {"reso", 20}, {"envamt", 30}, {"sub", 70}, {"saw", 55}, {"sustain", 75}, {"release", 18}, {"tone", 35}})},
+    {"Wide Soft Saw",     PresetBass, 36, preset_detail::bass(BssEngine, {{"cutoff", 50}, {"decay", 55}, {"reso", 20}, {"saw", 70}, {"swarm", 70}, {"sub", 60}, {"sustain", 50}, {"tone", 55}})},
+    {"Velvet Swarm",      PresetBass, 36, preset_detail::bass(BssEngine, {{"cutoff", 30}, {"decay", 80}, {"sub", 70}, {"saw", 30}, {"swarm", 50}, {"sustain", 60}, {"tone", 30}})},
+    {"Punchy Techno",     PresetBass, 36, preset_detail::bass(BssEngine, {{"cutoff", 58}, {"decay", 22}, {"reso", 45}, {"envamt", 70}, {"saw", 50}, {"drive", 45}, {"sub", 55}})},
+    {"Glide Line",        PresetBass, 36, preset_detail::bass(BssEngine, {{"cutoff", 55}, {"decay", 60}, {"glide", 45}, {"reso", 50}, {"saw", 60}, {"sustain", 60}, {"envamt", 40}})},
+};
+// 03: OCKM-03's seventeen sounds (ockm-03, o3_app.cpp), without the app's echo (TRKR has its own).
+inline constexpr BuiltInPreset acidPresets[] = {
+    {"Init Acid",       PresetBass, 36, preset_detail::acid(0, 38, 60, 50, 53, 50, 20, 0)},
+    {"Classic Squelch", PresetBass, 36, preset_detail::acid(0, 52, 80, 60, 55, 60, 20, 0)},
+    {"Rubber Sub",      PresetBass, 36, preset_detail::acid(1, 36, 40, 30, 68, 50, 50, 0)},
+    {"Acid Scream",     PresetLead, 48, preset_detail::acid(0, 56, 90, 70, 48, 80, 20, 28)},
+    {"Grit Squelch",    PresetBass, 36, preset_detail::acid(0, 46, 78, 65, 45, 70, 20, 60)},
+    {"Mid Squelch",     PresetBass, 36, preset_detail::acid(0, 45, 72, 55, 50, 55, 20, 8)},
+    {"Square Bounce",   PresetBass, 36, preset_detail::acid(1, 40, 65, 50, 30, 60, 15, 5)},
+    {"Long Squelch",    PresetBass, 36, preset_detail::acid(0, 42, 78, 62, 80, 55, 45, 10)},
+    {"Deep Rubber",     PresetBass, 36, preset_detail::acid(0, 24, 70, 40, 70, 40, 40, 5)},
+    {"Night Bus",       PresetBass, 36, preset_detail::acid(1, 22, 50, 35, 60, 40, 30, 0)},
+    {"Soft Wow",        PresetBass, 36, preset_detail::acid(0, 30, 85, 45, 65, 30, 30, 0)},
+    {"Glass Whistle",   PresetLead, 48, preset_detail::acid(0, 62, 96, 75, 40, 85, 20, 15)},
+    {"High Wire",       PresetLead, 48, preset_detail::acid(0, 72, 88, 80, 30, 90, 15, 25)},
+    {"Kettle",          PresetLead, 48, preset_detail::acid(0, 50, 92, 85, 55, 100, 25, 35)},
+    {"Snarl",           PresetBass, 36, preset_detail::acid(1, 44, 75, 65, 40, 70, 20, 70)},
+    {"Chewed",          PresetBass, 36, preset_detail::acid(0, 40, 70, 60, 50, 60, 20, 90)},
+    {"Hot Box",         PresetBass, 36, preset_detail::acid(0, 48, 80, 70, 45, 75, 20, 55)},
+};
+
 inline constexpr int plaitsPresetCount = int(sizeof plaitsPresets / sizeof plaitsPresets[0]);
 inline constexpr int braidsPresetCount = int(sizeof braidsPresets / sizeof braidsPresets[0]);
 inline constexpr int ringsPresetCount = int(sizeof ringsPresets / sizeof ringsPresets[0]);
-inline const BuiltInPreset* builtInPresets(int engine) { return engine == PlaitsEngine ? plaitsPresets : engine == RingsEngine ? ringsPresets : braidsPresets; }
-inline int builtInPresetCount(int engine) { return engine == PlaitsEngine ? plaitsPresetCount : engine == RingsEngine ? ringsPresetCount : braidsPresetCount; }
+inline constexpr int bssPresetCount = int(sizeof bssPresets / sizeof bssPresets[0]);
+inline constexpr int acidPresetCount = int(sizeof acidPresets / sizeof acidPresets[0]);
+inline const BuiltInPreset* builtInPresets(int engine) {
+    return engine == PlaitsEngine ? plaitsPresets : engine == RingsEngine ? ringsPresets : engine == BssEngine ? bssPresets : engine == AcidEngine ? acidPresets : braidsPresets;
+}
+inline int builtInPresetCount(int engine) {
+    return engine == PlaitsEngine ? plaitsPresetCount : engine == RingsEngine ? ringsPresetCount : engine == BssEngine ? bssPresetCount : engine == AcidEngine ? acidPresetCount : braidsPresetCount;
+}
 
 // Whether a patch is exactly a preset's sound (to show "edited" once it isn't).
 inline bool samePatch(const SynthPatch& a, const SynthPatch& b) {
+    if (isBassEngine(a.engine) || isBassEngine(b.engine)) return a.engine == b.engine && a.bass == b.bass;
     return a.engine == b.engine && a.model == b.model && a.timbre == b.timbre && a.colour == b.colour
         && (a.engine == BraidsEngine || a.harmonics == b.harmonics)
         && (a.engine != RingsEngine || a.position == b.position)

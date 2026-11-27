@@ -1,6 +1,6 @@
 # Third-party notices
 
-OCKM TRKR includes the Braids macro oscillator, the Plaits macro oscillator and the Rings resonator by Emilie Gillet, and Signalsmith Stretch by Geraint Luff / Signalsmith Audio. This is an independent desktop instrument; it is not an official Mutable Instruments, Polyend or Dirtywave product, and does not claim M8 project compatibility.
+OCKM TRKR includes the Braids macro oscillator, the Plaits macro oscillator and the Rings resonator by Emilie Gillet, the BSS and 03 basses from OCKM's ockm-dsp with the MPC Plugin SDK's dsp helpers, and Signalsmith Stretch by Geraint Luff / Signalsmith Audio. This is an independent desktop instrument; it is not an official Mutable Instruments, Polyend or Dirtywave product, and does not claim M8 project compatibility.
 
 ## Braids and stmlib
 
@@ -60,6 +60,18 @@ THE SOFTWARE.
 - The adapter plays each note on its own Rings Part at polyphony 1, struck by Rings' internal exciter, at 48 kHz in 24-sample blocks. It sums the two outputs to mono, raises the level about 10 dB with a soft knee, and shapes amplitude with OCKM TRKR's ADSR.
 - Model numbers are Rings' own order: modal, sympathetic strings, string, then the bonus FM voice, quantised sympathetic strings and string with reverb.
 - Not an official Mutable Instruments product.
+
+## ockm-dsp (the BSS and 03 basses)
+
+- OCKM's own instrument library, the sound of the OCKM BSS and OCKM-03 apps. Pinned revision: ockm-dsp `326b714` (v0.24.1). MIT licence, Copyright (c) 2026 OCKM; the licence is in `vendor/ockm-dsp/LICENSE`, and the library's own notices in `vendor/ockm-dsp/NOTICE.upstream.md`.
+- Only what the two basses need is included, unchanged: `instrument.h`, `instruments/bss.h`, `instruments/acid.h`, `voices/bss_bass.h`, `voices/acid.h` and `core/util.h`, `ramp.h`, `blep.h`, `ladder.h`.
+- Credited ideas, as in the library's notices: the 03's diode-ladder filter follows public circuit notes from the GPL-3 "DW-303" project. No code from it was copied; no GPL code is included.
+- The adapter (`core/synth/BassSynth.cpp`) gives each track one BSS and one 03, rendered at 48 kHz in 16-sample blocks. 03's Grit control, and its level make-up, follow the OCKM-03 app (MIT, OCKM). The presets are the apps' own.
+
+## MPC Plugin SDK dsp helpers
+
+- `vendor/mpc-dsp/dsp/`: `math.h`, `biquad.h`, `onepole.h` and `oscillator.h` from inMusic's MPC Plugin SDK (`framework/dsp/`), unchanged, used by ockm-dsp's basses. MIT licence, Copyright (c) 2026 inMusic Brands, Inc.; the licence is in `vendor/mpc-dsp/LICENSE`.
+- Not an official inMusic or Akai Professional product.
 
 ## Signalsmith Stretch and Signalsmith Linear
 

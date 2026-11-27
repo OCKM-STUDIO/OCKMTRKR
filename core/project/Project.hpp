@@ -19,7 +19,7 @@
 namespace tracker {
 
 struct InstrumentSpec {
-    std::string type = "sample";   // "sample", "braids", "plaits" or "rings"
+    std::string type = "sample";   // "sample", "braids", "plaits", "rings", "bss" or "acid" (version 22)
     std::string path;              // where the Mac found the sample; empty for demos and synths
     int root = 60, demo = -1;
     bool oneShot = false;
@@ -66,7 +66,7 @@ inline bool parseProject(const std::string& text, Project& out, std::string& err
     Json p;
     std::string why;
     if (!parseJson(text, p, why)) return fail(error, "That file isn't valid JSON (" + why + ").");
-    if (!p.isObject() || !p["version"].isInt(1, 21)) return fail(error, "That isn't an OCKM TRKR project (supported versions: 8 to 21).");
+    if (!p.isObject() || !p["version"].isInt(1, 22)) return fail(error, "That isn't an OCKM TRKR project (supported versions: 8 to 22).");
     const int version = p["version"].toInt();
     if (version < 8) return fail(error, "This project is from an older OCKM TRKR (version " + std::to_string(version) + "). Open it on the Mac and save it once to update it.");
     const int maxEffect = version >= 18 ? LastEffect : version >= 17 ? int(ReverbSend) : version >= 11 ? int(Pitch) : int(Colour);   // 9 was SLC before version 14, K since; R from 17; Q from 18
@@ -147,8 +147,8 @@ inline bool parseProject(const std::string& text, Project& out, std::string& err
             s.bpm10 = int(std::lround(bpm.number * 10)); s.sync = in["sync"].toInt() != 0; s.stretch = in["stretch"].toInt() != 0;
         }
         s.type = in["type"].string;
-        const bool plaits = s.type == "plaits", braids = s.type == "braids", rings = s.type == "rings";
-        if (s.type != "sample" && !braids && !(plaits && version >= 12) && !(rings && version >= 13)) return fail(error, where + " has an unknown type.");
+        const bool plaits = s.type == "plaits", braids = s.type == "braids", rings = s.type == "rings", bss = s.type == "bss", acid = s.type == "acid";
+        if (s.type != "sample" && !braids && !(plaits && version >= 12) && !(rings && version >= 13) && !((bss || acid) && version >= 22)) return fail(error, where + " has an unknown type.");
         const Json& patch = in["synth"];
         if (!patch.isObject() || !patch["model"].isInt(0, (plaits ? PlaitsModels : rings ? RingsModels : SynthModels) - 1)) return fail(error, where + " has an invalid synth model.");
         for (const char* key : {"timbre", "colour", "attack", "decay", "sustain", "release"})
@@ -157,13 +157,23 @@ inline bool parseProject(const std::string& text, Project& out, std::string& err
         if (plaits && !patch.has("harmonics")) return fail(error, where + " is missing Plaits harmonics.");
         if (rings && (!patch["harmonics"].isInt(0, 100) || !patch["position"].isInt(0, 100))) return fail(error, where + " is missing Rings settings.");
         if (patch.has("position") && !patch["position"].isInt(0, 100)) return fail(error, where + " has synth settings out of range.");
-        if ((braids || plaits || rings) && (!s.path.empty() || s.demo != -1 || s.oneShot || s.root != 60 || s.sliceKeys || s.tune || s.fine || s.bpm10 || s.sync || s.stretch)) return fail(error, where + " mixes a synth with sample settings.");
+        if ((braids || plaits || rings || bss || acid) && (!s.path.empty() || s.demo != -1 || s.oneShot || s.root != 60 || s.sliceKeys || s.tune || s.fine || s.bpm10 || s.sync || s.stretch)) return fail(error, where + " mixes a synth with sample settings.");
         SynthPatch& sp = s.synth;
         sp.model = patch["model"].toInt(); sp.timbre = patch["timbre"].toInt(); sp.colour = patch["colour"].toInt();
         sp.attack = patch["attack"].toInt(); sp.decay = patch["decay"].toInt(); sp.sustain = patch["sustain"].toInt(); sp.release = patch["release"].toInt();
         if (patch.has("harmonics")) sp.harmonics = patch["harmonics"].toInt();
         if (patch.has("position")) sp.position = patch["position"].toInt();
-        sp.engine = plaits ? PlaitsEngine : rings ? RingsEngine : BraidsEngine;
+        sp.engine = plaits ? PlaitsEngine : rings ? RingsEngine : bss ? BssEngine : acid ? AcidEngine : BraidsEngine;
+        // BSS and 03: their controls by id, each one there and in range.
+        if (bss || acid) {
+            const Json& b = patch["bass"];
+            if (!b.isObject()) return fail(error, where + " is missing its bass settings.");
+            for (int k = 0; k < bassControlCount(sp.engine); k++) {
+                const BassControl& c = bassControls(sp.engine)[k];
+                if (!b[c.id].isInt(c.min, c.max)) return fail(error, where + "'s " + c.name + " is missing or out of range.");
+                sp.bass[size_t(k)] = b[c.id].toInt();
+            }
+        }
 
         if (version >= 9) {
             const Json& e = in["sampleEdit"];

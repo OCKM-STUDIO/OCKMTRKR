@@ -28,7 +28,9 @@ int main() {
     assert(!adjustField(c, Field::Value, 1));            // no effect yet
     assert(adjustField(c, Field::Effect, 1) && c.effect == Pan && effectLetter(c.effect) == 'P');
     assert(adjustField(c, Field::Effect, -1) && c.effect == NoEffect);
-    assert(adjustField(c, Field::Effect, -1) && c.effect == Chord && effectLetter(Chord) == 'Q' && c.value == 0);   // wraps, to the first shape
+    assert(adjustField(c, Field::Effect, -1) && c.effect == Acid && effectLetter(Acid) == 'A' && c.value == 0);   // wraps, to ACC
+    assert(adjustField(c, Field::Value, 9) && c.value == AcidBoth);
+    assert(adjustField(c, Field::Effect, -1) && c.effect == Chord && effectLetter(Chord) == 'Q' && c.value == AcidBoth);   // the value carries over, within range
     assert(adjustField(c, Field::Value, 100) && c.value == ChordCount - 1);
     assert(adjustField(c, Field::Effect, -1) && c.effect == ReverbSend && effectLetter(ReverbSend) == 'R');
     assert(adjustField(c, Field::Effect, -1) && c.effect == Pitch && effectLetter(Pitch) == 'K');

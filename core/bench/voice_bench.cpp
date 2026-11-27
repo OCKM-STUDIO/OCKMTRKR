@@ -7,6 +7,7 @@
 //   voice_bench            full run: every synth model, then the limits
 //   voice_bench --quick    fewer models and shorter runs (used as a smoke test)
 //   voice_bench --track-fx what each track effect costs
+//   voice_bench --bass     what a track's BSS or 03 costs
 //   voice_bench --buffer N buffer size in frames (default 256, 5.3 ms at 48 kHz)
 //   voice_bench --rt       Linux: run like an audio thread. Pin to the last core,
 //                          real-time (SCHED_FIFO) priority, memory locked in RAM.
@@ -41,7 +42,7 @@ bool driveAndEq = false;
 int trackFxType = 0;       // --track-fx: this effect on every track's first slot   // --effects: every voice also through drive (soft) and all three EQ bands, sending to the reverb
 constexpr double Target = 70;   // highest sustained load we'd ship with, in %
 
-enum Kind { SampleVoice, BraidsVoiceKind, PlaitsVoiceKind, RingsVoiceKind };
+enum Kind { SampleVoice, BraidsVoiceKind, PlaitsVoiceKind, RingsVoiceKind, BssVoiceKind, AcidVoiceKind };
 
 struct Setup {
     Kind kind = SampleVoice;
@@ -80,7 +81,10 @@ std::unique_ptr<Engine> makeEngine(const Setup& setup) {
     } else {
         e->samples[0].synth = true;
         Command c{Command::SynthParameters, 0};
-        c.patch.engine = setup.kind == PlaitsVoiceKind ? PlaitsEngine : setup.kind == RingsVoiceKind ? RingsEngine : BraidsEngine;
+        c.patch.engine = setup.kind == PlaitsVoiceKind ? PlaitsEngine : setup.kind == RingsVoiceKind ? RingsEngine : setup.kind == BssVoiceKind ? BssEngine : setup.kind == AcidVoiceKind ? AcidEngine : BraidsEngine;
+        if (isBassEngine(c.patch.engine)) c.patch = newSynthPatch(c.patch.engine);   // (a bass's sound is its own controls)
+        if (c.patch.engine == BssEngine) c.patch.bass[size_t(bassFind(BssEngine, "sustain"))] = 100;   // held, so it sounds all through
+        if (c.patch.engine == BssEngine && setup.model) c.patch.bass[size_t(bassFind(BssEngine, "swarm"))] = 100;
         c.patch.model = setup.model;
         c.patch.timbre = 50; c.patch.colour = 50; c.patch.harmonics = 50;
         c.patch.attack = 0; c.patch.sustain = 100; c.patch.release = 20;
@@ -236,6 +240,21 @@ int main(int argc, char** argv) {
             printf("For VoiceBudget.hpp:\n%s};\n", line.c_str());
             return 0;
         }
+        else if (!std::strcmp(argv[i], "--bass")) {   // what a track's BSS or 03 costs (one each a track, at most)
+            measureSeconds = 2;
+            const double none = measure({SampleVoice, 0, false}, 0).average;
+            printf("Engine with nothing playing: %.2f%%\n", none);
+            double cost[3];
+            const char* names[3] = {"BSS", "BSS + swarm", "03"};
+            const Setup setups[3] = {{BssVoiceKind, 0, false}, {BssVoiceKind, 1, false}, {AcidVoiceKind, 0, false}};
+            for (int k = 0; k < 3; k++) {
+                const Load l = measure(setups[k], 16);   // one on each track
+                cost[k] = std::max(0., (l.average - none) / 16);
+                printf("  %-12s %.3f%% a track (16 tracks: %.1f%%, worst buffer %.1f%%)\n", names[k], cost[k], l.average, l.worst);
+            }
+            printf("For VoiceBudget.hpp:\n    b.bss = %.2ff;   // with Swarm at full\n    b.acid = %.2ff;\n", std::max(cost[0], cost[1]), cost[2]);
+            return 0;
+        }
         else if (!std::strcmp(argv[i], "--stretch")) {   // how long time-stretching 2, 8 and 30 seconds of audio takes
             for (int seconds : {2, 8, 30}) {
                 std::vector<float> audio(size_t(seconds) * 48000 * 2);
@@ -247,7 +266,7 @@ int main(int argc, char** argv) {
             }
             return 0;
         }
-        else { fprintf(stderr, "usage: %s [--quick] [--rt] [--limits] [--buffer frames] [--rings-modes 4-60] [--stretch] [--effects] [--track-fx]\n", argv[0]); return 2; }
+        else { fprintf(stderr, "usage: %s [--quick] [--rt] [--limits] [--buffer frames] [--rings-modes 4-60] [--stretch] [--effects] [--track-fx] [--bass]\n", argv[0]); return 2; }
     }
     if (quick) { measureSeconds = .1; warmSeconds = .02; }
 

@@ -1,5 +1,5 @@
 #pragma once
-// Writes a Project as a .trkr file (version 21), the same keys and shapes the Mac writes,
+// Writes a Project as a .trkr file (version 22), the same keys and shapes the Mac writes,
 // so the Mac opens what the handheld saves and the handheld reads it back unchanged.
 #include <cmath>
 #include <cstdio>
@@ -37,7 +37,7 @@ inline std::string number(double v) {
 inline std::string writeProject(const Project& p) {
     using namespace project_writer;
     std::ostringstream o;
-    o << "{\n \"version\": 21,\n \"bpm\": " << p.bpm << ",\n \"volume\": " << p.volume << ",\n \"swing\": " << p.swing << ",\n \"newPatternLength\": " << p.newPatternLength << ",\n";
+    o << "{\n \"version\": 22,\n \"bpm\": " << p.bpm << ",\n \"volume\": " << p.volume << ",\n \"swing\": " << p.swing << ",\n \"newPatternLength\": " << p.newPatternLength << ",\n";
     o << " \"delay\": {\"division\": " << p.delay.division << ", \"feedback\": " << p.delay.feedback << ", \"mix\": " << p.delay.mix << "},\n";
     o << " \"reverb\": {\"size\": " << p.reverb.size << ", \"tone\": " << p.reverb.tone << ", \"mix\": " << p.reverb.mix << "},\n";
     o << " \"mixer\": [";
@@ -75,9 +75,15 @@ inline std::string writeProject(const Project& p) {
           << ", \"bpm\": " << number(s.bpm10 / 10.0) << ", \"sync\": " << (s.sync ? 1 : 0) << ", \"stretch\": " << (s.stretch ? 1 : 0)
           << ", \"drive\": " << s.fx.drive << ", \"driveType\": " << quoted(driveTypeKey(s.fx.driveType)) << ", \"reverb\": " << s.fx.reverb
           << ", \"eqLow\": " << s.fx.eqLow << ", \"eqMid\": " << s.fx.eqMid << ", \"eqFreq\": " << s.fx.eqFreq << ", \"eqHigh\": " << s.fx.eqHigh
-          << ",\n   \"synth\": {\"engine\": " << quoted(y.engine == PlaitsEngine ? "plaits" : y.engine == RingsEngine ? "rings" : "braids") << ", \"model\": " << y.model
+          << ",\n   \"synth\": {\"engine\": " << quoted(synthTypeKey(y.engine)) << ", \"model\": " << y.model
           << ", \"timbre\": " << y.timbre << ", \"colour\": " << y.colour << ", \"harmonics\": " << y.harmonics << ", \"position\": " << y.position
-          << ", \"attack\": " << y.attack << ", \"decay\": " << y.decay << ", \"sustain\": " << y.sustain << ", \"release\": " << y.release << "}"
+          << ", \"attack\": " << y.attack << ", \"decay\": " << y.decay << ", \"sustain\": " << y.sustain << ", \"release\": " << y.release;
+        if (isBassEngine(y.engine)) {
+            o << ", \"bass\": {";
+            for (int k = 0; k < bassControlCount(y.engine); k++) o << (k ? ", " : "") << quoted(bassControls(y.engine)[k].id) << ": " << y.bass[size_t(k)];
+            o << "}";
+        }
+        o << "}"
           << ",\n   \"table\": {\"on\": " << (s.table.on ? 1 : 0) << ", \"speed\": " << s.table.speed << ", \"length\": " << s.table.length << ", \"loop\": " << s.table.loop << ", \"rows\": [";
         for (int r = 0; r < TableRows; r++) {
             const TableRow& t = s.table.rows[size_t(r)];
