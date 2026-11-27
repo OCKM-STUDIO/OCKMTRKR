@@ -19,6 +19,7 @@ struct VoiceBudget {
     std::array<float, RingsModels> rings{};
     std::array<float, TrackFxTypes> trackFx{};   // a track effect slot in use, whatever plays
     float bss = 0, acid = 0;   // a track's BSS or 03 bass (one voice each, at most, per track)
+    float fmDrum = 0;          // an FM Kit hit
     bool limited() const { return total > 0; }
 };
 
@@ -59,6 +60,8 @@ inline VoiceBudget rg40xxvBudget() {
     // November 2026. BSS is costed with Swarm at full (3.01 without it).
     b.bss = 4.49f;
     b.acid = 6.77f;
+    // An FM Kit hit: a guess until measured on the handheld with `voice_bench --drums`.
+    b.fmDrum = 1.5f;
     return b;
 }
 

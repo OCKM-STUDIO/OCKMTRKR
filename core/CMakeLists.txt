@@ -51,13 +51,14 @@ target_compile_definitions(ockm_rings PRIVATE TEST)
 target_compile_options(ockm_rings PRIVATE -fwrapv ${OCKM_DSP_WARNINGS} ${OCKM_DSP_SANITIZE})
 target_link_libraries(ockm_rings PRIVATE ockm_plaits $<LINK_ONLY:ockm_braids>)
 
-# The BSS and 03 basses: ockm-dsp's instruments (MIT, pinned in vendor/ockm-dsp) and the MPC
-# Plugin SDK's dsp helpers they use (MIT, vendor/mpc-dsp), behind one adapter.
-add_library(ockm_bass STATIC synth/BassSynth.cpp)
-target_include_directories(ockm_bass PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_include_directories(ockm_bass SYSTEM PRIVATE ${VENDOR}/ockm-dsp ${VENDOR}/mpc-dsp)
-target_compile_features(ockm_bass PRIVATE cxx_std_17)
-target_compile_options(ockm_bass PRIVATE ${OCKM_DSP_SANITIZE})
+# The BSS and 03 basses and FM Kit's drums: ockm-dsp's instruments (MIT, pinned in
+# vendor/ockm-dsp) and the MPC Plugin SDK's dsp helpers they use (MIT, vendor/mpc-dsp), each
+# behind an adapter.
+add_library(ockm_instruments STATIC synth/BassSynth.cpp synth/DrumSynth.cpp)
+target_include_directories(ockm_instruments PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(ockm_instruments SYSTEM PRIVATE ${VENDOR}/ockm-dsp ${VENDOR}/mpc-dsp)
+target_compile_features(ockm_instruments PRIVATE cxx_std_17)
+target_compile_options(ockm_instruments PRIVATE ${OCKM_DSP_SANITIZE})
 
 # Time-stretch and pitch-shift (Signalsmith Stretch and Linear, MIT, header-only), compiled once
 # in engine/Stretch.cpp and always optimised: the library is up to 10x slower unoptimised.
@@ -70,7 +71,7 @@ target_compile_options(ockm_stretch PRIVATE -O2)
 # Header-only core. Include as "engine/Engine.hpp", "synth/BraidsSynth.hpp" and so on.
 add_library(ockm_core INTERFACE)
 target_include_directories(ockm_core INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(ockm_core INTERFACE ockm_braids ockm_plaits ockm_rings ockm_bass ockm_stretch)
+target_link_libraries(ockm_core INTERFACE ockm_braids ockm_plaits ockm_rings ockm_instruments ockm_stretch)
 target_compile_features(ockm_core INTERFACE cxx_std_17)
 
 # Voice benchmark: how many voices a machine can render in real time (see bench/voice_bench.cpp).
@@ -83,7 +84,7 @@ target_link_libraries(preset_render PRIVATE ockm_core)
 
 if(OCKM_CORE_TESTS)
   add_test(NAME core.voice_bench_smoke COMMAND voice_bench --quick)
-  foreach(test engine effects synth bass mixer arrangement pattern_length sample_edit voice_budget project edit presets stretch pitch loudness)
+  foreach(test engine effects synth bass drums mixer arrangement pattern_length sample_edit voice_budget project edit presets stretch pitch loudness)
     add_executable(core_${test}_test tests/${test}.cpp)
     target_link_libraries(core_${test}_test PRIVATE ockm_core)
     add_test(NAME core.${test} COMMAND core_${test}_test WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})

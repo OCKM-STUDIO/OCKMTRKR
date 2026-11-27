@@ -5,10 +5,10 @@ using namespace tracker;
 static bool projectInteger(id x,int low,int high){return [x isKindOfClass:NSNumber.class]&&std::isfinite([x doubleValue])&&[x doubleValue]==[x intValue]&&[x intValue]>=low&&[x intValue]<=high;}
 static NSDictionary* synthDictionary(SynthPatch p){
     NSMutableDictionary* d=[@{@"model":@(p.model),@"timbre":@(p.timbre),@"colour":@(p.colour),@"attack":@(p.attack),@"decay":@(p.decay),@"sustain":@(p.sustain),@"release":@(p.release),@"harmonics":@(p.harmonics),@"position":@(p.position),@"engine":@(synthTypeKey(p.engine))} mutableCopy];
-    if(isBassEngine(p.engine)){NSMutableDictionary* b=[NSMutableDictionary dictionary];for(int k=0;k<bassControlCount(p.engine);k++)b[@(bassControls(p.engine)[k].id)]=@(p.bass[size_t(k)]);d[@"bass"]=b;}
+    if(usesControls(p.engine)){NSMutableDictionary* b=[NSMutableDictionary dictionary];for(int k=0;k<engineControlCount(p.engine);k++)b[@(engineControls(p.engine)[k].id)]=@(p.controls[size_t(k)]);d[@"controls"]=b;}
     return d;}
 static SynthPatch synthFromDictionary(NSDictionary* p){SynthPatch s;s.model=[p[@"model"]intValue];s.timbre=[p[@"timbre"]intValue];s.colour=[p[@"colour"]intValue];s.attack=[p[@"attack"]intValue];s.decay=[p[@"decay"]intValue];s.sustain=[p[@"sustain"]intValue];s.release=[p[@"release"]intValue];if(p[@"harmonics"])s.harmonics=[p[@"harmonics"]intValue];if(p[@"position"])s.position=[p[@"position"]intValue];s.engine=[p[@"engine"]isKindOfClass:NSString.class]?std::max(0,synthEngineOf([p[@"engine"]UTF8String])):BraidsEngine;
-    if(isBassEngine(s.engine)){s.model=0;id b=p[@"bass"];for(int k=0;k<bassControlCount(s.engine);k++){const auto& c=bassControls(s.engine)[k];s.bass[size_t(k)]=[b isKindOfClass:NSDictionary.class]&&b[@(c.id)]?[b[@(c.id)]intValue]:c.def;}}
+    if(usesControls(s.engine)){s.model=0;id b=p[@"controls"];for(int k=0;k<engineControlCount(s.engine);k++){const auto& c=engineControls(s.engine)[k];s.controls[size_t(k)]=[b isKindOfClass:NSDictionary.class]&&b[@(c.id)]?[b[@(c.id)]intValue]:c.def;}}
     return s;}
 // An instrument's table as saved: {"on", "speed", "length", "loop", "rows": 16 x [tsp, vol, fx1, v1, fx2, v2]}.
 static NSDictionary* tableDictionary(const InstrumentTable& t){
@@ -116,21 +116,22 @@ static NSDictionary* normalizePatternProject(id p,int maxEffect=int(Colour),bool
 static NSDictionary* sampleEditDictionary(SampleEdit e){NSMutableArray* chops=[NSMutableArray array];for(int marker:e.chops)[chops addObject:@(marker)];return @{@"start":@(e.start),@"end":@(e.end),@"fadeIn":@(e.fadeIn),@"fadeOut":@(e.fadeOut),@"reverse":@(e.reverse),@"normalize":@(e.normalize),@"chops":chops};}
 static SampleEdit sampleEditFromDictionary(NSDictionary* e){SampleEdit edit;edit.start=[e[@"start"]intValue];edit.end=[e[@"end"]intValue];edit.fadeIn=[e[@"fadeIn"]intValue];edit.fadeOut=[e[@"fadeOut"]intValue];edit.reverse=[e[@"reverse"]boolValue];edit.normalize=[e[@"normalize"]boolValue];id chops=e[@"chops"];if([chops isKindOfClass:NSArray.class])for(id marker in chops)edit.chops.push_back([marker intValue]);return edit;}
 static NSDictionary* normalizeProject(id p){
-    if(![p isKindOfClass:NSDictionary.class]||!projectInteger(p[@"version"],1,22))return nil;
+    if(![p isKindOfClass:NSDictionary.class]||!projectInteger(p[@"version"],1,23))return nil;
     int version=[p[@"version"]intValue];
     BOOL edits=version>=9;NSMutableDictionary* input=[p mutableCopy];if(edits)input[@"version"]=@8;
-    // Version 22: BSS and 03 instruments. Their controls are checked here; the checks below
-    // then see a plain Braids synth, and the bass comes back at the end.
+    // Version 22: BSS and 03 instruments (their controls under "bass"); 23: FM Kit too, and
+    // "controls". Their controls are checked here; the checks below then see a plain Braids
+    // synth, and the instrument comes back at the end, its controls under "controls".
     NSMutableDictionary* basses=[NSMutableDictionary dictionary];
     if(version>=22&&[input[@"instruments"]isKindOfClass:NSArray.class]){
         NSMutableArray* bank=[input[@"instruments"] mutableCopy];
         for(NSUInteger i=0;i<bank.count;i++){id inst=bank[i];if(![inst isKindOfClass:NSDictionary.class]||![inst[@"type"]isKindOfClass:NSString.class])continue;
-            const int engine=synthEngineOf([inst[@"type"]UTF8String]);if(!isBassEngine(engine))continue;
+            const int engine=synthEngineOf([inst[@"type"]UTF8String]);if(!usesControls(engine))continue;if(isDrumEngine(engine)&&version<23)return nil;
             id patch=inst[@"synth"];if(![patch isKindOfClass:NSDictionary.class]||![patch[@"engine"]isEqual:inst[@"type"]])return nil;
-            id b=patch[@"bass"];if(![b isKindOfClass:NSDictionary.class])return nil;
-            for(int k=0;k<bassControlCount(engine);k++){const auto& c=bassControls(engine)[k];if(!projectInteger(b[@(c.id)],c.min,c.max))return nil;}
-            basses[@(i)]=@[inst[@"type"],patch];
-            NSMutableDictionary* plain=[inst mutableCopy];NSMutableDictionary* plainPatch=[patch mutableCopy];[plainPatch removeObjectForKey:@"bass"];plainPatch[@"engine"]=@"braids";plainPatch[@"model"]=@0;
+            id b=patch[version>=23?@"controls":@"bass"];if(![b isKindOfClass:NSDictionary.class])return nil;
+            for(int k=0;k<engineControlCount(engine);k++){const auto& c=engineControls(engine)[k];if(!projectInteger(b[@(c.id)],c.min,c.max))return nil;}
+            NSMutableDictionary* kept=[patch mutableCopy];[kept removeObjectForKey:@"bass"];kept[@"controls"]=b;basses[@(i)]=@[inst[@"type"],kept];
+            NSMutableDictionary* plain=[inst mutableCopy];NSMutableDictionary* plainPatch=[patch mutableCopy];[plainPatch removeObjectForKey:@"bass"];[plainPatch removeObjectForKey:@"controls"];plainPatch[@"engine"]=@"braids";plainPatch[@"model"]=@0;
             plain[@"type"]=@"braids";plain[@"synth"]=plainPatch;bank[i]=plain;}
         input[@"instruments"]=bank;}
     // Before version 19 a pattern stored 32 rows; the rest start empty. Version 19 stores 64.
@@ -215,7 +216,7 @@ static NSDictionary* normalizeProject(id p){
         result[@"reverb"]=@{@"size":v[@"size"],@"tone":v[@"tone"],@"mix":v[@"mix"]};}
     else result[@"reverb"]=@{@"size":@60,@"tone":@60,@"mix":@0};
     for(NSNumber* i in basses){NSMutableDictionary* inst=[instruments[i.unsignedIntegerValue] mutableCopy];inst[@"type"]=basses[i][0];inst[@"synth"]=basses[i][1];instruments[i.unsignedIntegerValue]=inst;}
-    result[@"patternLengths"]=lengths;result[@"instruments"]=instruments;result[@"version"]=@22;return result;
+    result[@"patternLengths"]=lengths;result[@"instruments"]=instruments;result[@"version"]=@23;return result;
 }
 
 // A project's sample on this Mac: at its saved path; else relative to the project's folder (an

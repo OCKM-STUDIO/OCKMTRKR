@@ -15,6 +15,7 @@
         if(event.keyCode==22||[key isEqual:@"6"]){[NSApp sendAction:shift?@selector(useRingsEngine:):@selector(showRingsPage:) to:self.synthTarget from:self];return YES;}
         if(event.keyCode==26||[key isEqual:@"7"]){[NSApp sendAction:shift?@selector(useBssEngine:):@selector(showBssPage:) to:self.synthTarget from:self];return YES;}
         if(event.keyCode==28||[key isEqual:@"8"]){[NSApp sendAction:shift?@selector(useAcidEngine:):@selector(showAcidPage:) to:self.synthTarget from:self];return YES;}
+        if(event.keyCode==25||[key isEqual:@"9"]){[NSApp sendAction:shift?@selector(useFmKitEngine:):@selector(showFmKitPage:) to:self.synthTarget from:self];return YES;}
         if([key isEqual:@"f"]&&shift){[NSApp sendAction:@selector(toggleSynthFavourite:) to:self.synthTarget from:self];return YES;}
         if([key isEqual:@"p"]&&shift){[NSApp sendAction:@selector(saveSynthPreset:) to:self.synthTarget from:self];return YES;}
         if([key isEqual:@"p"]){[NSApp sendAction:@selector(synthAudition:) to:self.synthTarget from:self];return YES;}

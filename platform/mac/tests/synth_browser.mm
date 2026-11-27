@@ -53,12 +53,17 @@ int main(){@autoreleasepool {
      [b useBssEngine:nil];assert(b->synthPatches[6].engine==BssEngine&&b->synthPage==BssEngine);
      int shown=0;for(NSSlider* s in b->bassSliders)shown+=!s.hidden;assert(shown==bssControlCount&&b->synthCategory.hidden&&b->synthModel.hidden&&b->synthSliders[0].hidden&&b->synthSliders[6].hidden);
      NSSlider* first=b->bassSliders[0];assert(first.tag==0&&[b->bassLabels[0].stringValue hasPrefix:@"Cutoff"]);   // MAIN's first: cutoff
-     first.doubleValue=77;[b bassSliderChanged:first];assert(b->synthPatches[6].bass[0]==77&&[[b project][@"instruments"][6][@"synth"][@"bass"][@"cutoff"]intValue]==77);
-     assert([b recallSynthPresetID:@"builtin:3:4"]&&b->synthPatches[6].bass==builtInPresets(BssEngine)[4].patch.bass);
+     first.doubleValue=77;[b bassSliderChanged:first];assert(b->synthPatches[6].controls[0]==77&&[[b project][@"instruments"][6][@"synth"][@"controls"][@"cutoff"]intValue]==77);
+     assert([b recallSynthPresetID:@"builtin:3:4"]&&b->synthPatches[6].controls==builtInPresets(BssEngine)[4].patch.controls);
      assert(!b->synthSavePreset.enabled);
      [b useAcidEngine:nil];assert(b->synthPatches[6].engine==AcidEngine);
      shown=0;for(NSSlider* s in b->bassSliders)shown+=!s.hidden;assert(shown==acidControlCount);
      NSSlider* wave=nil;for(NSSlider* s in b->bassSliders)if(!s.hidden&&s.tag==0)wave=s;assert(wave&&wave.maxValue==1&&[[b->bassLabels[[b->bassSliders indexOfObject:wave]] stringValue] hasSuffix:@"saw"]);
+     [b useFmKitEngine:nil];assert(b->synthPatches[6].engine==FmKitEngine&&b->synthPage==FmKitEngine);
+     shown=0;for(NSSlider* s in b->bassSliders)shown+=!s.hidden;assert(shown==fmControlCount&&b->synthCategory.hidden);
+     NSSlider* drum=nil;for(NSSlider* s in b->bassSliders)if(!s.hidden&&s.tag==0)drum=s;assert(drum&&drum.maxValue==7&&[[b->bassLabels[[b->bassSliders indexOfObject:drum]] stringValue] hasSuffix:@"kick"]);
+     assert([b recallSynthPresetID:@"builtin:5:19"]&&b->synthPatches[6].controls==builtInPresets(FmKitEngine)[19].patch.controls&&b->synthPatches[6].controls[0]==3);   // Warehouse Closed Hat
+     assert(!b->synthSavePreset.enabled);
      [b showBraidsPage:nil];assert(!b->synthCategory.hidden&&!b->synthSliders[0].hidden&&b->bassSliders[0].hidden);
      [b->synthWindow close];[b shutdown];
      puts("PASS: BSS and 03 pages: every control as a slider, presets, engine switching");}

@@ -281,7 +281,7 @@ int main() {
         for (int l : old.patternLengths) assert(l <= LegacyRows);
         Project q = old;q.newPatternLength = 16;q.patternLengths[0] = 64;q.patterns[0][63][0][0] = {67, 100, 0, NoEffect, 0};
         Project back;assert(parseProject(writeProject(q), back, why));
-        assert(back.version == 22 && back.newPatternLength == 16 && back.patternLengths[0] == 64 && back.patterns[0][63][0][0].note == 67);
+        assert(back.version == 23 && back.newPatternLength == 16 && back.patternLengths[0] == 64 && back.patterns[0][63][0][0].note == 67);
         assert(writeProject(back) == writeProject(q));
         std::string text = writeProject(q);const auto at = text.find("\"newPatternLength\": 16");assert(at != std::string::npos);
         text.replace(at, 22, "\"newPatternLength\": 65");assert(!parseProject(text, back, why));
@@ -303,12 +303,30 @@ int main() {
         q.instruments[11].type = "acid"; q.instruments[11].synth = builtInPresets(AcidEngine)[3].patch;
         q.patterns[0][1][2][0] = {40, 100, 11, Acid, AcidBoth};
         assert(parseProject(writeProject(q), back, why));
-        assert(back.instruments[10].synth.engine == BssEngine && back.instruments[10].synth.bass == q.instruments[10].synth.bass);
-        assert(back.instruments[11].synth.engine == AcidEngine && back.instruments[11].synth.bass[7] == 28 && back.patterns[0][1][2][0].effect == Acid && back.patterns[0][1][2][0].value == AcidBoth);
+        assert(back.instruments[10].synth.engine == BssEngine && back.instruments[10].synth.controls == q.instruments[10].synth.controls);
+        assert(back.instruments[11].synth.engine == AcidEngine && back.instruments[11].synth.controls[7] == 28 && back.patterns[0][1][2][0].effect == Acid && back.patterns[0][1][2][0].value == AcidBoth);
         assert(writeProject(back) == writeProject(q));
         {std::string text = writeProject(q); const auto at = text.find("\"grit\": 28"); text.replace(at, 11, "\"grit\": 101"); assert(!parseProject(text, back, why));}
         {std::string text = writeProject(q); const auto at = text.find("\"swarm\": "); text.replace(at, 9, "\"swarn\": "); assert(!parseProject(text, back, why));}
         printf("PASS: version 22: BSS and 03 instruments and the A effect\n");
+        // Version 23: FM Kit drums; the engines' controls saved as "controls" (version 22: "bass").
+        q.instruments[12].type = "fmkit"; q.instruments[12].synth = builtInPresets(FmKitEngine)[8 * 2 + 3].patch;   // Warehouse Closed Hat
+        assert(parseProject(writeProject(q), back, why));
+        assert(back.instruments[12].synth.engine == FmKitEngine && back.instruments[12].synth.controls == q.instruments[12].synth.controls && back.instruments[12].synth.controls[0] == 3);
+        assert(writeProject(back) == writeProject(q));
+        {std::string text = writeProject(q); const auto at = text.find("\"velmorph\": "); text.replace(at, 13, "\"velmorph\": 200, \"x\": "); assert(!parseProject(text, back, why));}
+        {   // a version 22 file keeps its basses under "bass"
+            std::string text = writeProject(q); text.replace(text.find("\"version\": 23"), 13, "\"version\": 22");
+            const auto fm = text.find("\"fmkit\""); text.replace(fm, 7, "\"acid\""); assert(!parseProject(text, back, why));   // no FM Kit before 23
+            text = writeProject(q); text.replace(text.find("\"version\": 23"), 13, "\"version\": 22");
+            for (size_t at = text.find("\"controls\""); at != std::string::npos; at = text.find("\"controls\"")) text.replace(at, 10, "\"bass\"");
+            assert(!parseProject(text, back, why));   // FM Kit isn't a version 22 type
+            q.instruments[12] = InstrumentSpec{}; text = writeProject(q); text.replace(text.find("\"version\": 23"), 13, "\"version\": 22");
+            for (size_t at = text.find("\"controls\""); at != std::string::npos; at = text.find("\"controls\"")) text.replace(at, 10, "\"bass\"");
+            if (!parseProject(text, back, why)) printf("v22: %s\n", why.c_str());
+            assert(parseProject(text, back, why) && back.instruments[10].synth.controls == q.instruments[10].synth.controls);
+        }
+        printf("PASS: version 23: FM Kit drums, and version 22's basses still read\n");
     }
     return 0;
 }

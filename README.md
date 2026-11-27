@@ -58,9 +58,20 @@ Rings, Mutable Instruments' resonator, is the third engine. **Command-6** shows 
 - **A** on a step (shown ACD on the Mac): **ACC** an accent, **SLD** a slide from the note before (it glides there without a new attack; BSS's glide time is its Glide control, 03's its Slide time) and **BTH** both. A slide after an OFF glides in from where the last note was.
 - **T** moves the cutoff and **B** the envelope depth (BSS's env amount, 03's env mod), on a note's step, on blank steps under a held or sliding note, and in tables, so a table sweeps the filter within a step.
 
-On the handheld they're **BSS…** and **03…** in an instrument's menu. The Synth editor shows one page at a time; **◀▶** turns the page. In the instrument list they're marked **b** and **3**. On the Mac, the Synth window has a **BSS page (⌘7)** and an **03 page (⌘8)**; Shift with the number uses that engine in the current slot. Each shows a slider for every control, in page order, in place of the model browser, and the Presets menu holds the built-in sounds (saving your own BSS and 03 presets isn't there yet). Patterns show and type **A** as ACD. On the handheld a BSS costs about 4.5% of the processor (3% without Swarm) and an 03 about 6.8%, measured with `voice_bench --bass`; the voice budget counts them.
+On the handheld they're **Bass… → BSS…** and **Bass… → 03…** in an instrument's menu. The Synth editor shows one page at a time; **◀▶** turns the page. In the instrument list they're marked **b** and **3**. On the Mac, the Synth window has a **BSS page (⌘7)** and an **03 page (⌘8)**; Shift with the number uses that engine in the current slot. Each shows a slider for every control, in page order, in place of the model browser, and the Presets menu holds the built-in sounds (saving your own BSS and 03 presets isn't there yet). Patterns show and type **A** as ACD. On the handheld a BSS costs about 4.5% of the processor (3% without Swarm) and an 03 about 6.8%, measured with `voice_bench --bass`; the voice budget counts them.
 
-The built-in presets (Plaits, Braids, Rings, BSS and 03) are listed in each page's Presets menu under your own saved ones.
+## FM Kit drums
+
+**FM Kit** is OCKM FM Kit's eight FM drums, from ockm-dsp, the same sound as the plugin. An FM Kit instrument is **one drum**: the kit is the instrument type and each drum is a preset. The 64 presets are the plugin's eight kits (Init, Deep House, Warehouse, Minimal, Industrial, Rumble, Lo-Fi House, Acid Partner), one for each drum: kick, snare, clap, closed hat, open hat, low tom, high tom and perc. So a beat uses an instrument for each drum, as samples do.
+
+- A hit rings out on its own envelope and frees itself; letting go doesn't stop it. A new hit in the same note column cuts the one before with a short fade, and an OFF cuts it within 35 ms. Hits on different tracks or columns overlap.
+- The note tunes the drum from **C-4** (C-4 plays it as set; C-5 an octave up), up to the Tune control's ±24 semitones.
+- Nine controls in three pages: MAIN (drum, tune, decay, tone), MORE (morph, drive, level) and FEEL (variation, vel > morph). Choosing another drum starts it from the Init kit's settings for that drum, as on the plugin.
+- **T** moves Tone and **B** moves Morph on the hit's step (a drum takes them as it starts).
+
+On the handheld, an instrument's menu is grouped so it stays short: **Sample…**, **Synth…** (Plaits, Braids, Rings), **Bass…** (BSS, 03) and **Drums…** (FM Kit). A family with one engine goes straight to its presets; **B** goes back up. In the instrument list FM Kit is marked **F**. On the Mac it's the **FM Kit page (⌘9)** in the Synth window; ⇧⌘9 uses it in the current slot. An FM Kit hit is costed at 1.5% of the handheld's processor until it's measured there with `voice_bench --drums` (about 0.13% a hit on an M-series Mac).
+
+The built-in presets (Plaits, Braids, Rings, BSS, 03 and FM Kit) are listed in each page's Presets menu under your own saved ones.
 
 **Shift-Command-P** in the synth window opens **Save preset…**. Give the sound a name and press Return to save its model, Timbre, Colour, Attack, Decay, Sustain and Release. **Command-3** focuses the Presets menu; choose a name to recall it into the current synth slot (or an empty slot). Presets are available across projects and launches, and are also listed in Favourites. Filters, delay and track mix remain separate.
 

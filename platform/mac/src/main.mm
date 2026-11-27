@@ -421,7 +421,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     NSMutableArray* counts=[NSMutableArray array];for(int count:columnCounts)[counts addObject:@(count)];
     NSMutableArray* mix=[NSMutableArray array];for(auto m:trackMix)[mix addObject:@{@"level":@(m.level),@"pan":@(m.pan),@"mute":@(m.mute),@"solo":@(m.solo)}];
     NSMutableArray* lengths=[NSMutableArray array];for(int length:patternLengths)[lengths addObject:@(length)];
-    return @{@"version":@22,@"trackFx":[self trackFxList],@"patternNames":[self patternNameList],@"trackNames":[trackNames copy],@"newPatternLength":@(newPatternLength),@"reverb":@{@"size":@(reverbSettings.size),@"tone":@(reverbSettings.tone),@"mix":@(reverbSettings.mix)},@"patternLengths":lengths,@"mixer":mix,@"swing":@(swingControl.integerValue),@"delay":@{@"division":@(delaySettings.division),@"feedback":@(delaySettings.feedback),@"mix":@(delaySettings.mix)},@"bpm":@(tempo.integerValue),@"volume":@(volume.integerValue),@"instruments":instruments,@"patterns":bank,@"columns":counts,@"song":songOrder};
+    return @{@"version":@23,@"trackFx":[self trackFxList],@"patternNames":[self patternNameList],@"trackNames":[trackNames copy],@"newPatternLength":@(newPatternLength),@"reverb":@{@"size":@(reverbSettings.size),@"tone":@(reverbSettings.tone),@"mix":@(reverbSettings.mix)},@"patternLengths":lengths,@"mixer":mix,@"swing":@(swingControl.integerValue),@"delay":@{@"division":@(delaySettings.division),@"feedback":@(delaySettings.feedback),@"mix":@(delaySettings.mix)},@"bpm":@(tempo.integerValue),@"volume":@(volume.integerValue),@"instruments":instruments,@"patterns":bank,@"columns":counts,@"song":songOrder};
 }
 -(void)markChanged {changed=YES;recoveryPending=YES;self.window.documentEdited=YES;}
 -(BOOL)write:(NSDictionary*)p to:(NSURL*)url {
@@ -503,7 +503,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     std::array<Sample,Instruments> samples;NSMutableArray* newNames=[NSMutableArray array];NSMutableArray* newPaths=[NSMutableArray array];NSMutableArray* newDemos=[NSMutableArray array];
     for(int i=0;i<Instruments;i++){
         id inst=p[@"instruments"][i];NSString* path=inst[@"path"];int demoID=[inst[@"demo"]intValue];NSString* error=nil;
-        if(synthEngineOf([inst[@"type"]UTF8String])>=0){samples[i].synth=true;const int kind=synthEngineOf([inst[@"type"]UTF8String]);int model=[inst[@"synth"][@"model"]intValue];[newNames addObject:isBassEngine(kind)?@(synthEngineName(kind)):[NSString stringWithFormat:@"%s · %s",synthEngineName(kind),kind==PlaitsEngine?plaitsModelNames[model]:kind==RingsEngine?ringsModelNames[model]:synthModelNames[model]]];}
+        if(synthEngineOf([inst[@"type"]UTF8String])>=0){samples[i].synth=true;const int kind=synthEngineOf([inst[@"type"]UTF8String]);int model=[inst[@"synth"][@"model"]intValue];[newNames addObject:usesControls(kind)?@(synthEngineName(kind)):[NSString stringWithFormat:@"%s · %s",synthEngineName(kind),kind==PlaitsEngine?plaitsModelNames[model]:kind==RingsEngine?ringsModelNames[model]:synthModelNames[model]]];}
         else if(path.length){NSString* found=findSampleFile(path,openingFolder?openingFolder:projectURL.URLByDeletingLastPathComponent);if(found)path=found;
             if(!loadSample([NSURL fileURLWithPath:path],samples[i],&error)){[self message:[NSString stringWithFormat:@"Could not load %@. %@",path.lastPathComponent,error]];return NO;}[newNames addObject:path.lastPathComponent];}
         else if(demoID>=0){samples[i]=demo(demoID);[newNames addObject:@[@"Glass • demo",@"Kick • demo",@"Hat • demo",@"Bass • demo"][demoID]];}
@@ -599,8 +599,9 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     if(engine.samples[selectedInstrument].synth){
         BOOL plaits=synthPatches[selectedInstrument].engine==PlaitsEngine,rings=synthPatches[selectedInstrument].engine==RingsEngine;auto patch=synthPatches[selectedInstrument];
         const int kind=patch.engine;
-        text(isBassEngine(kind)?[NSString stringWithFormat:@"%s · MONO BASS",kind==BssEngine?"BSS":"03"]:plaits?@"PLAITS · LIVE SYNTH":rings?@"RINGS · LIVE SYNTH":@"BRAIDS · LIVE SYNTH",720,457,13,accent(),true);
-        if(isBassEngine(kind))text([NSString stringWithFormat:@"CUT %03d  /  %s %03d",patch.bass[size_t(bassTimbreControl(kind))],kind==BssEngine?"ENV":"MOD",patch.bass[size_t(bassColourControl(kind))]],720,483,12,ink(),true);else
+        text(isDrumEngine(kind)?@"FM KIT · DRUM":isBassEngine(kind)?[NSString stringWithFormat:@"%s · MONO BASS",kind==BssEngine?"BSS":"03"]:plaits?@"PLAITS · LIVE SYNTH":rings?@"RINGS · LIVE SYNTH":@"BRAIDS · LIVE SYNTH",720,457,13,accent(),true);
+        if(isDrumEngine(kind))text([NSString stringWithFormat:@"%@  /  TONE %03d  /  MORPH %03d",[[@(engineControls(kind)[0].options) componentsSeparatedByString:@"|"][(NSUInteger)std::clamp(patch.controls[0],0,7)] uppercaseString],patch.controls[size_t(engineTimbreControl(kind))],patch.controls[size_t(engineColourControl(kind))]],720,483,12,ink(),true);else
+        if(isBassEngine(kind))text([NSString stringWithFormat:@"CUT %03d  /  %s %03d",patch.controls[size_t(engineTimbreControl(kind))],kind==BssEngine?"ENV":"MOD",patch.controls[size_t(engineColourControl(kind))]],720,483,12,ink(),true);else
         text(plaits?[NSString stringWithFormat:@"HAR %03d  /  TIM %03d  /  MOR %03d",patch.harmonics,patch.timbre,patch.colour]:rings?[NSString stringWithFormat:@"STR %03d BRI %03d DAM %03d POS %03d",patch.harmonics,patch.timbre,patch.colour,patch.position]:[NSString stringWithFormat:@"TIM %03d  /  COL %03d",patch.timbre,patch.colour],720,483,12,ink(),true);
         text(@"Note = pitch · OFF releases envelope",720,512,11,ink());
     }else text([NSString stringWithFormat:@"%.2f sec  ·  stereo",pcm.size()/2/Rate],720,512,11,color(.55,.63,.69),true);

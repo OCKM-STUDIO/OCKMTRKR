@@ -26,19 +26,19 @@ struct SynthPatch {
     // Braids: timbre, colour. Plaits: harmonics, timbre, morph (in colour).
     // Rings: structure (in harmonics), brightness (timbre), damping (colour), position.
     int model=1,timbre=40,colour=50,attack=2,decay=25,sustain=75,release=20,engine=BraidsEngine,harmonics=50,position=50;
-    // BSS and 03: their controls, in the order of bssControls / acidControls (the rest unused).
-    std::array<int,BassControlCount> bass{};
+    // BSS, 03 and FM Kit: their controls, in the order of engineControls (the rest unused).
+    std::array<int,EngineControlCount> controls{};
 };
-inline bool knownEngine(int e){return e==BraidsEngine||e==PlaitsEngine||e==RingsEngine||isBassEngine(e);}
+inline bool knownEngine(int e){return e==BraidsEngine||e==PlaitsEngine||e==RingsEngine||usesControls(e);}
 // An instrument's type in project files, and back ("sample" or anything else: -1).
-inline const char* synthTypeKey(int e){return e==PlaitsEngine?"plaits":e==RingsEngine?"rings":e==BssEngine?"bss":e==AcidEngine?"acid":"braids";}
-inline int synthEngineOf(const std::string& type){for(int e:{BraidsEngine,PlaitsEngine,RingsEngine,BssEngine,AcidEngine})if(type==synthTypeKey(e))return e;return -1;}
+inline const char* synthTypeKey(int e){return e==PlaitsEngine?"plaits":e==RingsEngine?"rings":e==BssEngine?"bss":e==AcidEngine?"acid":e==FmKitEngine?"fmkit":"braids";}
+inline int synthEngineOf(const std::string& type){for(int e:{BraidsEngine,PlaitsEngine,RingsEngine,BssEngine,AcidEngine,FmKitEngine})if(type==synthTypeKey(e))return e;return -1;}
 // What the screens call each engine.
-inline const char* synthEngineName(int e){return e==PlaitsEngine?"Plaits":e==RingsEngine?"Rings":e==BssEngine?"BSS":e==AcidEngine?"03":"Braids";}
+inline const char* synthEngineName(int e){return e==PlaitsEngine?"Plaits":e==RingsEngine?"Rings":e==BssEngine?"BSS":e==AcidEngine?"03":e==FmKitEngine?"FM Kit":"Braids";}
 inline SynthPatch clampPatch(SynthPatch p){
     p.engine=knownEngine(p.engine)?p.engine:BraidsEngine;
-    p.model=isBassEngine(p.engine)?0:std::clamp(p.model,0,(p.engine==PlaitsEngine?PlaitsModels:p.engine==RingsEngine?RingsModels:SynthModels)-1);p.position=std::clamp(p.position,0,100);
-    for(int i=0;i<BassControlCount;i++){if(i<bassControlCount(p.engine)){const auto& c=bassControls(p.engine)[i];p.bass[size_t(i)]=std::clamp(p.bass[size_t(i)],c.min,c.max);}else p.bass[size_t(i)]=0;}
+    p.model=usesControls(p.engine)?0:std::clamp(p.model,0,(p.engine==PlaitsEngine?PlaitsModels:p.engine==RingsEngine?RingsModels:SynthModels)-1);p.position=std::clamp(p.position,0,100);
+    for(int i=0;i<EngineControlCount;i++){if(i<engineControlCount(p.engine)){const auto& c=engineControls(p.engine)[i];p.controls[size_t(i)]=std::clamp(p.controls[size_t(i)],c.min,c.max);}else p.controls[size_t(i)]=0;}
     p.timbre=std::clamp(p.timbre,0,100);p.colour=std::clamp(p.colour,0,100);p.harmonics=std::clamp(p.harmonics,0,100);
     p.attack=std::clamp(p.attack,0,100);p.decay=std::clamp(p.decay,0,100);
     p.sustain=std::clamp(p.sustain,0,100);p.release=std::clamp(p.release,0,100);return p;
@@ -47,7 +47,7 @@ inline SynthPatch clampPatch(SynthPatch p){
 // slowly, so the resonator's own ring isn't cut short.
 inline SynthPatch newSynthPatch(int engine){
     SynthPatch p;p.engine=knownEngine(engine)?engine:BraidsEngine;
-    if(isBassEngine(p.engine)){p.model=0;for(int i=0;i<bassControlCount(p.engine);i++)p.bass[size_t(i)]=bassControls(p.engine)[i].def;}
+    if(usesControls(p.engine)){p.model=0;for(int i=0;i<engineControlCount(p.engine);i++)p.controls[size_t(i)]=engineControls(p.engine)[i].def;}
     if(p.engine==PlaitsEngine){p.model=0;p.timbre=50;}
     if(p.engine==RingsEngine){p.model=0;p.harmonics=40;p.timbre=50;p.colour=55;p.position=30;p.attack=0;p.decay=50;p.sustain=100;p.release=75;}
     return p;

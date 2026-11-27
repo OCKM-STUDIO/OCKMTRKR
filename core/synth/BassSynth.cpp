@@ -30,7 +30,7 @@ struct BassUnit::Impl {
     ockm::AcidInstrument acid;
     bool bssReady = false, acidReady = false;
     int engine = -1;
-    std::array<int, BassControlCount> applied{};
+    std::array<int, EngineControlCount> applied{};
     bool appliedAny = false;
     float gain = 1;   // 03's Grit make-up
     std::array<ockm::Event, 8> events{};
@@ -48,11 +48,11 @@ struct BassUnit::Impl {
     }
     void push(const ockm::Event& e) { if (eventCount < int(events.size())) events[size_t(eventCount++)] = e; }
     void apply(const int* values, int timbre, int colour) {
-        std::array<int, BassControlCount> want{};
-        const int n = bassControlCount(engine);
+        std::array<int, EngineControlCount> want{};
+        const int n = engineControlCount(engine);
         for (int i = 0; i < n; i++) want[size_t(i)] = values[i];
-        if (timbre >= 0) want[size_t(bassTimbreControl(engine))] = timbre;
-        if (colour >= 0) want[size_t(bassColourControl(engine))] = colour;
+        if (timbre >= 0) want[size_t(engineTimbreControl(engine))] = timbre;
+        if (colour >= 0) want[size_t(engineColourControl(engine))] = colour;
         if (appliedAny && want == applied) return;
         if (engine == AcidEngine) {
             const char* ids[] = {"wave", "cutoff", "reso", "envmod", "decay", "accent", "slide"};

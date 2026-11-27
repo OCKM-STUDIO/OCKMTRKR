@@ -1,0 +1,126 @@
+#pragma once
+// Synth engines whose sound is a table of their own controls, kept by id in projects (as in
+// the OCKM apps they come from): OCKM BSS and OCKM-03 (mono, one per track: BassSynth.hpp)
+// and OCKM FM Kit's drums (DrumSynth.hpp). The screens show the controls in pages of up to four.
+
+namespace tracker {
+
+constexpr int BssEngine = 3, AcidEngine = 4, FmKitEngine = 5;
+constexpr int EngineControlCount = 15;   // the most any has
+// Mono, one voice a track, sliding from note to note.
+constexpr bool isBassEngine(int engine) { return engine == BssEngine || engine == AcidEngine; }
+// One drum a note, ringing out by itself.
+constexpr bool isDrumEngine(int engine) { return engine == FmKitEngine; }
+// The engines whose sound is their own controls, below (not the Braids, Plaits and Rings knobs).
+constexpr bool usesControls(int engine) { return isBassEngine(engine) || isDrumEngine(engine); }
+
+// A control: its id (kept in projects, never renamed), its name, its range and default, and
+// a switch's position names ("saw|square"), else "".
+struct EngineControl { const char* id; const char* name; int min, max, def; const char* options; };
+// A page of up to four controls, as the apps show them.
+struct EnginePage { const char* name; int controls[4]; int count; };
+
+inline constexpr EngineControl bssControls[] = {
+    {"cutoff", "Cutoff", 0, 100, 42, ""}, {"decay", "Decay", 0, 100, 40, ""}, {"reso", "Resonance", 0, 100, 25, ""},
+    {"envamt", "Env amount", 0, 100, 50, ""}, {"sub", "Sub", 0, 100, 50, ""}, {"saw", "Saw", 0, 100, 30, ""},
+    {"detune", "Detune", 0, 100, 10, ""}, {"glide", "Glide", 0, 100, 0, ""}, {"attack", "Attack", 0, 100, 0, ""},
+    {"sustain", "Sustain", 0, 100, 25, ""}, {"release", "Release", 0, 100, 10, ""}, {"drive", "Drive", 0, 100, 0, ""},
+    {"velfilt", "Vel > filter", 0, 100, 30, ""}, {"tone", "Tone", 0, 100, 30, ""}, {"swarm", "Swarm", 0, 100, 0, ""},
+};
+inline constexpr EnginePage bssPages[] = {
+    {"MAIN", {0, 1, 2, 3}, 4}, {"TONE", {4, 5, 6, 13}, 4}, {"AMP", {8, 9, 10, 12}, 4}, {"MORE", {7, 11, 14, 0}, 3},
+};
+inline constexpr EngineControl acidControls[] = {
+    {"wave", "Wave", 0, 1, 0, "saw|square"}, {"cutoff", "Cutoff", 0, 100, 38, ""}, {"reso", "Resonance", 0, 100, 60, ""},
+    {"envmod", "Env mod", 0, 100, 50, ""}, {"decay", "Decay", 0, 100, 53, ""}, {"accent", "Accent", 0, 100, 50, ""},
+    {"slide", "Slide time", 0, 100, 20, ""}, {"grit", "Grit", 0, 100, 0, ""},
+};
+inline constexpr EnginePage acidPages[] = {{"MAIN", {1, 2, 3, 4}, 4}, {"MORE", {5, 6, 7, 0}, 4}};
+// OCKM FM Kit: one drum, its sound picked by Drum. Tune is in semitones; a note tunes it
+// further from C-4. Its eight kits are the presets (fmKits).
+inline constexpr EngineControl fmControls[] = {
+    {"type", "Drum", 0, 7, 0, "kick|snare|clap|closed hat|open hat|low tom|high tom|perc"},
+    {"tune", "Tune", -24, 24, 0, ""}, {"decay", "Decay", 0, 100, 50, ""}, {"tone", "Tone", 0, 100, 30, ""},
+    {"level", "Level", 0, 100, 80, ""}, {"morph", "Morph", 0, 100, 50, ""}, {"drive", "Drive", 0, 100, 0, ""},
+    {"variation", "Variation", 0, 100, 0, ""}, {"velmorph", "Vel > morph", 0, 100, 0, ""},
+};
+inline constexpr EnginePage fmPages[] = {{"MAIN", {0, 1, 2, 3}, 4}, {"MORE", {5, 6, 4, 0}, 3}, {"FEEL", {7, 8, 0, 0}, 2}};
+// OCKM FM Kit's kits (ockm-dsp's instruments/fm_drum.h, MIT, OCKM): {Tune, Decay, Tone, Level,
+// Morph} for each drum in Drum's order, and each kit's {Variation, Vel > morph, Drive}.
+constexpr int FmKits = 8, FmDrums = 8;
+inline constexpr const char* fmKitNames[FmKits] = {"Init", "Deep House", "Warehouse", "Minimal", "Industrial", "Rumble", "Lo-Fi House", "Acid Partner"};
+inline constexpr const char* fmDrumNames[FmDrums] = {"Kick", "Snare", "Clap", "Closed Hat", "Open Hat", "Low Tom", "High Tom", "Perc"};
+inline constexpr int fmKits[FmKits][FmDrums][5] = {
+    {{0, 50, 30, 80, 50}, {0, 45, 35, 80, 50}, {0, 45, 50, 80, 50}, {0, 30, 60, 70, 50},
+     {0, 50, 60, 65, 50}, {0, 50, 25, 75, 50}, {0, 50, 25, 75, 50}, {0, 30, 45, 70, 50}},
+    {{-2, 55, 20, 85, 35}, {-2, 40, 20, 70, 40}, {-1, 60, 35, 75, 60}, {-3, 25, 40, 60, 30},
+     {-3, 45, 40, 55, 30}, {-2, 55, 15, 70, 40}, {-2, 55, 15, 70, 40}, {-5, 25, 25, 65, 45}},
+    {{-4, 75, 35, 90, 70}, {0, 35, 50, 70, 70}, {0, 40, 60, 75, 55}, {2, 20, 80, 70, 75},
+     {0, 60, 85, 65, 80}, {-3, 35, 30, 70, 60}, {-1, 30, 30, 70, 60}, {5, 10, 60, 65, 20}},
+    {{0, 20, 60, 85, 55}, {3, 15, 40, 70, 20}, {2, 15, 40, 70, 0}, {5, 8, 50, 65, 20},
+     {5, 25, 50, 55, 25}, {2, 20, 40, 65, 85}, {4, 15, 40, 65, 85}, {12, 5, 50, 70, 0}},
+    {{-5, 60, 75, 90, 95}, {-3, 50, 90, 75, 100}, {-2, 50, 85, 75, 80}, {0, 30, 100, 70, 100},
+     {-2, 70, 100, 65, 100}, {-6, 50, 70, 70, 100}, {-4, 50, 70, 70, 100}, {0, 45, 90, 70, 75}},
+    {{-6, 90, 25, 90, 30}, {0, 40, 40, 65, 50}, {0, 50, 50, 70, 50}, {4, 15, 60, 65, 60},
+     {3, 35, 60, 55, 60}, {-14, 85, 30, 70, 10}, {-5, 50, 30, 65, 45}, {0, 25, 45, 60, 25}},
+    {{-3, 50, 15, 85, 25}, {-4, 55, 25, 80, 35}, {-3, 70, 20, 75, 70}, {-7, 30, 20, 60, 15},
+     {-7, 50, 20, 55, 15}, {-5, 55, 15, 70, 30}, {-5, 55, 15, 70, 30}, {-7, 30, 20, 60, 50}},
+    {{0, 35, 40, 85, 60}, {2, 30, 45, 70, 55}, {1, 35, 55, 80, 45}, {3, 20, 70, 70, 55},
+     {2, 65, 70, 65, 60}, {0, 40, 30, 70, 50}, {2, 35, 30, 70, 50}, {7, 40, 60, 65, 90}}};
+inline constexpr int fmKitFeel[FmKits][3] = {{0, 0, 0}, {25, 30, 10}, {15, 40, 45}, {10, 50, 0}, {20, 30, 80}, {15, 25, 35}, {40, 20, 25}, {15, 35, 30}};
+
+inline constexpr int bssControlCount = int(sizeof bssControls / sizeof bssControls[0]);
+inline constexpr int acidControlCount = int(sizeof acidControls / sizeof acidControls[0]);
+inline constexpr int fmControlCount = int(sizeof fmControls / sizeof fmControls[0]);
+static_assert(bssControlCount <= EngineControlCount && acidControlCount <= EngineControlCount && fmControlCount <= EngineControlCount);
+
+constexpr const EngineControl* engineControls(int engine) { return engine == AcidEngine ? acidControls : engine == FmKitEngine ? fmControls : bssControls; }
+constexpr int engineControlCount(int engine) { return engine == AcidEngine ? acidControlCount : engine == BssEngine ? bssControlCount : engine == FmKitEngine ? fmControlCount : 0; }
+constexpr const EnginePage* enginePages(int engine) { return engine == AcidEngine ? acidPages : engine == FmKitEngine ? fmPages : bssPages; }
+constexpr int enginePageCount(int engine) { return engine == AcidEngine ? 2 : engine == FmKitEngine ? 3 : 4; }
+// T and B on a step (or in a table) move these: the basses' cutoff and envelope depth; a
+// drum's Tone and Morph.
+constexpr int engineTimbreControl(int engine) { return engine == AcidEngine ? 1 : engine == FmKitEngine ? 3 : 0; }
+constexpr int engineColourControl(int engine) { return engine == FmKitEngine ? 5 : 3; }
+constexpr int engineFind(int engine, const char* id) {
+    for (int i = 0; i < engineControlCount(engine); i++) {
+        const char* a = engineControls(engine)[i].id; const char* b = id;
+        while (*a && *a == *b) { a++; b++; }
+        if (!*a && !*b) return i;
+    }
+    return -1;
+}
+
+// What each control does, for the Synth editors' help.
+inline const char* engineHelp(int engine, int k) {
+    static const char* bss[] = {
+        "Cutoff - how open the filter is. T on a step moves it.", "Decay - how long the filter and the pluck take to close.",
+        "Resonance - the filter's peak at the cutoff.", "Env amount - how far each note opens the filter. B on a step moves it.",
+        "Sub - the sine an octave below.", "Saw - the bright saw on top.", "Detune - the saws pulled apart for width.",
+        "Glide - how long a slide (A: SLD) takes to reach the new note.", "Attack - how fast the note comes in.",
+        "Sustain - the level held while the note is on.", "Release - how long it fades after the note ends.",
+        "Drive - warm saturation.", "Vel > filter - how much harder notes open the filter.", "Tone - the high end, from dark to bright.",
+        "Swarm - six more detuned saws, spread wide."};
+    static const char* acid[] = {
+        "Wave - saw or square.", "Cutoff - the filter's opening. T on a step moves it.", "Resonance - the squelch.",
+        "Env mod - how far each note opens the filter. B on a step moves it.", "Decay - how long the filter takes to close.",
+        "Accent - how much an accented step (A: ACC) punches.", "Slide time - how long a slide (A: SLD) takes.",
+        "Grit - drive, then overdrive, then a muffler; the level stays level."};
+    static const char* fm[] = {
+        "Drum - which of the kit's eight this plays.", "Tune - in semitones. The note tunes it further: C-4 as set.",
+        "Decay - how long it rings.", "Tone - dark to bright. T on a step moves it.", "Level - the drum's own loudness.",
+        "Morph - from round and simple to hard and metallic. B on a step moves it.", "Drive - saturation.",
+        "Variation - every hit a little different, like a real player.", "Vel > morph - harder hits push Morph up, softer pull it down."};
+    if (engine == AcidEngine) return k >= 0 && k < acidControlCount ? acid[k] : "";
+    if (engine == FmKitEngine) return k >= 0 && k < fmControlCount ? fm[k] : "";
+    return k >= 0 && k < bssControlCount ? bss[k] : "";
+}
+// The control at position k when the pages are read in order (every control is on one page).
+constexpr int engineControlInPageOrder(int engine, int k) {
+    int n = 0;
+    for (int g = 0; g < enginePageCount(engine); g++)
+        for (int j = 0; j < enginePages(engine)[g].count; j++) { if (n == k) return enginePages(engine)[g].controls[j]; n++; }
+    return k;
+}
+
+} // namespace tracker

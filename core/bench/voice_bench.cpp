@@ -8,6 +8,7 @@
 //   voice_bench --quick    fewer models and shorter runs (used as a smoke test)
 //   voice_bench --track-fx what each track effect costs
 //   voice_bench --bass     what a track's BSS or 03 costs
+//   voice_bench --drums    what an FM Kit hit costs
 //   voice_bench --note-starts  what starting one note costs, per engine
 //   voice_bench --buffer N buffer size in frames (default 256, 5.3 ms at 48 kHz)
 //   voice_bench --rt       Linux: run like an audio thread. Pin to the last core,
@@ -15,6 +16,7 @@
 //                          Needs root, as on Knulli.
 
 #include "engine/Engine.hpp"
+#include "synth/BuiltInPresets.hpp"
 #ifdef __linux__
 #include <sched.h>
 #include <sys/mman.h>
@@ -84,8 +86,8 @@ std::unique_ptr<Engine> makeEngine(const Setup& setup) {
         Command c{Command::SynthParameters, 0};
         c.patch.engine = setup.kind == PlaitsVoiceKind ? PlaitsEngine : setup.kind == RingsVoiceKind ? RingsEngine : setup.kind == BssVoiceKind ? BssEngine : setup.kind == AcidVoiceKind ? AcidEngine : BraidsEngine;
         if (isBassEngine(c.patch.engine)) c.patch = newSynthPatch(c.patch.engine);   // (a bass's sound is its own controls)
-        if (c.patch.engine == BssEngine) c.patch.bass[size_t(bassFind(BssEngine, "sustain"))] = 100;   // held, so it sounds all through
-        if (c.patch.engine == BssEngine && setup.model) c.patch.bass[size_t(bassFind(BssEngine, "swarm"))] = 100;
+        if (c.patch.engine == BssEngine) c.patch.controls[size_t(engineFind(BssEngine, "sustain"))] = 100;   // held, so it sounds all through
+        if (c.patch.engine == BssEngine && setup.model) c.patch.controls[size_t(engineFind(BssEngine, "swarm"))] = 100;
         c.patch.model = setup.model;
         c.patch.timbre = 50; c.patch.colour = 50; c.patch.harmonics = 50;
         c.patch.attack = 0; c.patch.sustain = 100; c.patch.release = 20;
@@ -275,6 +277,38 @@ int main(int argc, char** argv) {
             printf("For VoiceBudget.hpp:\n    b.bss = %.2ff;   // with Swarm at full\n    b.acid = %.2ff;\n", std::max(cost[0], cost[1]), cost[2]);
             return 0;
         }
+        else if (!std::strcmp(argv[i], "--drums")) {   // what an FM Kit hit costs, while it rings
+            measureSeconds = 2;
+            const double none = measure({SampleVoice, 0, false}, 0).average;
+            printf("Engine with nothing playing: %.2f%%\n", none);
+            double worst = 0;
+            for (int d = 0; d < FmDrums; d++) {
+                // Sixteen hits every 50 ms, one a track, each drum held long: the load over the
+                // hits sounding on average.
+                auto e = std::make_unique<Engine>();
+                e->samples[0].synth = true;
+                Command c{Command::SynthParameters, 0}; c.patch = builtInPresets(FmKitEngine)[d].patch; c.patch.controls[2] = 100; e->push(c);
+                std::vector<float> out(bufferFrames * 2);
+                const double bufferSeconds = bufferFrames / Rate;
+                double spent = 0, sounding = 0; int buffers = 0, sinceHits = 1 << 30;
+                for (double t = 0; t < 1 + measureSeconds; t += bufferSeconds) {
+                    if (sinceHits >= 2400) { for (int k = 0; k < Tracks; k++) e->push({Command::On, k, 60, 100, 0}); sinceHits = 0; }
+                    auto start = Clock::now();
+                    e->render(out.data(), bufferFrames);
+                    const double took = std::chrono::duration<double>(Clock::now() - start).count();
+                    sinceHits += int(bufferFrames);
+                    if (t < 1) continue;   // warm up
+                    spent += took; buffers++;
+                    for (int k = 0; k < Tracks; k++) sounding += e->notesOn(k);
+                }
+                const double load = 100 * spent / (buffers * bufferSeconds), voices = sounding / buffers;
+                const double each = voices > 0 ? std::max(0., (load - none) / voices) : 0;
+                worst = std::max(worst, each);
+                printf("  %-11s %.3f%% a hit (%.1f sounding, %.1f%% in all)\n", fmDrumNames[d], each, voices, load);
+            }
+            printf("For VoiceBudget.hpp:\n    b.fmDrum = %.2ff;   // the dearest drum\n", worst);
+            return 0;
+        }
         else if (!std::strcmp(argv[i], "--stretch")) {   // how long time-stretching 2, 8 and 30 seconds of audio takes
             for (int seconds : {2, 8, 30}) {
                 std::vector<float> audio(size_t(seconds) * 48000 * 2);
@@ -286,7 +320,7 @@ int main(int argc, char** argv) {
             }
             return 0;
         }
-        else { fprintf(stderr, "usage: %s [--quick] [--rt] [--limits] [--buffer frames] [--rings-modes 4-60] [--stretch] [--effects] [--track-fx] [--bass] [--note-starts]\n", argv[0]); return 2; }
+        else { fprintf(stderr, "usage: %s [--quick] [--rt] [--limits] [--buffer frames] [--rings-modes 4-60] [--stretch] [--effects] [--track-fx] [--bass] [--drums] [--note-starts]\n", argv[0]); return 2; }
     }
     if (quick) { measureSeconds = .1; warmSeconds = .02; }
 

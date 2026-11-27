@@ -31,16 +31,24 @@ constexpr SynthPatch rings(int model, int structure, int brightness, int damping
     SynthPatch p; p.engine = RingsEngine; p.model = model; p.harmonics = structure; p.timbre = brightness; p.colour = damping; p.position = position;
     p.attack = a; p.decay = d; p.sustain = s; p.release = r; return p;
 }
-// BSS and 03: the engine's defaults, then the values named (by control id).
+// BSS, 03 and FM Kit: the engine's defaults, then the values named (by control id).
 constexpr SynthPatch bass(int engine, std::initializer_list<std::pair<const char*, int>> values) {
     SynthPatch p; p.engine = engine; p.model = 0;
-    for (int i = 0; i < bassControlCount(engine); i++) p.bass[size_t(i)] = bassControls(engine)[i].def;
-    for (const auto& v : values) { const int i = bassFind(engine, v.first); if (i >= 0) p.bass[size_t(i)] = v.second; }
+    for (int i = 0; i < engineControlCount(engine); i++) p.controls[size_t(i)] = engineControls(engine)[i].def;
+    for (const auto& v : values) { const int i = engineFind(engine, v.first); if (i >= 0) p.controls[size_t(i)] = v.second; }
     return p;
 }
 // 03: the app's screen order: wave, cutoff, resonance, env mod, decay, accent, slide, grit.
 constexpr SynthPatch acid(int wave, int cutoff, int reso, int envmod, int decay, int accent, int slide, int grit) {
     return bass(AcidEngine, {{"wave", wave}, {"cutoff", cutoff}, {"reso", reso}, {"envmod", envmod}, {"decay", decay}, {"accent", accent}, {"slide", slide}, {"grit", grit}});
+}
+// FM Kit: kit k's drum d, as the plugin loads it.
+constexpr SynthPatch fm(int k, int d) {
+    SynthPatch p = bass(FmKitEngine, {});
+    p.controls[0] = d;
+    for (int i = 0; i < 5; i++) p.controls[size_t(1 + i)] = fmKits[k][d][i];   // tune, decay, tone, level, morph: the controls' order
+    p.controls[7] = fmKitFeel[k][0]; p.controls[8] = fmKitFeel[k][1]; p.controls[6] = fmKitFeel[k][2];
+    return p;
 }
 } // namespace preset_detail
 
@@ -205,21 +213,90 @@ inline constexpr BuiltInPreset acidPresets[] = {
     {"Hot Box",         PresetBass, 36, preset_detail::acid(0, 48, 80, 70, 45, 75, 20, 55)},
 };
 
+// FM Kit: OCKM FM Kit's eight kits, a preset for each drum, heard on C-4 (as tuned).
+inline constexpr BuiltInPreset fmPresets[] = {
+    {"Init Kick", PresetDrums, 60, preset_detail::fm(0, 0)},
+    {"Init Snare", PresetDrums, 60, preset_detail::fm(0, 1)},
+    {"Init Clap", PresetDrums, 60, preset_detail::fm(0, 2)},
+    {"Init Closed Hat", PresetDrums, 60, preset_detail::fm(0, 3)},
+    {"Init Open Hat", PresetDrums, 60, preset_detail::fm(0, 4)},
+    {"Init Low Tom", PresetDrums, 60, preset_detail::fm(0, 5)},
+    {"Init High Tom", PresetDrums, 60, preset_detail::fm(0, 6)},
+    {"Init Perc", PresetDrums, 60, preset_detail::fm(0, 7)},
+    {"Deep House Kick", PresetDrums, 60, preset_detail::fm(1, 0)},
+    {"Deep House Snare", PresetDrums, 60, preset_detail::fm(1, 1)},
+    {"Deep House Clap", PresetDrums, 60, preset_detail::fm(1, 2)},
+    {"Deep House Closed Hat", PresetDrums, 60, preset_detail::fm(1, 3)},
+    {"Deep House Open Hat", PresetDrums, 60, preset_detail::fm(1, 4)},
+    {"Deep House Low Tom", PresetDrums, 60, preset_detail::fm(1, 5)},
+    {"Deep House High Tom", PresetDrums, 60, preset_detail::fm(1, 6)},
+    {"Deep House Perc", PresetDrums, 60, preset_detail::fm(1, 7)},
+    {"Warehouse Kick", PresetDrums, 60, preset_detail::fm(2, 0)},
+    {"Warehouse Snare", PresetDrums, 60, preset_detail::fm(2, 1)},
+    {"Warehouse Clap", PresetDrums, 60, preset_detail::fm(2, 2)},
+    {"Warehouse Closed Hat", PresetDrums, 60, preset_detail::fm(2, 3)},
+    {"Warehouse Open Hat", PresetDrums, 60, preset_detail::fm(2, 4)},
+    {"Warehouse Low Tom", PresetDrums, 60, preset_detail::fm(2, 5)},
+    {"Warehouse High Tom", PresetDrums, 60, preset_detail::fm(2, 6)},
+    {"Warehouse Perc", PresetDrums, 60, preset_detail::fm(2, 7)},
+    {"Minimal Kick", PresetDrums, 60, preset_detail::fm(3, 0)},
+    {"Minimal Snare", PresetDrums, 60, preset_detail::fm(3, 1)},
+    {"Minimal Clap", PresetDrums, 60, preset_detail::fm(3, 2)},
+    {"Minimal Closed Hat", PresetDrums, 60, preset_detail::fm(3, 3)},
+    {"Minimal Open Hat", PresetDrums, 60, preset_detail::fm(3, 4)},
+    {"Minimal Low Tom", PresetDrums, 60, preset_detail::fm(3, 5)},
+    {"Minimal High Tom", PresetDrums, 60, preset_detail::fm(3, 6)},
+    {"Minimal Perc", PresetDrums, 60, preset_detail::fm(3, 7)},
+    {"Industrial Kick", PresetDrums, 60, preset_detail::fm(4, 0)},
+    {"Industrial Snare", PresetDrums, 60, preset_detail::fm(4, 1)},
+    {"Industrial Clap", PresetDrums, 60, preset_detail::fm(4, 2)},
+    {"Industrial Closed Hat", PresetDrums, 60, preset_detail::fm(4, 3)},
+    {"Industrial Open Hat", PresetDrums, 60, preset_detail::fm(4, 4)},
+    {"Industrial Low Tom", PresetDrums, 60, preset_detail::fm(4, 5)},
+    {"Industrial High Tom", PresetDrums, 60, preset_detail::fm(4, 6)},
+    {"Industrial Perc", PresetDrums, 60, preset_detail::fm(4, 7)},
+    {"Rumble Kick", PresetDrums, 60, preset_detail::fm(5, 0)},
+    {"Rumble Snare", PresetDrums, 60, preset_detail::fm(5, 1)},
+    {"Rumble Clap", PresetDrums, 60, preset_detail::fm(5, 2)},
+    {"Rumble Closed Hat", PresetDrums, 60, preset_detail::fm(5, 3)},
+    {"Rumble Open Hat", PresetDrums, 60, preset_detail::fm(5, 4)},
+    {"Rumble Low Tom", PresetDrums, 60, preset_detail::fm(5, 5)},
+    {"Rumble High Tom", PresetDrums, 60, preset_detail::fm(5, 6)},
+    {"Rumble Perc", PresetDrums, 60, preset_detail::fm(5, 7)},
+    {"Lo-Fi House Kick", PresetDrums, 60, preset_detail::fm(6, 0)},
+    {"Lo-Fi House Snare", PresetDrums, 60, preset_detail::fm(6, 1)},
+    {"Lo-Fi House Clap", PresetDrums, 60, preset_detail::fm(6, 2)},
+    {"Lo-Fi House Closed Hat", PresetDrums, 60, preset_detail::fm(6, 3)},
+    {"Lo-Fi House Open Hat", PresetDrums, 60, preset_detail::fm(6, 4)},
+    {"Lo-Fi House Low Tom", PresetDrums, 60, preset_detail::fm(6, 5)},
+    {"Lo-Fi House High Tom", PresetDrums, 60, preset_detail::fm(6, 6)},
+    {"Lo-Fi House Perc", PresetDrums, 60, preset_detail::fm(6, 7)},
+    {"Acid Partner Kick", PresetDrums, 60, preset_detail::fm(7, 0)},
+    {"Acid Partner Snare", PresetDrums, 60, preset_detail::fm(7, 1)},
+    {"Acid Partner Clap", PresetDrums, 60, preset_detail::fm(7, 2)},
+    {"Acid Partner Closed Hat", PresetDrums, 60, preset_detail::fm(7, 3)},
+    {"Acid Partner Open Hat", PresetDrums, 60, preset_detail::fm(7, 4)},
+    {"Acid Partner Low Tom", PresetDrums, 60, preset_detail::fm(7, 5)},
+    {"Acid Partner High Tom", PresetDrums, 60, preset_detail::fm(7, 6)},
+    {"Acid Partner Perc", PresetDrums, 60, preset_detail::fm(7, 7)},
+};
+
 inline constexpr int plaitsPresetCount = int(sizeof plaitsPresets / sizeof plaitsPresets[0]);
 inline constexpr int braidsPresetCount = int(sizeof braidsPresets / sizeof braidsPresets[0]);
 inline constexpr int ringsPresetCount = int(sizeof ringsPresets / sizeof ringsPresets[0]);
 inline constexpr int bssPresetCount = int(sizeof bssPresets / sizeof bssPresets[0]);
 inline constexpr int acidPresetCount = int(sizeof acidPresets / sizeof acidPresets[0]);
+inline constexpr int fmPresetCount = int(sizeof fmPresets / sizeof fmPresets[0]);
 inline const BuiltInPreset* builtInPresets(int engine) {
-    return engine == PlaitsEngine ? plaitsPresets : engine == RingsEngine ? ringsPresets : engine == BssEngine ? bssPresets : engine == AcidEngine ? acidPresets : braidsPresets;
+    return engine == PlaitsEngine ? plaitsPresets : engine == RingsEngine ? ringsPresets : engine == BssEngine ? bssPresets : engine == AcidEngine ? acidPresets : engine == FmKitEngine ? fmPresets : braidsPresets;
 }
 inline int builtInPresetCount(int engine) {
-    return engine == PlaitsEngine ? plaitsPresetCount : engine == RingsEngine ? ringsPresetCount : engine == BssEngine ? bssPresetCount : engine == AcidEngine ? acidPresetCount : braidsPresetCount;
+    return engine == PlaitsEngine ? plaitsPresetCount : engine == RingsEngine ? ringsPresetCount : engine == BssEngine ? bssPresetCount : engine == AcidEngine ? acidPresetCount : engine == FmKitEngine ? fmPresetCount : braidsPresetCount;
 }
 
 // Whether a patch is exactly a preset's sound (to show "edited" once it isn't).
 inline bool samePatch(const SynthPatch& a, const SynthPatch& b) {
-    if (isBassEngine(a.engine) || isBassEngine(b.engine)) return a.engine == b.engine && a.bass == b.bass;
+    if (usesControls(a.engine) || usesControls(b.engine)) return a.engine == b.engine && a.controls == b.controls;
     return a.engine == b.engine && a.model == b.model && a.timbre == b.timbre && a.colour == b.colour
         && (a.engine == BraidsEngine || a.harmonics == b.harmonics)
         && (a.engine != RingsEngine || a.position == b.position)

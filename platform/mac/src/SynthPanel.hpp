@@ -2,16 +2,16 @@
 // Engines by number: Braids 0, Plaits 1, Rings 2, BSS 3, 03 4. These keep the per-engine differences in one place.
 // BSS and 03 have no models to browse: their pages show a slider for every control instead.
 static int validEngine(int kind){return knownEngine(kind)?kind:BraidsEngine;}
-static int engineModels(int kind){return kind==PlaitsEngine?PlaitsModels:kind==RingsEngine?RingsModels:isBassEngine(kind)?1:SynthModels;}
+static int engineModels(int kind){return kind==PlaitsEngine?PlaitsModels:kind==RingsEngine?RingsModels:usesControls(kind)?1:SynthModels;}
 static NSString* engineName(int kind){return @(synthEngineName(kind));}
-static const char* engineModelName(int kind,int model){if(kind==BssEngine)return "Soft bass";if(kind==AcidEngine)return "Acid bass";model=std::clamp(model,0,engineModels(kind)-1);return kind==PlaitsEngine?plaitsModelNames[model]:kind==RingsEngine?ringsModelNames[model]:synthModelNames[model];}
-static int engineCategories(int kind){return kind==PlaitsEngine?PlaitsCategoryCount:kind==RingsEngine||isBassEngine(kind)?2:SynthCategories;}
-static int engineFavouriteCategory(int kind){return kind==PlaitsEngine?PlaitsFavourites:kind==RingsEngine||isBassEngine(kind)?1:FavouriteModels;}
-static NSString* engineCategoryName(int kind,int c){return kind==PlaitsEngine?@(plaitsCategoryNames[c]):kind==RingsEngine||isBassEngine(kind)?(c==0?@"All models":@"Favourites"):@(synthCategoryNames[c]);}
-static bool engineCategoryMatches(int kind,int c,int model,bool favourite){return kind==PlaitsEngine?plaitsCategoryMatches(c,model,favourite):kind==RingsEngine||isBassEngine(kind)?(c==0||(c==1&&favourite)):synthCategoryMatches(c,model,favourite);}
-static int engineModelCategory(int kind,int model){return kind==PlaitsEngine?plaitsModelInfo[model].category:kind==RingsEngine||isBassEngine(kind)?0:synthModelInfo[model].category;}
--(NSString*)synthSlotName:(SynthPatch)p {return isBassEngine(p.engine)?engineName(p.engine):[NSString stringWithFormat:@"%@ · %s",engineName(p.engine),engineModelName(p.engine,p.model)];}
--(NSMutableIndexSet*)favouritesFor:(int)kind {static NSMutableIndexSet* none=[NSMutableIndexSet indexSet];[none removeAllIndexes];return isBassEngine(kind)?none:kind==PlaitsEngine?plaitsFavourites:kind==RingsEngine?ringsFavourites:synthFavourites;}
+static const char* engineModelName(int kind,int model){if(kind==BssEngine)return "Soft bass";if(kind==AcidEngine)return "Acid bass";if(kind==FmKitEngine)return "FM drums";model=std::clamp(model,0,engineModels(kind)-1);return kind==PlaitsEngine?plaitsModelNames[model]:kind==RingsEngine?ringsModelNames[model]:synthModelNames[model];}
+static int engineCategories(int kind){return kind==PlaitsEngine?PlaitsCategoryCount:kind==RingsEngine||usesControls(kind)?2:SynthCategories;}
+static int engineFavouriteCategory(int kind){return kind==PlaitsEngine?PlaitsFavourites:kind==RingsEngine||usesControls(kind)?1:FavouriteModels;}
+static NSString* engineCategoryName(int kind,int c){return kind==PlaitsEngine?@(plaitsCategoryNames[c]):kind==RingsEngine||usesControls(kind)?(c==0?@"All models":@"Favourites"):@(synthCategoryNames[c]);}
+static bool engineCategoryMatches(int kind,int c,int model,bool favourite){return kind==PlaitsEngine?plaitsCategoryMatches(c,model,favourite):kind==RingsEngine||usesControls(kind)?(c==0||(c==1&&favourite)):synthCategoryMatches(c,model,favourite);}
+static int engineModelCategory(int kind,int model){return kind==PlaitsEngine?plaitsModelInfo[model].category:kind==RingsEngine||usesControls(kind)?0:synthModelInfo[model].category;}
+-(NSString*)synthSlotName:(SynthPatch)p {return usesControls(p.engine)?engineName(p.engine):[NSString stringWithFormat:@"%@ · %s",engineName(p.engine),engineModelName(p.engine,p.model)];}
+-(NSMutableIndexSet*)favouritesFor:(int)kind {static NSMutableIndexSet* none=[NSMutableIndexSet indexSet];[none removeAllIndexes];return usesControls(kind)?none:kind==PlaitsEngine?plaitsFavourites:kind==RingsEngine?ringsFavourites:synthFavourites;}
 static NSString* favouritesKey(int kind){return kind==PlaitsEngine?@"plaitsFavouriteModels":kind==RingsEngine?@"ringsFavouriteModels":@"braidsFavouriteModels";}
 // A slot is a sample, or a Braids, Plaits or Rings patch. Pattern steps still store only the slot number.
 -(void)sendSynthPatch:(int)index {
@@ -38,14 +38,15 @@ static NSString* favouritesKey(int kind){return kind==PlaitsEngine?@"plaitsFavou
 -(void)showRingsPage:(id)sender {synthPage=RingsEngine;synthCategoryIndex=0;[self syncSynthControls];}
 -(void)showBssPage:(id)sender {synthPage=BssEngine;synthCategoryIndex=0;[self syncSynthControls];}
 -(void)showAcidPage:(id)sender {synthPage=AcidEngine;synthCategoryIndex=0;[self syncSynthControls];}
--(void)synthEnginePageChanged:(id)sender {NSInteger i=synthEnginePage.indexOfSelectedItem;if(i==1)[self showPlaitsPage:sender];else if(i==2)[self showRingsPage:sender];else if(i==3)[self showBssPage:sender];else if(i==4)[self showAcidPage:sender];else [self showBraidsPage:sender];}
+-(void)showFmKitPage:(id)sender {synthPage=FmKitEngine;synthCategoryIndex=0;[self syncSynthControls];}
+-(void)synthEnginePageChanged:(id)sender {NSInteger i=synthEnginePage.indexOfSelectedItem;if(i==1)[self showPlaitsPage:sender];else if(i==2)[self showRingsPage:sender];else if(i==3)[self showBssPage:sender];else if(i==4)[self showAcidPage:sender];else if(i==5)[self showFmKitPage:sender];else [self showBraidsPage:sender];}
 -(void)useSynthEngine:(int)kind {
     kind=validEngine(kind);
     if(self->engine.samples[selectedInstrument].synth){
         synthPage=kind;synthCategoryIndex=0;
         if(synthPatches[selectedInstrument].engine!=kind){
             SynthPatch patch=synthPatches[selectedInstrument];
-            if(kind==RingsEngine||isBassEngine(kind)||isBassEngine(patch.engine))patch=newSynthPatch(kind);   // Rings: its own envelope, a long ring; BSS and 03: their own controls
+            if(kind==RingsEngine||usesControls(kind)||usesControls(patch.engine))patch=newSynthPatch(kind);   // Rings: its own envelope, a long ring; BSS, 03 and FM Kit: their own controls
             else{patch.engine=kind;patch.model=kind==PlaitsEngine?0:1;patch.harmonics=50;patch.timbre=kind==PlaitsEngine?50:40;patch.colour=50;}
             synthPatches[selectedInstrument]=patch;[self sendSynthPatch:selectedInstrument];names[selectedInstrument]=[self synthSlotName:patch];[self markChanged];
         }
@@ -57,11 +58,12 @@ static NSString* favouritesKey(int kind){return kind==PlaitsEngine?@"plaitsFavou
 -(void)useRingsEngine:(id)sender {[self useSynthEngine:RingsEngine];}
 -(void)useBssEngine:(id)sender {[self useSynthEngine:BssEngine];}
 -(void)useAcidEngine:(id)sender {[self useSynthEngine:AcidEngine];}
-// A BSS or 03 slider: its control, by the slider's tag.
+-(void)useFmKitEngine:(id)sender {[self useSynthEngine:FmKitEngine];}
+// A BSS, 03 or FM Kit slider: its control, by the slider's tag.
 -(void)bassSliderChanged:(NSSlider*)sender {
-    if(!engine.samples[selectedInstrument].synth||!isBassEngine(synthPatches[selectedInstrument].engine))return;
-    SynthPatch& patch=synthPatches[selectedInstrument];const int k=(int)sender.tag;if(k<0||k>=bassControlCount(patch.engine))return;
-    const auto& c=bassControls(patch.engine)[k];patch.bass[size_t(k)]=std::clamp((int)lround(sender.doubleValue),c.min,c.max);
+    if(!engine.samples[selectedInstrument].synth||!usesControls(synthPatches[selectedInstrument].engine))return;
+    SynthPatch& patch=synthPatches[selectedInstrument];const int k=(int)sender.tag;if(k<0||k>=engineControlCount(patch.engine))return;
+    const auto& c=engineControls(patch.engine)[k];patch.controls[size_t(k)]=std::clamp((int)lround(sender.doubleValue),c.min,c.max);
     [self sendSynthPatch:selectedInstrument];[self markChanged];[self syncControls];
 }
 -(void)synthInstrumentChanged:(id)sender {selectedInstrument=(int)synthInstrument.indexOfSelectedItem;[self syncControls];}
@@ -99,18 +101,18 @@ static NSString* favouritesKey(int kind){return kind==PlaitsEngine?@"plaitsFavou
     synthBrowserInstrument=selectedInstrument;synthBrowserModel=enabled?p.model:-1;
     NSString* pageName=engineName(page);
     synthCreate.enabled=!enabled;synthCreate.title=enabled?[NSString stringWithFormat:@"%@ instrument ready",engineName(slotKind)]:engine.samples[selectedInstrument].empty()?[NSString stringWithFormat:@"Create %@ in this slot",pageName]:[NSString stringWithFormat:@"Replace this slot with %@…",pageName];
-    [synthEnginePage selectItemAtIndex:page==PlaitsEngine?1:page==RingsEngine?2:page==BssEngine?3:page==AcidEngine?4:0];
-    // BSS and 03: their controls in place of the model browser and tone sliders.
-    const BOOL bassPage=isBassEngine(page);
-    for(NSView* v in browserViews)v.hidden=bassPage;
-    for(int i=0;i<8;i++){if(i<6||!bassPage){synthSliders[i].hidden=bassPage;synthLabels[i].hidden=bassPage;}}
-    synthTimbreHelp.hidden=synthColourHelp.hidden=synthModelHelp.hidden=bassPage;
-    for(int k=0;k<BassControlCount;k++){
-        const BOOL here=bassPage&&k<bassControlCount(page);bassSliders[k].hidden=bassLabels[k].hidden=!here;if(!here)continue;
-        const int control=bassControlInPageOrder(page,k);
-        const auto& c=bassControls(page)[control];const BOOL live=onPage;const int v=live?p.bass[size_t(control)]:c.def;
+    [synthEnginePage selectItemAtIndex:page==PlaitsEngine?1:page==RingsEngine?2:page==BssEngine?3:page==AcidEngine?4:page==FmKitEngine?5:0];
+    // BSS, 03 and FM Kit: their controls in place of the model browser and tone sliders.
+    const BOOL controlPage=usesControls(page);
+    for(NSView* v in browserViews)v.hidden=controlPage;
+    for(int i=0;i<8;i++){if(i<6||!controlPage){synthSliders[i].hidden=controlPage;synthLabels[i].hidden=controlPage;}}
+    synthTimbreHelp.hidden=synthColourHelp.hidden=synthModelHelp.hidden=controlPage;
+    for(int k=0;k<EngineControlCount;k++){
+        const BOOL here=controlPage&&k<engineControlCount(page);bassSliders[k].hidden=bassLabels[k].hidden=!here;if(!here)continue;
+        const int control=engineControlInPageOrder(page,k);
+        const auto& c=engineControls(page)[control];const BOOL live=onPage;const int v=live?p.controls[size_t(control)]:c.def;
         bassSliders[k].tag=control;bassSliders[k].minValue=c.min;bassSliders[k].maxValue=c.max;bassSliders[k].numberOfTickMarks=c.options[0]?c.max-c.min+1:0;bassSliders[k].allowsTickMarkValuesOnly=c.options[0]!=0;
-        bassSliders[k].integerValue=v;bassSliders[k].enabled=live;[bassSliders[k] setAccessibilityLabel:@(c.name)];bassSliders[k].toolTip=@(bassHelp(page,control));
+        bassSliders[k].integerValue=v;bassSliders[k].enabled=live;[bassSliders[k] setAccessibilityLabel:@(c.name)];bassSliders[k].toolTip=@(engineHelp(page,control));
         NSString* shown=@(std::to_string(v).c_str());
         if(c.options[0]){NSArray* names=[@(c.options) componentsSeparatedByString:@"|"];shown=names[(NSUInteger)std::clamp(v-c.min,0,(int)names.count-1)];}
         bassLabels[k].stringValue=[NSString stringWithFormat:@"%s  %@",c.name,shown];
@@ -156,7 +158,7 @@ static NSString* favouritesKey(int kind){return kind==PlaitsEngine?@"plaitsFavou
     [synthSliders[0]setAccessibilityHelp:synthTimbreHelp.stringValue];[synthSliders[1]setAccessibilityHelp:synthColourHelp.stringValue];[synthSliders[6]setAccessibilityHelp:thirdHelp];[synthSliders[7]setAccessibilityHelp:fourthHelp];
     synthSliders[0].toolTip=synthTimbreHelp.stringValue;synthSliders[1].toolTip=synthColourHelp.stringValue;synthSliders[6].toolTip=thirdHelp;synthSliders[7].toolTip=fourthHelp;
     synthWindow.title=[NSString stringWithFormat:@"%@ · OCKM TRKR",pageName];
-    if(bassPage){synthSliders[6].hidden=synthLabels[6].hidden=synthSliders[7].hidden=synthLabels[7].hidden=YES;synthDescription.stringValue=!enabled?@"Create this bass in the slot, or pick a built-in preset. BSS and 03 play one note at a time on each track.":!onPage?@"This page is another engine. Use it in this slot with Shift and its number (⇧⌘7, ⇧⌘8), or pick one of its presets.":page==BssEngine?@"OCKM BSS's soft bass, one note at a time on each track. A on a step: ACC accent, SLD slide from the note before, BTH both. TIM moves the cutoff, COL the env amount.":@"OCKM-03's acid bass, one note at a time on each track. A on a step: ACC accent, SLD slide from the note before, BTH both. TIM moves the cutoff, COL the env mod.";return;}
+    if(controlPage){synthSliders[6].hidden=synthLabels[6].hidden=synthSliders[7].hidden=synthLabels[7].hidden=YES;synthDescription.stringValue=!enabled?(page==FmKitEngine?@"Create a drum in the slot, or pick one of OCKM FM Kit's: eight kits, a preset for each drum.":@"Create this bass in the slot, or pick a built-in preset. BSS and 03 play one note at a time on each track."):!onPage?@"This page is another engine. Use it in this slot with Shift and its number (⇧⌘7, ⇧⌘8, ⇧⌘9), or pick one of its presets.":page==FmKitEngine?@"OCKM FM Kit: one drum, ringing out by itself. The note tunes it from C4. TIM moves Tone, COL Morph.":page==BssEngine?@"OCKM BSS's soft bass, one note at a time on each track. A on a step: ACC accent, SLD slide from the note before, BTH both. TIM moves the cutoff, COL the env amount.":@"OCKM-03's acid bass, one note at a time on each track. A on a step: ACC accent, SLD slide from the note before, BTH both. TIM moves the cutoff, COL the env mod.";return;}
     synthDescription.stringValue=!enabled?@"Samples, Braids, Plaits and Rings share the same 48 slots. A pattern step stores only the slot number. Choosing a model fills this slot and keeps that engine.":!hasModels?@"No favourites on this page yet. Save a preset with Command-Shift-P, or star a model with Command-Shift-F. Browsing does not change the sound.":!onPage?@"This page is another engine. Choose a model to fill the slot with it. The current sound stays until you do.":@"Notes set pitch. OFF releases the envelope. TIM and COL automate the second and third tone controls. Each engine keeps its own patches.";
 }
 -(void)synthChanged:(id)sender {
@@ -188,7 +190,7 @@ static NSString* favouritesKey(int kind){return kind==PlaitsEngine?@"plaitsFavou
     synthWindow=[[SynthWindow alloc]initWithContentRect:NSMakeRect(0,0,720,900) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
     synthWindow.title=@"Braids · OCKM TRKR";synthWindow.releasedWhenClosed=NO;synthWindow.trackerWindow=self.window;synthWindow.cancelTarget=self;synthWindow.cancelAction=@selector(synthDone:);synthWindow.synthTarget=self;synthWindow.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];NSView* content=synthWindow.contentView;
     auto label=[&](NSString* title,NSRect rect){NSTextField* l=[NSTextField labelWithString:title];l.frame=rect;l.maximumNumberOfLines=3;l.lineBreakMode=NSLineBreakByWordWrapping;l.cell.wraps=YES;l.cell.scrollable=NO;[content addSubview:l];return l;};
-    synthEnginePage=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(20,856,250,32) pullsDown:NO];[synthEnginePage addItemsWithTitles:@[@"Braids page  ⌘4",@"Plaits page  ⌘5",@"Rings page  ⌘6",@"BSS page  ⌘7",@"03 page  ⌘8"]];synthEnginePage.target=self;synthEnginePage.action=@selector(synthEnginePageChanged:);[synthEnginePage setAccessibilityLabel:@"Synth engine page"];[content addSubview:synthEnginePage];
+    synthEnginePage=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(20,856,250,32) pullsDown:NO];[synthEnginePage addItemsWithTitles:@[@"Braids page  ⌘4",@"Plaits page  ⌘5",@"Rings page  ⌘6",@"BSS page  ⌘7",@"03 page  ⌘8",@"FM Kit page  ⌘9"]];synthEnginePage.target=self;synthEnginePage.action=@selector(synthEnginePageChanged:);[synthEnginePage setAccessibilityLabel:@"Synth engine page"];[content addSubview:synthEnginePage];
     synthCreate=[NSButton buttonWithTitle:@"Create synth in this slot" target:self action:@selector(createSynth:)];synthCreate.frame=NSMakeRect(280,856,420,32);synthCreate.bezelStyle=NSBezelStyleRounded;[content addSubview:synthCreate];
     synthInstrument=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(20,818,680,30) pullsDown:NO];synthInstrument.target=self;synthInstrument.action=@selector(synthInstrumentChanged:);[content addSubview:synthInstrument];
     label(@"Presets · ⌘3",NSMakeRect(20,784,130,24));synthPresetMenu=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(160,780,350,30) pullsDown:NO];synthPresetMenu.target=self;synthPresetMenu.action=@selector(synthPresetChanged:);[synthPresetMenu setAccessibilityLabel:@"Synth presets, saved and built-in"];[content addSubview:synthPresetMenu];synthWindow.presetControl=synthPresetMenu;
@@ -205,9 +207,9 @@ static NSString* favouritesKey(int kind){return kind==PlaitsEngine?@"plaitsFavou
     // Rings' fourth control.
     [labels addObject:label(@"Position",NSMakeRect(20,390,155,25))];NSSlider* position=[[KeyboardSlider alloc]initWithFrame:NSMakeRect(180,390,520,25)];position.minValue=0;position.maxValue=100;position.continuous=YES;position.target=self;position.action=@selector(synthChanged:);[position setAccessibilityLabel:@"Position"];position.hidden=YES;[content addSubview:position];[sliders addObject:position];
     synthSliders=sliders;synthLabels=labels;
-    // BSS and 03: one slider a control, in their pages' order, from just under the presets.
+    // BSS, 03 and FM Kit: one slider a control, in their pages' order, from just under the presets.
     NSMutableArray* bSliders=[NSMutableArray array];NSMutableArray* bLabels=[NSMutableArray array];
-    for(int k=0;k<BassControlCount;k++){
+    for(int k=0;k<EngineControlCount;k++){
         CGFloat y=732-k*31;[bLabels addObject:label(@"",NSMakeRect(20,y,155,25))];
         NSSlider* slider=[[KeyboardSlider alloc]initWithFrame:NSMakeRect(180,y,520,25)];slider.minValue=0;slider.maxValue=100;slider.continuous=YES;slider.target=self;slider.action=@selector(bassSliderChanged:);slider.hidden=YES;[content addSubview:slider];[bSliders addObject:slider];
         ((NSTextField*)bLabels.lastObject).hidden=YES;
@@ -216,7 +218,7 @@ static NSString* favouritesKey(int kind){return kind==PlaitsEngine?@"plaitsFavou
     synthTimbreHelp=label(@"",NSMakeRect(180,548,520,36));synthColourHelp=label(@"",NSMakeRect(180,466,520,36));
     browserViews=@[categoryLabel,synthCategory,modelLabel,synthModel,synthFavourite];
     synthDescription=label(@"",NSMakeRect(20,160,680,62));
-    label(@"⌘4–⌘8: Braids, Plaits, Rings, BSS, 03 page · ⇧ with it: use that engine in this slot\n⌘1: category · ⌘2: model · ⌘3: presets · ⇧⌘P: save preset\nTab / Shift-Tab: controls · Arrows: ±1 · Shift-arrows: ±10 · ⌘P: audition\n⇧⌘F: star model · Return / Escape: back to pattern",NSMakeRect(20,68,680,88)).maximumNumberOfLines=4;
+    label(@"⌘4–⌘9: Braids, Plaits, Rings, BSS, 03, FM Kit page · ⇧ with it: use that engine in this slot\n⌘1: category · ⌘2: model · ⌘3: presets · ⇧⌘P: save preset\nTab / Shift-Tab: controls · Arrows: ±1 · Shift-arrows: ±10 · ⌘P: audition\n⇧⌘F: star model · Return / Escape: back to pattern",NSMakeRect(20,68,680,88)).maximumNumberOfLines=4;
     synthAuditionButton=[NSButton buttonWithTitle:@"Audition C4 · ⌘P" target:self action:@selector(synthAudition:)];synthAuditionButton.frame=NSMakeRect(20,20,200,32);synthAuditionButton.bezelStyle=NSBezelStyleRounded;[content addSubview:synthAuditionButton];
     NSButton* silence=[NSButton buttonWithTitle:@"Silence" target:self action:@selector(panic:)];silence.frame=NSMakeRect(235,20,140,32);silence.bezelStyle=NSBezelStyleRounded;[content addSubview:silence];
     NSButton* done=[NSButton buttonWithTitle:@"Back to pattern" target:self action:@selector(synthDone:)];done.frame=NSMakeRect(390,20,310,32);done.bezelStyle=NSBezelStyleRounded;done.keyEquivalent=@"\r";[content addSubview:done];
