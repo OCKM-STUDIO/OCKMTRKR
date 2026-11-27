@@ -116,7 +116,7 @@ std::string upper(std::string s) { for (auto& c : s) c = char(toupper(static_cas
 // The tabs are Song, Pattern, Instrument, Mixer, Project and Live. The sound editor (sample or
 // synth) and the table are opened from the Instrument screen and belong to its tab.
 enum Screen { ScrSong, ScrPattern, ScrInstrument, ScrSound, ScrMixer, ScrProject, ScrJam, ScrTable, ScrCopy };
-constexpr Screen TabOrder[] = {ScrProject, ScrSong, ScrPattern, ScrInstrument, ScrMixer, ScrJam};   // the project, then its song, a pattern, the sounds
+constexpr Screen TabOrder[] = {ScrProject, ScrPattern, ScrInstrument, ScrMixer, ScrJam, ScrSong};   // the project, a pattern, the sounds, the mix, the jam, and last the song (the most formal)
 constexpr int Tabs = 6;
 inline Screen tabOf(Screen s) { return s == ScrSound || s == ScrTable ? ScrInstrument : s == ScrCopy ? ScrSong : s; }
 
@@ -2418,7 +2418,7 @@ public:
     }
     void navigateTo(Btn b) {
         // SELECT+◀▶ steps through the tabs in the order they're shown. SELECT+▲▼ are shortcuts:
-        // Project above Pattern, the Mixer below it, and Live below the Mixer.
+        // Project above Pattern, the Mixer below it, JAM below the Mixer and the Song below JAM.
         if (screen == ScrCopy) { copyUndo = {}; screen = copyReturn; }
         screen = tabOf(screen);   // from the sound editor or the table, as from the Instrument screen
         if (b == Left || b == Right) {
@@ -2429,7 +2429,8 @@ public:
         }
         if (screen == ScrProject) { if (b == Down) screen = ScrPattern; return; }
         if (screen == ScrMixer) { if (b == Up) screen = ScrPattern; else if (b == Down) screen = ScrJam; return; }
-        if (screen == ScrJam) { if (b == Up) screen = ScrMixer; return; }
+        if (screen == ScrJam) { if (b == Up) screen = ScrMixer; else if (b == Down) screen = ScrSong; return; }
+        if (screen == ScrSong) { if (b == Up) screen = ScrJam; return; }
         if (b == Up && screen == ScrPattern) screen = ScrProject;
         else if (b == Down && screen == ScrPattern) screen = ScrMixer;
     }
@@ -2907,7 +2908,7 @@ public:
         d.textAt(right - int(state.size()) * CellW, 0, state, engine->playing ? pal::green : pal::dim);
 
         (void)soundIsSynth;
-        const char* tabs[] = {"PROJECT", "SONG", "PATTERN", "INSTR", "MIXER", "JAM"};
+        const char* tabs[] = {"PROJECT", "PATTERN", "INSTR", "MIXER", "JAM", "SONG"};
         int w = ScreenW / Tabs;
         for (int i = 0; i < Tabs; i++) {
             bool on = TabOrder[i] == tabOf(screen == ScrCopy ? copyReturn : screen);
