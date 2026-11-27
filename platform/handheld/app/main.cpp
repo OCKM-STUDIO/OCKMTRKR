@@ -1323,12 +1323,16 @@ public:
     enum CopyRow { CFromPattern, CFromTrack, CToPattern, CToTrack, CGo, CopyRows };
     TrackCopy copySpec;
     int copyRow = CGo;
+    Screen copyReturn = ScrSong;   // where B goes back to
     bool copyArmed = false;   // the destination has notes: A again replaces them
     // The last copy, so B+A can take it back while the page is open.
     struct CopyUndo { bool valid = false, made = false; int pattern = 0, length = Rows; std::array<int, Tracks> columns{}; std::vector<PatternData> data; } copyUndo;
     int newPatternSlot() const { return int(project.patterns.size()) < MaxPatterns ? int(project.patterns.size()) : -1; }
+    // The pattern the Copy page starts from: the song entry on SONG, otherwise the one being edited.
+    int currentCopyPattern() const { return screen == ScrSong ? project.song[size_t(songRow)] : screen == ScrCopy ? copySpec.fromPattern : pat; }
     void openCopy(int from) {
         const int fresh = newPatternSlot();
+        if (screen != ScrCopy) copyReturn = screen;
         copySpec = {from, AllTracks, fresh >= 0 ? fresh : from, AllTracks};
         copyRow = CGo; copyArmed = false; copyUndo = {};
         screen = ScrCopy;
@@ -1345,7 +1349,9 @@ public:
         case CFromPattern: c.fromPattern = std::clamp(c.fromPattern + delta, 0, n - 1); break;
         case CFromTrack: {
             const bool wasAll = c.fromTrack == AllTracks;
-            c.fromTrack = std::clamp(c.fromTrack + delta, int(AllTracks), Tracks - 1);
+            // Leaving ALL from the Pattern screen lands on the track you were on.
+            if (wasAll && delta > 0 && copyReturn == ScrPattern) c.fromTrack = lanes[size_t(lane)].track;
+            else c.fromTrack = std::clamp(c.fromTrack + delta, int(AllTracks), Tracks - 1);
             if (c.fromTrack == AllTracks) c.toTrack = AllTracks;
             else if (wasAll) c.toTrack = c.fromTrack;
             break;
@@ -1456,7 +1462,7 @@ public:
             case CFromPattern: label = "FROM PATTERN"; value = two(c.fromPattern + 1) + "  " + two(project.patternLengths[size_t(c.fromPattern)]) + " STEPS";
                 help = "The pattern to copy from \x06 A+\x03\x01 another"; break;
             case CFromTrack: label = "  TRACK"; value = c.fromTrack == AllTracks ? "ALL" : two(c.fromTrack + 1);
-                help = "ALL copies the whole pattern and its length; one track copies all its note columns"; break;
+                help = "ALL: the whole pattern and its length \x06 a track: all its columns"; break;
             case CToPattern: label = "TO PATTERN"; value = c.toPattern >= n ? "NEW (" + two(c.toPattern + 1) + ")" : two(c.toPattern + 1) + "  " + two(project.patternLengths[size_t(c.toPattern)]) + " STEPS";
                 help = "Where it goes: past the last pattern is a new one"; break;
             case CToTrack: label = "  TRACK"; value = c.toTrack == AllTracks ? "ALL" : two(c.toTrack + 1); dim = c.fromTrack == AllTracks;
@@ -1932,6 +1938,7 @@ public:
     void navigateTo(Btn b) {
         // SELECT+◀▶ steps through the tabs in the order they're shown. SELECT+▲▼ are shortcuts:
         // Project above Pattern, the Mixer below it, and Live below the Mixer.
+        if (screen == ScrCopy) { copyUndo = {}; screen = copyReturn; }
         screen = tabOf(screen);   // from the sound editor or the table, as from the Instrument screen
         if (b == Left || b == Right) {
             int at = 0;
@@ -1967,6 +1974,7 @@ public:
             bool dir = b == Up || b == Down || b == Left || b == Right;
             if (dir && in.held(Select)) { navigate(b); selectUsed = true; continue; }
             if (b == A && in.held(Select)) { follow = true; selectUsed = true; say("Following the playhead"); continue; }
+            if (b == Y && in.held(Select)) { selectUsed = true; openCopy(currentCopyPattern()); continue; }   // the Copy page, from anywhere
             if (b == Start && screen == ScrSong && !in.held(Select)) {   // the song, from this entry; again stops
                 if (engine->playing) engine->push({Command::Stop});
                 else { engine->push({Command::PlaySong, 0, songRow}); follow = true; }
@@ -2030,7 +2038,7 @@ public:
             return;
         }
         if (screen == ScrTable) { screen = ScrInstrument; return; }
-        if (screen == ScrCopy) { copyUndo = {}; screen = ScrSong; return; }
+        if (screen == ScrCopy) { copyUndo = {}; screen = copyReturn; return; }
         if (screen == ScrSound) {
             if (presetOpen) { closePresets(true); return; }
             stopHeld(); stopPlaying(); if (editPending) applyEdit();
@@ -2080,8 +2088,8 @@ public:
     }
 
     // Master volume sits here until the Project screen has it: ◀▶ changes it by 5%.
-    static constexpr const char* menuItems[] = {"Save", "Open", "Rename", "Export with samples", "New project", "Master volume", "Help: all buttons", "Quit to Knulli"};
-    enum MenuEntry { MSave, MOpen, MRename, MExport, MNew, MVolume, MHelp, MQuit, MenuItems };
+    static constexpr const char* menuItems[] = {"Save", "Open", "Rename", "Export with samples", "New project", "Copy track or pattern", "Master volume", "Help: all buttons", "Quit to Knulli"};
+    enum MenuEntry { MSave, MOpen, MRename, MExport, MNew, MCopy, MVolume, MHelp, MQuit, MenuItems };
     void menuButton(Btn b) {
         if (b == Up) menuItem = (menuItem + MenuItems - 1) % MenuItems;
         else if (b == Down) menuItem = (menuItem + 1) % MenuItems;
@@ -2092,7 +2100,8 @@ public:
         } else if (b == A) {
             if (menuItem == MVolume) return;   // the volume changes with ◀▶; A leaves the menu open
             menuOpen = false;
-            if (menuItem == MSave) saveProject();
+            if (menuItem == MCopy) openCopy(currentCopyPattern());
+            else if (menuItem == MSave) saveProject();
             else if (menuItem == MOpen) showOpenList();
             else if (menuItem == MRename) openKeyboard(projectPath.empty() ? freeName() : name);
             else if (menuItem == MExport) exportNow();
@@ -2364,7 +2373,7 @@ public:
         const char* tabs[] = {"SONG", "PATTERN", "INSTR", "MIXER", "PROJECT", "LIVE"};
         int w = ScreenW / Tabs;
         for (int i = 0; i < Tabs; i++) {
-            bool on = TabOrder[i] == tabOf(screen);
+            bool on = TabOrder[i] == tabOf(screen == ScrCopy ? copyReturn : screen);
             d.fill(i * w, CellH, w, CellH, on ? pal::amber : pal::bg);
             if (!on) d.fill(i * w, CellH * 2 - 2, w, 2, pal::line);
             std::string t = tabs[i];
@@ -2965,24 +2974,24 @@ public:
             {"A + \x03\x01 / \x04\x05", "change by 1 / 10 (octave)"}, {"A + B", "clear (empty step: OFF)"},
             {"B + D-PAD", "jump 16 rows / a track"}, {"X", "hear the note"}, {"Y + D-PAD", "mark a block"},
             {"Y+A Y+B Y+X", "copy, cut, paste"}, {"L1 / R1", "previous / next track"}, {"L2 / R2", "previous / next pattern"},
-            {"SEL + A", "follow the playhead"}, {"MENU", "menu, quit"}};
+            {"SEL + A", "follow the playhead"}, {"SEL + Y", "copy a track or pattern"}, {"MENU", "menu, quit"}};
         d.textAt(44, 36, "BUTTONS", pal::amber);
         int y = 62;
-        for (auto& l : lines) { d.textAt(44, y, l[0], pal::text); d.textAt(260, y, l[1], pal::dim); y += 22; }
+        for (auto& l : lines) { d.textAt(44, y, l[0], pal::text); d.textAt(260, y, l[1], pal::dim); y += 21; }
         d.textAt(44, 430, "Any button closes this.", pal::faint);
     }
 
     void drawMenu(Draw& d) {
-        drawOverlayBox(d, 150, 70, 340, 330);
-        d.textAt(170, 84, fit(name, 24), pal::dim);
+        drawOverlayBox(d, 150, 46, 340, 380);
+        d.textAt(170, 60, fit(name, 24), pal::dim);
         for (int i = 0; i < MenuItems; i++) {
-            int y = 118 + i * 30;
+            int y = 94 + i * 30;
             if (i == menuItem) d.fill(160, y - 4, 320, 26, pal::amber);
             std::string label = menuItems[i];
             if (i == MVolume) label = "Master volume  \x03 " + std::to_string(project.volume) + "% \x01";
             d.textAt(176, y, label, i == menuItem ? pal::bg : pal::text);
         }
-        d.textAt(170, 368, menuItem == MVolume ? "\x03\x01 change \x06 B close" : "A choose \x06 B close", pal::faint);
+        d.textAt(170, 392, menuItem == MVolume ? "\x03\x01 change \x06 B close" : "A choose \x06 B close", pal::faint);
     }
 
     void draw(Draw& d) {

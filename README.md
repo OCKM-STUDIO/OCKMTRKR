@@ -194,7 +194,7 @@ Copy a track, with all its note columns, or a whole pattern to another place. Ch
 
 On the Mac, **Copy… / Shift-Command-C** opens the Copy sheet. It says what will happen before you copy, and the button reads **Copy and replace** when the destination already has notes. **Command-Z** undoes a copy into an existing pattern. A copy into a new pattern selects it; add it to the song with Command-P.
 
-On the handheld, **Y+A** on the SONG screen opens the Copy page, set to copy that entry's pattern to a new one. **▲▼** choose a row, and **A+◀▶** changes it (**A+▲▼** in bigger steps). **A** on COPY copies. If the destination has notes, the button turns red and A again replaces them. **B+A** undoes the last copy while the page is open, and **B** goes back to the song. A new pattern isn't added to the song: choose it on an entry with A+◀▶.
+On the handheld, open the Copy page from any screen with **SELECT+Y**, or with **Copy track or pattern** in the MENU. On the SONG screen, **Y+A** opens it too. It starts from the pattern you're on (the song entry's pattern on SONG) and copies to a new one. From the Pattern screen, choosing a track with A+▶ starts at the track you were on. **▲▼** choose a row, and **A+◀▶** changes it (**A+▲▼** in bigger steps). **A** on COPY copies. If the destination has notes, the button turns red and A again replaces them. **B+A** undoes the last copy while the page is open, and **B** goes back to where you were. A new pattern isn't added to the song: choose it on an entry with A+◀▶.
 
 ### Live effects on the handheld
 
