@@ -276,7 +276,15 @@ class Engine {
         if(--v.tableFrames>0)return;
         int next=v.tableRow+1;
         if(next>=std::clamp(t.length,1,TableRows)){if(t.loop<0||t.loop>=t.length){v.tableFrames=1e18;return;}next=t.loop;}   // off: stays on its last row
+        const int was=v.transpose;
         v.tableRow=next;applyTableRow(v);
+        // Sounds that take their pitch only when struck (the keys, FM Kit, Rings) can't glide to
+        // the new note: an arp strikes them again there, as a real arpeggiator plays a new note.
+        if(v.synth&&v.transpose!=was&&!v.releasing){
+            const auto slot=size_t(&v-voices.data());const SynthPatch& patch=patches[v.instrument];
+            if(v.hit){std::array<int,EngineControlCount> scratch;hitVoices[slot].start(patch.engine,soundValues(v,patch,scratch),std::clamp(v.note+v.transpose,0,127),v.velocity01,v.timbreOverride,v.colourOverride);}
+            else if(patch.engine==RingsEngine)ringsVoices[slot].start(patch.model);
+        }
     }
     void command(const Command& c) {
         switch(c.type) {

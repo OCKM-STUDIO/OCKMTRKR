@@ -1,6 +1,7 @@
 // Shapes (the per-note tables): the ready-made ones; an S step gives one note a shape of its own,
 // and S00 takes the instrument's away for that note.
 #include "engine/Engine.hpp"
+#include "synth/BuiltInPresets.hpp"
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -51,5 +52,22 @@ int main() {
     printf("Gate 1/16 in its second step: %.2e; with S00: %.2e\n", off, on);
     assert(off < on * .01 && on > 1e-3);
     printf("PASS: S gives one note a shape; S00 takes the instrument's away\n");
+    // Sounds that take their pitch when struck (the keys, FM Kit, Rings) are struck again at each
+    // new arp note, so the arp moves them too.
+    for (int engine : {RhodesEngine, OrganEngine, PianoEngine, FmKitEngine, RingsEngine}) {
+        auto run = [&](bool arp) {
+            Engine e; e.samples[0].synth = true;
+            Command p{Command::SynthParameters, 0}; p.patch = builtInPresets(engine)[0].patch; e.push(p);
+            e.push({Command::Tempo, 120});
+            Command c{Command::Edit, 0, 0, 57, 100, 0, arp ? ShapeFx : NoEffect, arp ? octaves + 1 : 0}; c.pattern = 0; c.column = 0; e.push(c);
+            e.push({Command::PatternLength, 0, 16}); e.push({Command::Play, 0, 0});
+            std::vector<float> b(12000 * 2); e.render(b.data(), 12000); return b;
+        };
+        const auto a = run(false), b = run(true);
+        double diff = 0; for (size_t i = 3200; i < 5800; i++) diff += std::abs(double(a[2 * i]) - b[2 * i]);
+        printf("%s: the arp changes its second 1/32 by %.4f\n", synthEngineName(engine), diff / 2600);
+        assert(diff / 2600 > 1e-3);
+    }
+    printf("PASS: the arp moves sounds struck at a pitch, by striking them again\n");
     return 0;
 }
