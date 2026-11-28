@@ -338,15 +338,15 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     // Colours: the handheld's schemes, by the same names.
     [settingsWindow setContentSize:NSMakeSize(480,150)];for(NSView* c in content.subviews)[c setFrameOrigin:NSMakePoint(c.frame.origin.x,c.frame.origin.y+40)];
     NSTextField* colours=[NSTextField labelWithString:@"Colours"];colours.frame=NSMakeRect(20,22,100,22);[content addSubview:colours];
-    colourMenu=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(120,18,200,28) pullsDown:NO];for(int i=0;i<MacSchemeCount;i++)[colourMenu addItemWithTitle:@(MacSchemes[i].name)];
+    colourMenu=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(120,18,200,28) pullsDown:NO];for(int i=0;i<MacSchemeCount;i++)[colourMenu addItemWithTitle:@(ui::Schemes[i].name)];
     ensureScheme();[colourMenu selectItemAtIndex:macSchemeIndex];colourMenu.target=self;colourMenu.action=@selector(colourChanged:);[colourMenu setAccessibilityLabel:@"Colours"];[content addSubview:colourMenu];
     settingsWindow.effectControls=@[midiMenu,refresh,colourMenu];settingsWindow.trackerWindow=self.window;
 }
 -(void)colourChanged:(id)sender {
-    useMacScheme((int)colourMenu.indexOfSelectedItem);if(!testMode)[NSUserDefaults.standardUserDefaults setObject:@(MacSchemes[macSchemeIndex].name) forKey:@"colourScheme"];
+    useMacScheme((int)colourMenu.indexOfSelectedItem);if(!testMode)[NSUserDefaults.standardUserDefaults setObject:@(ui::Schemes[macSchemeIndex].name) forKey:@"colourScheme"];
     self.layer.backgroundColor=pal(palBg).CGColor;tabHost.layer.backgroundColor=pal(palBg).CGColor;
     void(^redraw)(NSView*)=nil;__block __weak void(^again)(NSView*)=nil;redraw=^(NSView* v){[v setNeedsDisplay:YES];for(NSView* c in v.subviews)again(c);};again=redraw;redraw(self);
-    [self message:[NSString stringWithFormat:@"Colours: %s",MacSchemes[macSchemeIndex].name]];
+    [self message:[NSString stringWithFormat:@"Colours: %s",ui::Schemes[macSchemeIndex].name]];
 }
 -(void)showSettings:(id)sender {settingsWindow.trackerWindow=self.window;if(!settingsWindow.isVisible)[settingsWindow center];[settingsWindow makeKeyAndOrderFront:nil];[settingsWindow makeFirstResponder:midiMenu];}
 -(void)selectMidi:(id)sender {

@@ -106,8 +106,8 @@ int main(){@autoreleasepool {
       [t mixerScreenKey:k(1,@"s",0)];assert(t->trackMix[3].solo);[t mixerScreenKey:k(1,@"s",0)];assert(!t->trackMix[3].solo);   // alone, then all back
       t->mixStrip=DelayStrip;t->returnParam=2;const int fb=t->delaySettings.feedback;[t mixerScreenKey:k(124,@"",NSEventModifierFlagOption)];assert(t->delaySettings.feedback==fb+1);   // the delay's feedback
       [t mixerScreenKey:k(51,@"",0)];assert(t->delaySettings.feedback==DelaySettings{}.feedback);t->trackMix[3]=TrackMix{};[t sendTrackMix:3];}
-     {ensureScheme();assert(!strcmp(MacSchemes[macSchemeIndex].name,"NEON"));   // NEON unless you pick another
-      [t buildSettingsWindow];[t->colourMenu selectItemWithTitle:@"AMBER"];[t colourChanged:nil];assert(!strcmp(MacSchemes[macSchemeIndex].name,"AMBER")&&[accent() isEqual:palAmber]);useMacScheme(defaultScheme());}
+     {ensureScheme();assert(!strcmp(ui::Schemes[macSchemeIndex].name,"NEON"));   // NEON unless you pick another
+      [t buildSettingsWindow];[t->colourMenu selectItemWithTitle:@"AMBER"];[t colourChanged:nil];assert(!strcmp(ui::Schemes[macSchemeIndex].name,"AMBER")&&[accent() isEqual:palAmber]);useMacScheme(defaultScheme());}
      [t mixerKey:@"m" track:2];assert(t->trackMix[2].mute);
      // The Instrument area: Effects, Table and the synth are its sections; the list picks the instrument.
      [t showEffects:nil];assert(t->currentTab==TabInstrument&&!t->instrumentScreen.hidden&&!t->screenListFocus&&[t screenFields][size_t(t->screenRow)]==IFilter&&!t->effectsWindow.isVisible);   // Effects…: the FILTER row

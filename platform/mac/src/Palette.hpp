@@ -1,35 +1,16 @@
 #pragma once
-// The handheld's colour schemes (platform/handheld/app/Draw.hpp, MENU > Colours), so the Mac looks
-// the same and offers the same choice (Settings, ⌘,). NEON unless you pick another. Keep this table
-// as the handheld's: same names, same order, same colours.
-// Each: bg, panel, bar, line, key, text, soft, dim, faint, amber (the highlight), gold, green
-// (playing), blue (effects), select (the cursor's row), beat, red.
-struct MacScheme { const char* name; unsigned char c[16][3]; };
-static const MacScheme MacSchemes[] = {
-    {"AMBER",{{16,18,22},{24,27,33},{11,12,15},{35,38,46},{42,46,55},{230,228,222},{201,203,209},{146,152,164},{88,94,106},{242,163,58},{242,194,122},{79,209,139},{143,184,255},{36,64,107},{23,26,32},{201,86,75}}},
-    {"ICE",{{12,17,24},{19,27,37},{8,11,16},{31,43,58},{38,52,70},{226,236,244},{196,212,226},{136,156,178},{80,98,120},{96,186,255},{160,214,255},{94,226,170},{130,232,214},{28,66,96},{17,24,33},{236,98,98}}},
-    {"MOSS",{{10,16,12},{16,25,19},{6,10,8},{28,42,32},{34,50,39},{212,238,214},{180,214,186},{126,164,134},{72,104,80},{132,226,104},{196,238,156},{96,220,206},{156,214,255},{30,72,44},{14,22,17},{226,98,76}}},
-    {"ROSE",{{20,14,24},{30,21,36},{12,8,15},{48,33,56},{58,41,67},{242,230,242},{216,200,222},{162,142,172},{102,86,112},{255,102,176},{255,174,212},{96,230,200},{128,200,255},{72,36,92},{27,19,32},{255,96,96}}},
-    {"PAPER",{{236,232,222},{222,217,205},{208,202,189},{190,184,170},{202,196,182},{24,24,28},{52,54,60},{96,99,106},{142,142,140},{204,92,0},{150,92,20},{0,132,72},{24,84,196},{182,206,236},{226,221,210},{192,40,30}}},
-    {"CONTRAST",{{0,0,0},{14,14,14},{0,0,0},{64,64,64},{74,74,74},{255,255,255},{238,238,238},{196,196,196},{136,136,136},{255,222,0},{255,240,130},{0,255,128},{0,204,255},{0,72,168},{22,22,22},{255,64,64}}},
-    {"SUNSET",{{24,14,22},{34,21,32},{15,9,14},{54,34,50},{64,41,60},{246,230,224},{222,204,204},{170,146,156},{108,88,102},{255,128,64},{255,196,128},{120,230,160},{186,150,255},{84,36,58},{30,18,28},{255,72,96}}},
-    {"OCEAN",{{8,20,26},{13,30,38},{5,13,17},{22,48,58},{28,58,70},{222,240,242},{190,216,222},{128,162,172},{74,104,114},{0,212,200},{140,240,230},{150,236,120},{124,170,255},{12,66,76},{11,25,32},{255,104,92}}},
-    {"ACID",{{14,14,10},{22,22,16},{8,8,6},{38,40,28},{46,48,34},{236,238,222},{208,212,190},{150,156,128},{94,98,76},{200,255,40},{232,255,150},{255,176,60},{80,222,255},{54,66,16},{19,19,14},{255,70,70}}},
-    {"POCKET",{{15,56,15},{26,70,26},{10,40,10},{46,94,46},{56,106,56},{196,222,120},{170,200,96},{132,166,70},{88,124,52},{226,246,150},{196,224,110},{150,210,90},{186,226,170},{48,98,48},{20,62,20},{236,130,70}}},
-    {"COBALT",{{30,34,112},{38,44,134},{20,24,86},{58,66,164},{68,76,176},{214,220,255},{182,190,245},{140,150,214},{100,110,184},{255,255,255},{255,226,140},{140,255,170},{120,220,255},{78,88,196},{34,38,122},{255,120,130}}},
-    {"MONO",{{18,18,18},{28,28,28},{10,10,10},{44,44,44},{54,54,54},{236,236,236},{206,206,206},{150,150,150},{92,92,92},{255,255,255},{200,200,200},{190,190,190},{176,176,176},{72,72,72},{24,24,24},{232,92,92}}},
-    {"LAVA",{{20,10,10},{31,16,15},{12,6,6},{52,28,25},{62,34,30},{246,228,220},{222,198,190},{168,138,130},{108,82,76},{255,86,40},{255,172,120},{150,230,120},{255,212,90},{84,26,22},{26,13,13},{255,50,110}}},
-    {"SAKURA",{{250,238,240},{240,224,228},{228,210,216},{214,192,200},{222,202,210},{42,28,36},{72,54,64},{120,100,110},{166,146,156},{212,52,118},{164,64,106},{20,138,98},{58,88,200},{246,198,216},{244,230,234},{196,34,34}}},
-    {"TEAL NIGHT",{{2,40,50},{8,51,62},{0,31,40},{20,68,80},{30,78,90},{236,230,212},{204,202,190},{146,160,160},{88,110,116},{226,178,40},{236,206,130},{150,196,40},{70,156,226},{20,80,100},{4,46,57},{226,72,60}}},
-    {"NEON",{{6,6,14},{12,12,26},{2,2,8},{28,28,52},{36,36,64},{232,236,255},{200,206,240},{136,142,190},{80,86,130},{0,255,220},{255,92,222},{176,255,0},{128,146,255},{22,42,96},{10,10,22},{255,40,86}}},};
-static constexpr int MacSchemeCount=int(sizeof MacSchemes/sizeof MacSchemes[0]);
+// The colour schemes, the handheld's own (core/ui/Schemes.hpp: MENU > Colours there), so the Mac
+// looks the same and offers the same choice (Settings, ⌘,). NEON unless you pick another.
+#include "ui/Schemes.hpp"
+static constexpr int MacSchemeCount=ui::SchemeCount;
 static NSColor* palBg;static NSColor* palPanel;static NSColor* palBar;static NSColor* palLine;static NSColor* palKey;static NSColor* palText;static NSColor* palSoft;static NSColor* palDim;
 static NSColor* palFaint;static NSColor* palAmber;static NSColor* palGold;static NSColor* palGreen;static NSColor* palBlue;static NSColor* palSelect;static NSColor* palBeat;static NSColor* palRed;
 static int macSchemeIndex=-1;
-static int defaultScheme(){for(int i=0;i<MacSchemeCount;i++)if(!strcmp(MacSchemes[i].name,"NEON"))return i;return 0;}
+static int defaultScheme(){for(int i=0;i<MacSchemeCount;i++)if(!strcmp(ui::Schemes[i].name,"NEON"))return i;return 0;}
 static void useMacScheme(int i){
     if(i<0||i>=MacSchemeCount)i=defaultScheme();macSchemeIndex=i;
-    NSColor* __strong* slots[]={&palBg,&palPanel,&palBar,&palLine,&palKey,&palText,&palSoft,&palDim,&palFaint,&palAmber,&palGold,&palGreen,&palBlue,&palSelect,&palBeat,&palRed};
-    for(int k=0;k<16;k++)*slots[k]=[NSColor colorWithSRGBRed:MacSchemes[i].c[k][0]/255. green:MacSchemes[i].c[k][1]/255. blue:MacSchemes[i].c[k][2]/255. alpha:1];
+    const ui::Scheme& s=ui::Schemes[i];auto c=[](ui::SchemeColour x){return [NSColor colorWithSRGBRed:x.r/255. green:x.g/255. blue:x.b/255. alpha:1];};
+    palBg=c(s.bg);palPanel=c(s.panel);palBar=c(s.bar);palLine=c(s.line);palKey=c(s.key);palText=c(s.text);palSoft=c(s.soft);palDim=c(s.dim);
+    palFaint=c(s.faint);palAmber=c(s.amber);palGold=c(s.gold);palGreen=c(s.green);palBlue=c(s.blue);palSelect=c(s.select);palBeat=c(s.beat);palRed=c(s.red);
 }
-static void ensureScheme(){if(macSchemeIndex<0){int saved=-1;NSString* name=[NSUserDefaults.standardUserDefaults stringForKey:@"colourScheme"];for(int i=0;i<MacSchemeCount;i++)if([name isEqual:@(MacSchemes[i].name)])saved=i;useMacScheme(saved);}}
+static void ensureScheme(){if(macSchemeIndex<0){int saved=-1;NSString* name=[NSUserDefaults.standardUserDefaults stringForKey:@"colourScheme"];for(int i=0;i<MacSchemeCount;i++)if([name isEqual:@(ui::Schemes[i].name)])saved=i;useMacScheme(saved);}}
