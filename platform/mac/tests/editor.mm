@@ -128,6 +128,21 @@ int main(){@autoreleasepool {
      [t duplicatePattern:nil];assert([t motionOfPattern:(int)t->patterns.size()-1 track:5]==2&&[[t project][@"patternMotions"]count]==t->patterns.size());
      {Project back;std::string why;NSData* saved=[NSJSONSerialization dataWithJSONObject:[t project] options:0 error:nil];assert(parseProject(std::string((const char*)saved.bytes,saved.length),back,why));assert(back.patternMotions[0][5]==2&&back.motionNames[2]=="SWEEP");}
      [t showTab:TabPattern];[t showTrackFx:nil];assert(t->currentTab==TabProject);
+     // The Instrument area, as on the handheld: the slot list, its rows, the "what goes here?" menu.
+     {auto k=[&](unsigned short code,NSString* chars,NSEventModifierFlags flags){return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:flags timestamp:0 windowNumber:0 context:nil characters:chars charactersIgnoringModifiers:chars isARepeat:NO keyCode:code];};
+      [t chooseTab:TabInstrument];assert(!t->screenSubpage&&!t->instrumentScreen.hidden&&t->screenListFocus);
+      [t screenMoveSlot:9];assert(t->selectedInstrument==9&&!t->engine.samples[9].synth&&t->engine.samples[9].empty());
+      [t instrumentScreenKey:k(36,@"\r",0)];assert(t->chooserOpen&&[t choices].front()==CSample);   // an empty slot: what goes here?
+      [t instrumentScreenKey:k(125,@"",0)];[t instrumentScreenKey:k(36,@"\r",0)];assert(t->chooserOpen&&t->chooserFamily==CSynth);   // Synth… lists its engines
+      [t instrumentScreenKey:k(36,@"\r",0)];assert(!t->chooserOpen&&t->engine.samples[9].synth&&t->synthPatches[9].engine==PlaitsEngine&&t->screenSubpage&&t->currentSection==SectionSound);
+      assert([t instrumentEscape]&&!t->screenSubpage&&!t->instrumentScreen.hidden);   // Escape: back to the rows
+      [t instrumentScreenKey:k(124,@"",0)];assert(!t->screenListFocus);
+      auto fields=[t screenFields];const int cutoff=int(std::find(fields.begin(),fields.end(),ICutoff)-fields.begin());t->screenRow=cutoff;
+      const int before=t->instrumentEffects[9].cutoff;[t instrumentScreenKey:k(126,@"",NSEventModifierFlagOption)];assert(t->instrumentEffects[9].cutoff==std::min(100,before+10));   // ⌥↑: by 10
+      t->screenRow=int(std::find(fields.begin(),fields.end(),IEq)-fields.begin());[t instrumentScreenKey:k(36,@"\r",0)];assert([t screenFields].size()==fields.size()+4);   // EQ opens its bands
+      t->screenRow=0;[t instrumentScreenKey:k(124,@"",NSEventModifierFlagOption)];assert(t->synthPatches[9].engine==RingsEngine);   // TYPE: Plaits → Rings
+      [t instrumentScreenKey:k(123,@"",NSEventModifierFlagOption)];[t instrumentScreenKey:k(123,@"",NSEventModifierFlagOption)];[t instrumentScreenKey:k(123,@"",NSEventModifierFlagOption)];assert(!t->engine.samples[9].synth);   // … back past Braids to Sample
+      [t emptySlot];[t screenMoveSlot:0];[t showTab:TabPattern];}
      // The Motion section: this engine's motions; a new one; its lanes; steps typed, nudged, drawn and
      // blanked; it saves as the handheld reads it.
      {t->selectedInstrument=0;[t syncControls];[t showInstrumentSection:SectionMotion];assert(t->currentSection==SectionMotion&&t->motionView&&[t->motionGrid isDescendantOf:t->tabHost]);

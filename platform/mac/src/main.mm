@@ -94,6 +94,10 @@ static void text(NSString* s,CGFloat x,CGFloat y,CGFloat size,NSColor* c,bool mo
 @property(weak) id tracker;
 @end
 static constexpr CGFloat MotionGridLeft=48,MotionLaneWidth=165,MotionRowHeight=18,MotionGridTop=144;
+// The Instrument area, drawn as on the handheld (InstrumentScreen.hpp).
+@interface InstrumentScreen : NSView
+@property(weak) id tracker;
+@end
 // The Jam area's clips: tracks across, patterns down (JamPanel.hpp draws and plays it).
 @interface JamGrid : NSView
 @property(weak) id tracker;
@@ -163,6 +167,7 @@ enum InstrumentSection { SectionSound, SectionEffects, SectionTable, SectionMoti
     int motionSlot,motionRow,motionLane;NSString* motionEntry;MotionView* motionView;MotionGrid* motionGrid;NSPopUpButton* motionMenu;NSButton* motionDelete;NSTextField* motionName;NSPopUpButton* motionLength;NSTextField* motionNote;
     NSArray<NSPopUpButton*>* motionTargets;NSArray<NSButton*>* motionGlides;NSArray<NSView*>* motionControls;
     NSTableView* instrumentTable;NSSegmentedControl* sectionBar;int currentSection;NSScrollView* sectionScroll;NSMutableDictionary<NSNumber*,NSView*>* sectionViews;
+    InstrumentScreen* instrumentScreen;BOOL screenListFocus,screenEqOpen,chooserOpen,screenSubpage;int screenRow,screenListTop,screenFieldTop,chooserItem,chooserFamily;std::map<unsigned short,int> screenHeld;
     InstrumentPage* instrumentPage;NSMutableDictionary<NSNumber*,NSView*>* sectionHeads;NSMutableIndexSet* foldedSections;
     NSArray<KeyboardSlider*>* mixerLevels;NSArray<KeyboardSlider*>* mixerPans;
     NSArray<NSButton*>* mixerMutes;NSArray<NSButton*>* mixerSolos;
@@ -606,7 +611,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     NSString* field=@[@"NOTE",@"INSTRUMENT",@"VELOCITY",@"EFFECT",@"FX VALUE"][selectedField];
     NSString* hint=@[@"A W S E D F… notes · . note off · Return toggles writing · ⌘K pitches this step (K)",@"Type 01–48 · Option-arrows change slot",@"Type 001–127 · Option-arrows adjust loudness",@"P PAN · O OFFSET · C CHANCE · L LOW-PASS · H HIGH-PASS · D DELAY · T TIMBRE · B COLOUR · K PITCH",@"000–100: pan / chance / filter / delay / synth · OFF 000–099% · PIT: semitones 00–24, minus for down"][selectedField];
     cursorLabel.stringValue=[NSString stringWithFormat:@"P%02d%@ / ROW %02d / TRACK %02d.%d / %@%@ · %@\n%@",selectedPattern+1,[[self patternNameList][selectedPattern] length]?[@" " stringByAppendingString:[self patternNameList][selectedPattern]]:@"",selectedRow+1,selectedTrack+1,selectedNoteColumn+1,field,anchorRow>=0?@" · BLOCK SELECTED":@"",armed?@"WRITING NOTES":@"AUDITION ONLY",hint];
-    [self syncEffectsControls];[self syncTableControls];[self syncSynthControls];[self syncMixerControls];[self syncInstrumentList];[self syncProjectTab];if(currentTab==TabInstrument&&motionGrid)[self syncMotionSection];[grid setNeedsDisplay:YES];[self setNeedsDisplay:YES];
+    [self syncEffectsControls];[self syncTableControls];[self syncSynthControls];[self syncMixerControls];[self syncInstrumentList];[self syncProjectTab];if(currentTab==TabInstrument&&motionGrid)[self syncMotionSection];[grid setNeedsDisplay:YES];[instrumentScreen setNeedsDisplay:YES];[self setNeedsDisplay:YES];
 }
 -(void)followStepInstrument {int i=cells[selectedRow][selectedTrack][selectedNoteColumn].instrument;if(i>=0)selectedInstrument=i;[self syncControls];}
 -(void)mouseDown:(NSEvent*)event {[self.window makeFirstResponder:self];}
@@ -620,6 +625,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
 #include "TrackFxPanel.hpp"
 #include "SynthPanel.hpp"
 #include "SoundChooser.hpp"
+#include "InstrumentScreen.hpp"
 #include "MixerPanel.hpp"
 #include "ProjectPanel.hpp"
 #include "JamPanel.hpp"
@@ -688,6 +694,9 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     tabViews[@(TabInstrument)]=v;[tabHost addSubview:v];
     [instrumentTable reloadData];[instrumentTable selectRowIndexes:[NSIndexSet indexSetWithIndex:selectedInstrument] byExtendingSelection:NO];
     [self showSection:SectionSound];
+    // On top: the handheld's Instrument screen. Its SOUND, SHAPE and MOTION open the page below.
+    instrumentScreen=[[InstrumentScreen alloc]initWithFrame:v.bounds];instrumentScreen.tracker=self;instrumentScreen.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;[instrumentScreen setAccessibilityLabel:@"Instrument"];
+    screenListFocus=YES;chooserFamily=-1;[v addSubview:instrumentScreen];
     return v;
 }
 // Each section's height on the page: its panel, less the old window's bottom row of buttons.
@@ -749,7 +758,7 @@ static BOOL folded(TrackerView* v,int section){return [v->foldedSections contain
 }
 -(void)sectionClicked:(id)sender {[self showSection:(int)sectionBar.selectedSegment];}
 // Into the Instrument area at a section, the window in front.
--(void)showInstrumentSection:(int)section {[self showTab:TabInstrument];[self showSection:section];[self.window makeKeyAndOrderFront:nil];}
+-(void)showInstrumentSection:(int)section {[self showTab:TabInstrument];[self openSubpage:section];[self.window makeKeyAndOrderFront:nil];}
 -(void)chooseInstrumentSlot:(int)i {
     i=std::clamp(i,0,Instruments-1);if(i==selectedInstrument)return;
     selectedInstrument=i;[instrumentMenu selectItemAtIndex:i];[self syncControls];
@@ -797,7 +806,7 @@ static BOOL folded(TrackerView* v,int section){return [v->foldedSections contain
     if(tab==TabMixer){[self showMixer:nil];return;}
     if(tab==TabSong){[self showSong:nil];return;}
     [self showTab:tab];
-    NSView* first=nil;if(tab==TabInstrument){[self tabView:tab];first=instrumentTable;}else if(tab==TabProject){[self tabView:tab];first=patternsTable;}else if(tab==TabJam){[self tabView:tab];first=jamGrid;}else if(tab!=TabPattern)for(NSView* v in [self tabView:tab].subviews)if([v isKindOfClass:NSButton.class]){first=v;break;}
+    NSView* first=nil;if(tab==TabInstrument){[self tabView:tab];if(screenSubpage)[self closeSubpage];first=instrumentScreen;}else if(tab==TabProject){[self tabView:tab];first=patternsTable;}else if(tab==TabJam){[self tabView:tab];first=jamGrid;}else if(tab!=TabPattern)for(NSView* v in [self tabView:tab].subviews)if([v isKindOfClass:NSButton.class]){first=v;break;}
     [self.window makeFirstResponder:first?:self];
 }
 -(void)tabClicked:(id)sender {[self chooseTab:(int)tabBar.selectedSegment];}
@@ -808,6 +817,7 @@ static BOOL folded(TrackerView* v,int section){return [v->foldedSections contain
     if(currentTab==TabSong)return songWindow.effectControls;
     if(currentTab==TabProject)return projectControls;
     if(currentTab==TabJam)return jamControls;
+    if(currentTab==TabInstrument&&!screenSubpage)return instrumentScreen?@[instrumentScreen]:@[];
     if(currentTab==TabInstrument){NSMutableArray* list=[NSMutableArray arrayWithObjects:instrumentTable,sectionBar,nil];NSArray* own=currentSection==SectionSound?synthWindow.effectControls:currentSection==SectionEffects?effectsWindow.effectControls:currentSection==SectionTable?tableWindow.effectControls:motionControls;if(own)[list addObjectsFromArray:own];return list;}
     NSMutableArray* list=[NSMutableArray array];for(NSView* v in [self tabView:currentTab].subviews)if([v isKindOfClass:NSControl.class]&&[(NSControl*)v isEnabled]&&![v isKindOfClass:NSTextField.class])[list addObject:v];return list;
 }
@@ -844,6 +854,14 @@ static BOOL folded(TrackerView* v,int section){return [v->foldedSections contain
 -(void)mouseDragged:(NSEvent*)event{[(TrackerView*)self.tracker motionDraw:[self convertPoint:event.locationInWindow fromView:nil]];}
 -(void)keyDown:(NSEvent*)event{if(![(TrackerView*)self.tracker motionKey:event])[super keyDown:event];}
 @end
+@implementation InstrumentScreen
+-(BOOL)isFlipped{return YES;}
+-(BOOL)acceptsFirstResponder{return YES;}
+-(void)drawRect:(NSRect)rect{[(TrackerView*)self.tracker drawInstrumentScreen:self.bounds];}
+-(void)mouseDown:(NSEvent*)event{[self.window makeFirstResponder:self];[(TrackerView*)self.tracker instrumentScreenClick:[self convertPoint:event.locationInWindow fromView:nil] count:event.clickCount];}
+-(void)keyDown:(NSEvent*)event{if(![(TrackerView*)self.tracker instrumentScreenKey:event])[super keyDown:event];}
+-(void)keyUp:(NSEvent*)event{if(![(TrackerView*)self.tracker instrumentScreenKeyUp:event])[super keyUp:event];}
+@end
 @implementation JamGrid
 -(BOOL)isFlipped{return YES;}
 -(BOOL)acceptsFirstResponder{return YES;}
@@ -874,7 +892,7 @@ static BOOL folded(TrackerView* v,int section){return [v->foldedSections contain
     TrackerView* v=self.tracker;
     if(event.type==NSEventTypeKeyDown&&v&&v->currentTab!=TabPattern&&!(event.modifierFlags&(NSEventModifierFlagCommand|NSEventModifierFlagOption|NSEventModifierFlagControl))){
         id focus=self.firstResponder;const BOOL typing=[focus isKindOfClass:NSTextView.class];
-        if(event.keyCode==53&&!typing){[v showTab:TabPattern];[self makeFirstResponder:v];return;}
+        if(event.keyCode==53&&!typing){if(v->currentTab==TabInstrument&&[v instrumentEscape])return;[v showTab:TabPattern];[self makeFirstResponder:v];return;}
         if(event.keyCode==48&&!typing){
             NSArray<NSView*>* order=[v tabControls];NSInteger count=order.count;
             if(count){NSInteger at=[order indexOfObjectIdenticalTo:focus];const BOOL back=(event.modifierFlags&NSEventModifierFlagShift)!=0;
