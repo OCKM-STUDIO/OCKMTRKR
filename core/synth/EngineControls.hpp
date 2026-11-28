@@ -140,7 +140,11 @@ constexpr int engineControlCount(int engine) {
         : isKeysEngine(engine) ? KeysControlCount : engine == MonoEngine ? 6 : 0;
 }
 constexpr const EnginePage* enginePages(int engine) { return engine == AcidEngine ? acidPages : engine == FmKitEngine ? fmPages : isKeysEngine(engine) ? keysPages : engine == MonoEngine ? monoPages : bssPages; }
-constexpr int enginePageCount(int engine) { return engine == AcidEngine || isKeysEngine(engine) || engine == MonoEngine ? 2 : engine == FmKitEngine ? 3 : 4; }
+template <class T, int N> constexpr int pageCountOf(const T (&)[N]) { return N; }
+constexpr int enginePageCount(int engine) {
+    return engine == AcidEngine ? pageCountOf(acidPages) : engine == FmKitEngine ? pageCountOf(fmPages) : isKeysEngine(engine) ? pageCountOf(keysPages)
+        : engine == MonoEngine ? pageCountOf(monoPages) : pageCountOf(bssPages);
+}
 // T and B on a step (or in a table) move these: the basses' cutoff and envelope depth; a
 // drum's Tone and Morph; the keys' first two knobs; OCKM Mono's first two.
 constexpr int engineTimbreControl(int engine) { return engine == AcidEngine || engine == MonoEngine ? 1 : engine == FmKitEngine ? 3 : 0; }
@@ -209,5 +213,15 @@ constexpr int engineControlInPageOrder(int engine, int k) {
         for (int j = 0; j < enginePages(engine)[g].count; j++) { if (n == k) return enginePages(engine)[g].controls[j]; n++; }
     return k;
 }
+// Every control is on exactly one page, so the editors show them all.
+constexpr bool pagesHoldEveryControl(int engine) {
+    int seen[EngineControlCount] = {}, total = 0;
+    for (int g = 0; g < enginePageCount(engine); g++)
+        for (int j = 0; j < enginePages(engine)[g].count; j++) { const int c = enginePages(engine)[g].controls[j]; if (c < 0 || c >= engineControlCount(engine)) return false; seen[c]++; total++; }
+    for (int c = 0; c < engineControlCount(engine); c++) if (seen[c] != 1) return false;
+    return total == engineControlCount(engine);
+}
+static_assert(pagesHoldEveryControl(BssEngine) && pagesHoldEveryControl(AcidEngine) && pagesHoldEveryControl(FmKitEngine)
+    && pagesHoldEveryControl(RhodesEngine) && pagesHoldEveryControl(MonoEngine), "a control missing from its engine's pages");
 
 } // namespace tracker
