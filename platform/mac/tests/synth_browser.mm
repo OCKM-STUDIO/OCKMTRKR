@@ -77,7 +77,12 @@ int main(){@autoreleasepool {
      BOOL named=NO;for(NSTextField* l in b->bassLabels)named=named||(!l.hidden&&[l.stringValue hasPrefix:@"Character"]);assert(named);
      assert([b recallSynthPresetID:@"builtin:11:27"]&&b->synthPatches[6].controls==builtInPresets(MonoEngine)[27].patch.controls);   // Hoover
      assert([[b project][@"instruments"][6][@"type"]isEqual:@"mono"]);
-     [b useBraidsEngine:nil];assert(!b->synthCategory.hidden&&!b->synthSliders[0].hidden&&b->bassSliders[0].hidden);
+     [b useBraidsEngine:nil];assert(b->soundRows.count>SynthModels&&!b->synthSliders[0].hidden&&b->bassSliders[0].hidden);   // Braids: presets, then its models, in the list
+     {NSUInteger row=0;for(;row<b->soundRows.count;row++)if([b->soundRows[row][@"model"]isEqual:@5])break;assert(row<b->soundRows.count);
+      [b->soundList selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:NO];assert(b->synthPatches[6].engine==BraidsEngine&&b->synthPatches[6].model==5);   // a model row plays that model
+      NSUInteger preset=0;for(;preset<b->soundRows.count;preset++)if(b->soundRows[preset][@"id"])break;assert(preset<b->soundRows.count);
+      [b->soundList selectRowIndexes:[NSIndexSet indexSetWithIndex:preset] byExtendingSelection:NO];assert([b->synthPresetOrigins[@6] isEqual:b->soundRows[preset][@"id"]]);   // a preset row recalls it
+      b->soundModeBar.selectedSegment=0;[b soundModeChanged:nil];assert(!b->sampleSettingsView.hidden&&b->soundList.enclosingScrollView.hidden&&b->synthPatches[6].engine==BraidsEngine);}   // Sample side: nothing changes until a sample is chosen
      [b->synthWindow close];[b shutdown];
      puts("PASS: BSS and 03 pages: every control as a slider, presets, engine switching");}
 }return 0;}

@@ -40,8 +40,9 @@
     [patternMenu selectItemAtIndex:selectedPattern];[songPatternMenu selectItemAtIndex:selectedPattern];
     NSInteger selected=songTable.selectedRow;[songTable reloadData];if(selected>=0&&selected<(NSInteger)songOrder.count)[songTable selectRowIndexes:[NSIndexSet indexSetWithIndex:selected] byExtendingSelection:NO];[self refreshSongStatus];
 }
--(NSInteger)numberOfRowsInTableView:(NSTableView*)table{return table==instrumentTable?Instruments:table==patternsTable||table==tracksTable?[self projectRows:table]:(NSInteger)songOrder.count;}
+-(NSInteger)numberOfRowsInTableView:(NSTableView*)table{return table==soundList?[self soundRowCount]:table==instrumentTable?Instruments:table==patternsTable||table==tracksTable?[self projectRows:table]:(NSInteger)songOrder.count;}
 -(id)tableView:(NSTableView*)table objectValueForTableColumn:(NSTableColumn*)column row:(NSInteger)row {
+    if(table==soundList)return [self soundRowValue:row];
     if(table==instrumentTable)return [self instrumentListTitle:(int)row];
     if(table==patternsTable||table==tracksTable)return [self projectValue:table column:column.identifier row:(int)row];
     if([column.identifier isEqual:@"length"])return @(patternLengths[[songOrder[row]intValue]]);

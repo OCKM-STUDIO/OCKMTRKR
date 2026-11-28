@@ -147,7 +147,8 @@ enum InstrumentSection { SectionSound, SectionEffects, SectionTable, SectionMoti
     NSMutableArray<NSDictionary*>* synthPresets;NSMutableArray<NSDictionary*>* plaitsPresets;NSMutableArray<NSDictionary*>* ringsPresets;NSMutableDictionary<NSNumber*,NSString*>* synthPresetOrigins;NSPopUpButton* synthPresetMenu;NSButton* synthSavePreset;NSPopUpButton* synthEnginePage;
     NSMutableIndexSet* synthFavourites;NSMutableIndexSet* plaitsFavourites;NSMutableIndexSet* ringsFavourites;NSUserDefaults* synthPreferences;int synthCategoryIndex,synthBrowserInstrument,synthBrowserModel,synthPage;
     NSButton* synthFavourite;NSButton* synthAuditionButton;NSTextField* synthTimbreHelp;NSTextField* synthColourHelp;NSTextField* synthModelHelp;
-    NSArray<NSSlider*>* synthSliders;NSArray<NSTextField*>* synthLabels;NSButton* synthCreate;NSTextField* synthPresetLabel;NSView* sampleSettingsView;NSTextField* sampleInfo;NSArray<NSView*>* sourceViews;NSArray<NSView*>* sampleModeHidden;BOOL soundShort;NSTextField* synthDescription;
+    NSArray<NSSlider*>* synthSliders;NSArray<NSTextField*>* synthLabels;NSButton* synthCreate;NSTextField* synthPresetLabel;NSView* sampleSettingsView;NSTextField* sampleInfo;NSArray<NSView*>* sourceViews;NSArray<NSView*>* sampleModeHidden;BOOL soundShort;
+    NSSegmentedControl* soundModeBar;NSTextField* soundSlotLabel;NSArray<NSButton*>* engineButtons;NSTableView* soundList;NSArray<NSDictionary*>* soundRows;NSTextField* soundSettingsHead;NSArray<NSView*>* synthSideViews;NSTextField* sampleName;NSButton* sampleChopButton;NSTextField* sampleChopInfo;int soundMode,soundModeSlot;BOOL syncingSoundList;NSTextField* synthDescription;
     // BSS and 03: a slider for every control, shown on their pages instead of the model browser.
     NSArray<NSSlider*>* bassSliders;NSArray<NSTextField*>* bassLabels;NSArray<NSView*>* browserViews;
     std::array<TrackMix,Tracks> trackMix;
@@ -618,6 +619,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
 #include "TablePanel.hpp"
 #include "TrackFxPanel.hpp"
 #include "SynthPanel.hpp"
+#include "SoundChooser.hpp"
 #include "MixerPanel.hpp"
 #include "ProjectPanel.hpp"
 #include "JamPanel.hpp"
@@ -698,10 +700,10 @@ static CGFloat sectionTrim(int section){return section==SectionMotion?0:52;}
         [head setFrameOrigin:NSMakePoint(8,y)];y+=30;body.hidden=folded;
         if(s==SectionSound){
             // A sample's Sound is short: show the panel's top part only (it's drawn from the bottom up).
-            const CGFloat full=900,shown=sampleModeHidden?300:full;
+            const CGFloat full=1000,shown=soundShort?330:full;
             [body setFrameSize:NSMakeSize(body.frame.size.width,shown)];[body setBoundsOrigin:NSMakePoint(0,full-shown)];
         }
-        if(!folded){const CGFloat h=body.frame.size.height-(s==SectionSound&&sampleModeHidden?0:sectionTrim(s));[body setFrameOrigin:NSMakePoint(0,y)];/* the trimmed strip is the panel's bottom: the next heading covers it */y+=h+16;widest=std::max(widest,body.frame.size.width);}
+        if(!folded){const CGFloat h=body.frame.size.height-(s==SectionSound&&soundShort?0:sectionTrim(s));[body setFrameOrigin:NSMakePoint(0,y)];/* the trimmed strip is the panel's bottom: the next heading covers it */y+=h+16;widest=std::max(widest,body.frame.size.width);}
         else y+=6;
     }
     // Room to bring the last section to the top, so the jump bar can land on it.
@@ -752,7 +754,7 @@ static BOOL folded(TrackerView* v,int section){return [v->foldedSections contain
     i=std::clamp(i,0,Instruments-1);if(i==selectedInstrument)return;
     selectedInstrument=i;[instrumentMenu selectItemAtIndex:i];[self syncControls];
 }
--(void)tableViewSelectionDidChange:(NSNotification*)n {if(n.object==instrumentTable&&instrumentTable.selectedRow>=0)[self chooseInstrumentSlot:(int)instrumentTable.selectedRow];else if(n.object==patternsTable||n.object==tracksTable)[self projectSelectionChanged:n.object];}
+-(void)tableViewSelectionDidChange:(NSNotification*)n {if(n.object==soundList){[self soundListChose];return;}if(n.object==instrumentTable&&instrumentTable.selectedRow>=0)[self chooseInstrumentSlot:(int)instrumentTable.selectedRow];else if(n.object==patternsTable||n.object==tracksTable)[self projectSelectionChanged:n.object];}
 -(void)syncInstrumentList {
     if(!instrumentTable)return;[instrumentTable reloadData];
     if(instrumentTable.selectedRow!=selectedInstrument){[instrumentTable selectRowIndexes:[NSIndexSet indexSetWithIndex:selectedInstrument] byExtendingSelection:NO];[instrumentTable scrollRowToVisible:selectedInstrument];}

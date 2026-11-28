@@ -119,7 +119,7 @@ static NSString* favouritesKey(int kind){return kind==PlaitsEngine?@"plaitsFavou
     [synthEnginePage itemAtIndex:0].title=engine.samples[selectedInstrument].empty()?@"Empty · choose a sample or an engine":[NSString stringWithFormat:@"Sample · %@",names[selectedInstrument]];
     {int at=0;if(enabled)for(int i=0;i<(int)(sizeof enginePageOrder/sizeof enginePageOrder[0]);i++)if(enginePageOrder[i]==slotKind)at=i+1;[synthEnginePage selectItemAtIndex:at];}
     // Engines with their own controls: Preset sits under Source, the controls under it.
-    {const CGFloat y=usesControls(page)?818:742;[synthPresetLabel setFrameOrigin:NSMakePoint(20,y+4)];[synthPresetMenu setFrameOrigin:NSMakePoint(160,y)];[synthSavePreset setFrameOrigin:NSMakePoint(520,y)];}
+    {const CGFloat y=usesControls(page)?818:742;[synthPresetLabel setFrameOrigin:NSMakePoint(20,y+4)];[synthPresetMenu setFrameOrigin:NSMakePoint(160,y)];}
     // BSS, 03 and FM Kit: their controls in place of the model browser and tone sliders.
     const BOOL controlPage=usesControls(page);
     for(NSView* v in browserViews)v.hidden=controlPage;
@@ -179,13 +179,7 @@ static NSString* favouritesKey(int kind){return kind==PlaitsEngine?@"plaitsFavou
     synthWindow.title=[NSString stringWithFormat:@"%@ · OCKM TRKR",pageName];
     if(controlPage){synthSliders[6].hidden=synthLabels[6].hidden=synthSliders[7].hidden=synthLabels[7].hidden=YES;synthDescription.stringValue=!enabled?(page==MonoEngine?@"Create OCKM Mono in the slot, or pick one of OCKM GENERATOR's basses and leads. It plays one note at a time on each track.":isKeysEngine(page)?@"Create these keys in the slot, or pick one of OCKM GENERATOR's sounds. Each note rings out by itself; a chord goes across the note columns.":page==FmKitEngine?@"Create a drum in the slot, or pick one of OCKM FM Kit's: eight kits, a preset for each drum.":@"Create this bass in the slot, or pick a built-in preset. BSS and 03 play one note at a time on each track."):!onPage?@"This page is another engine. Use it in this slot with Shift and its number (⇧⌘7, ⇧⌘8, ⇧⌘9), or pick one of its presets.":page==MonoEngine?[NSString stringWithFormat:@"OCKM Mono · %s One note at a time on each track. A on a step: ACC accent, SLD slide, BTH both. TIM and COL move the first two knobs.",monoDescriptions[std::clamp(p.controls[0],0,MonoModels-1)]]:isKeysEngine(page)?[NSString stringWithFormat:@"OCKM GENERATOR's %@: each note rings out by itself, and a chord goes across the note columns. TIM moves %s, COL %s.",engineName(page),engineControls(page)[0].name,engineControls(page)[1].name]:page==FmKitEngine?@"OCKM FM Kit: one drum, ringing out by itself. The note tunes it from C4. TIM moves Tone, COL Morph.":page==BssEngine?@"OCKM BSS's soft bass, one note at a time on each track. A on a step: ACC accent, SLD slide from the note before, BTH both. TIM moves the cutoff, COL the env amount.":@"OCKM-03's acid bass, one note at a time on each track. A on a step: ACC accent, SLD slide from the note before, BTH both. TIM moves the cutoff, COL the env mod.";return;}
     synthDescription.stringValue=!enabled?@"Samples, Braids, Plaits and Rings share the same 48 slots. A pattern step stores only the slot number. Choosing a model fills this slot and keeps that engine.":!hasModels?@"No favourites on this page yet. Save a preset with Command-Shift-P, or star a model with Command-Shift-F. Browsing does not change the sound.":!onPage?@"This page is another engine. Choose a model to fill the slot with it. The current sound stays until you do.":@"Notes set pitch. OFF releases the envelope. TIM and COL automate the second and third tone controls. Each engine keeps its own patches.";
-    // A sample or an empty slot: Source, and the sample's settings. The synth's rows step aside.
-    const BOOL sample=!engine.samples[selectedInstrument].synth;sampleSettingsView.hidden=!sample||engine.samples[selectedInstrument].empty();
-    if(sample){NSMutableArray* hidden=[NSMutableArray array];for(NSView* v in sampleSettingsView.superview.subviews)if(!v.hidden&&![sourceViews containsObject:v]){v.hidden=YES;[hidden addObject:v];}sampleModeHidden=hidden;
-        const auto& smp=engine.samples[selectedInstrument];
-        sampleInfo.stringValue=smp.empty()?@"":[NSString stringWithFormat:@"%@ · %.2f s · %@ · used in %d steps.\nEdit Sample (⇧⌘E) trims, chops and tunes it; the file on disk is never changed.",names[selectedInstrument],smp.pcm.size()/2/Rate,@"stereo",[self usesOfInstrument:selectedInstrument]];}
-    // Sound's height follows: a sample's settings are shorter than a synth's.
-    if((sampleModeHidden!=nil)!=soundShort){soundShort=sampleModeHidden!=nil;if(sectionHeads)[self layoutInstrumentPage];}
+    [self syncSoundChooser];
 }
 -(void)synthChanged:(id)sender {
     int chosenModel=-1;
@@ -213,7 +207,7 @@ static NSString* favouritesKey(int kind){return kind==PlaitsEngine?@"plaitsFavou
 -(void)buildSynthWindow {
     if(synthWindow)return;
     synthBrowserInstrument=-1;synthBrowserModel=-1;
-    synthWindow=[[SynthWindow alloc]initWithContentRect:NSMakeRect(0,0,720,900) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
+    synthWindow=[[SynthWindow alloc]initWithContentRect:NSMakeRect(0,0,720,1000) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
     synthWindow.title=@"Braids · OCKM TRKR";synthWindow.releasedWhenClosed=NO;synthWindow.trackerWindow=self.window;synthWindow.cancelTarget=self;synthWindow.cancelAction=@selector(synthDone:);synthWindow.synthTarget=self;synthWindow.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];NSView* content=synthWindow.contentView;
     auto label=[&](NSString* title,NSRect rect){NSTextField* l=[NSTextField labelWithString:title];l.frame=rect;l.maximumNumberOfLines=3;l.lineBreakMode=NSLineBreakByWordWrapping;l.cell.wraps=YES;l.cell.scrollable=NO;[content addSubview:l];return l;};
     NSTextField* sourceLabel=label(@"Source",NSMakeRect(20,860,130,24));
@@ -246,21 +240,14 @@ static NSString* favouritesKey(int kind){return kind==PlaitsEngine?@"plaitsFavou
     browserViews=@[categoryLabel,synthCategory,modelLabel,synthModel,synthFavourite];
     // A sample's settings take the synth's place: root note, one-shot, slices on keys (from the
     // Pattern area's old bank), and what the sample is.
-    {sampleSettingsView=[[NSView alloc]initWithFrame:NSMakeRect(0,560,720,290)];sampleSettingsView.hidden=YES;
-     NSTextField* root=[NSTextField labelWithString:@"Root note"];root.frame=NSMakeRect(20,256,130,24);[sampleSettingsView addSubview:root];
-     for(NSView* moved in @[rootMenu,oneShot,sliceKeys])[moved removeFromSuperview];
-     NSMutableArray* area=[patternTabViews mutableCopy];[area removeObjectsInArray:@[rootMenu,oneShot,sliceKeys]];patternTabViews=area;
-     rootMenu.frame=NSMakeRect(160,252,200,30);oneShot.frame=NSMakeRect(158,214,200,26);sliceKeys.frame=NSMakeRect(158,184,300,26);
-     for(NSView* moved in @[rootMenu,oneShot,sliceKeys]){moved.hidden=NO;[sampleSettingsView addSubview:moved];}
-     sampleInfo=[NSTextField wrappingLabelWithString:@""];sampleInfo.frame=NSMakeRect(20,100,680,60);sampleInfo.textColor=NSColor.secondaryLabelColor;[sampleSettingsView addSubview:sampleInfo];
-     [content addSubview:sampleSettingsView];}
-    sourceViews=@[sourceLabel,synthEnginePage,sampleSettingsView];
     synthDescription=label(@"",NSMakeRect(20,160,680,62));
     label(@"⌥⌘4–⌥⌘9: play Braids, Plaits, Rings, BSS, 03 or FM Kit in this slot\n⌥⌘1: category · ⌥⌘2: model · ⌥⌘3: presets · ⇧⌘P: save preset\nTab / Shift-Tab: controls · Arrows: ±1 · Shift-arrows: ±10 · ⌘P: audition\n⇧⌘F: star model · Escape: Pattern",NSMakeRect(20,68,680,88)).maximumNumberOfLines=4;
     synthAuditionButton=[NSButton buttonWithTitle:@"Audition C4 · ⌘P" target:self action:@selector(synthAudition:)];synthAuditionButton.frame=NSMakeRect(20,20,200,32);synthAuditionButton.bezelStyle=NSBezelStyleRounded;[content addSubview:synthAuditionButton];
     NSButton* silence=[NSButton buttonWithTitle:@"Silence" target:self action:@selector(panic:)];silence.frame=NSMakeRect(235,20,140,32);silence.bezelStyle=NSBezelStyleRounded;[content addSubview:silence];
     NSButton* done=[NSButton buttonWithTitle:@"Back to pattern" target:self action:@selector(synthDone:)];done.frame=NSMakeRect(390,20,310,32);done.bezelStyle=NSBezelStyleRounded;done.keyEquivalent=@"\r";[content addSubview:done];
-    NSMutableArray* order=[NSMutableArray arrayWithObjects:synthEnginePage,rootMenu,oneShot,sliceKeys,synthCategory,synthModel,synthFavourite,synthPresetMenu,synthSavePreset,synthSliders[0],synthSliders[1],synthSliders[6],synthSliders[7],nil];
+    [self buildSoundChooser:content];
+    NSMutableArray* order=[NSMutableArray arrayWithObjects:soundModeBar,rootMenu,oneShot,sliceKeys,synthCategory,synthModel,synthFavourite,synthPresetMenu,synthSavePreset,synthSliders[0],synthSliders[1],synthSliders[6],synthSliders[7],nil];
+    [order insertObjects:engineButtons atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(4,engineButtons.count)]];[order insertObject:soundList atIndex:4+engineButtons.count];
     for(int i=2;i<6;i++)[order addObject:synthSliders[i]];[order addObjectsFromArray:bassSliders];[order addObjectsFromArray:@[synthAuditionButton,silence,done]];synthWindow.effectControls=order;[synthWindow center];
 }
 -(void)showSynth:(id)sender {
