@@ -128,6 +128,18 @@ int main(){@autoreleasepool {
      [t duplicatePattern:nil];assert([t motionOfPattern:(int)t->patterns.size()-1 track:5]==2&&[[t project][@"patternMotions"]count]==t->patterns.size());
      {Project back;std::string why;NSData* saved=[NSJSONSerialization dataWithJSONObject:[t project] options:0 error:nil];assert(parseProject(std::string((const char*)saved.bytes,saved.length),back,why));assert(back.patternMotions[0][5]==2&&back.motionNames[2]=="SWEEP");}
      [t showTab:TabPattern];[t showTrackFx:nil];assert(t->currentTab==TabProject);
+     // The Jam area: Return launches the clip under the cursor (now, with Option), Shift-Delete stops
+     // everything; live effects are held keys; what's jamming can become a pattern.
+     {[t chooseTab:TabJam];assert(t->currentTab==TabJam&&[t->jamGrid isDescendantOf:t->tabHost]);
+      auto press=[&](unsigned short code,NSString* chars,NSEventModifierFlags flags,BOOL up){return [NSEvent keyEventWithType:up?NSEventTypeKeyUp:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:flags timestamp:0 windowNumber:0 context:nil characters:chars charactersIgnoringModifiers:chars isARepeat:NO keyCode:code];};
+      std::vector<float> audio(512*2);auto run=[&]{t->engine.render(audio.data(),512);};
+      t->jamTrack=1;t->jamRow=0;assert([t jamKey:press(36,@"\r",NSEventModifierFlagOption,NO)]);run();assert(t->engine.jamActive&&t->engine.jamClip[1].load()==0);
+      assert([t jamKey:press(124,@"",0,NO)]&&t->jamTrack==2);
+      assert([t jamKey:press(6,@"z",0,NO)]&&t->liveHeld==LiveFilter);assert([t jamKeyUp:press(6,@"z",0,YES)]&&t->liveHeld==0);
+      [t jamKey:press(37,@"l",0,NO)];assert(!(t->liveTracks>>2&1));
+      const size_t before=t->patterns.size();[t jamCapture:nil];assert(t->patterns.size()==before+1&&[[t patternNameList].lastObject hasPrefix:@"Jam"]);
+      assert([t jamKey:press(51,@"\x7f",NSEventModifierFlagShift,NO)]);run();assert(!t->engine.jamActive);
+      [t jamKey:press(6,@"z",0,NO)];[t showTab:TabPattern];assert(t->liveHeld==0);}   // leaving lets go
      // A look at each area, when asked for (OCKM_SNAPSHOTS=folder).
      if(const char* dir=getenv("OCKM_SNAPSHOTS"))for(int a=0;a<TrackerTabs;a++){[t chooseTab:a];[t layoutSubtreeIfNeeded];NSBitmapImageRep* rep=[t bitmapImageRepForCachingDisplayInRect:t.bounds];[t cacheDisplayInRect:t.bounds toBitmapImageRep:rep];
          [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:[NSString stringWithFormat:@"%s/area%d.png",dir,a] atomically:YES];}

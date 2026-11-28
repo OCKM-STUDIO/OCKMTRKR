@@ -83,6 +83,10 @@ static void text(NSString* s,CGFloat x,CGFloat y,CGFloat size,NSColor* c,bool mo
 @interface PatternGrid : NSView
 @property(weak) id tracker;
 @end
+// The Jam area's clips: tracks across, patterns down (JamPanel.hpp draws and plays it).
+@interface JamGrid : NSView
+@property(weak) id tracker;
+@end
 static bool testMode=false;
 enum TrackerTab { TabProject, TabPattern, TabInstrument, TabMixer, TabJam, TabSong, TrackerTabs };
 // The Instrument area's sections: the sound (synth page), effects, table and motion.
@@ -139,6 +143,7 @@ enum InstrumentSection { SectionSound, SectionEffects, SectionTable, SectionMoti
     NSSegmentedControl* tabBar;int currentTab;NSView* tabHost;NSArray<NSView*>* patternTabViews;NSSet<NSView*>* patternHidden;NSMutableDictionary<NSNumber*,NSView*>* tabViews;
     NSTableView* patternsTable;NSTableView* tracksTable;NSPopUpButton* projectNewLength;NSTextField* projectPatternLabel;NSTextField* projectPatternName;NSPopUpButton* projectPatternLength;
     NSTextField* projectTrackLabel;NSTextField* projectTrackName;NSPopUpButton* projectTrackMotion;NSArray<NSView*>* projectControls;
+    JamGrid* jamGrid;NSPopUpButton* jamQuantiseMenu;NSTextField* jamInfo;NSArray<NSView*>* jamControls;int jamTrack,jamRow,jamQuantise,liveTracks,liveHeld;
     NSTableView* instrumentTable;NSSegmentedControl* sectionBar;int currentSection;NSScrollView* sectionScroll;NSMutableDictionary<NSNumber*,NSView*>* sectionViews;
     NSArray<KeyboardSlider*>* mixerLevels;NSArray<KeyboardSlider*>* mixerPans;
     NSArray<NSButton*>* mixerMutes;NSArray<NSButton*>* mixerSolos;
@@ -276,7 +281,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
         }
     });
     [self refreshMidi];if(me)[self message:@"MIDI could not start. You can still use the computer keys."];
-    timer=[NSTimer scheduledTimerWithTimeInterval:1./30 repeats:YES block:^(NSTimer*){TrackerView* v=weak;if(v){[v setNeedsDisplay:YES];[v->grid setNeedsDisplay:YES];[v refreshSongStatus];[v refreshMixerMeters];if(v->recoveryPending&&NSDate.timeIntervalSinceReferenceDate-v->lastRecovery>2)[v writeRecovery];}}];
+    timer=[NSTimer scheduledTimerWithTimeInterval:1./30 repeats:YES block:^(NSTimer*){TrackerView* v=weak;if(v){[v setNeedsDisplay:YES];[v->grid setNeedsDisplay:YES];[v refreshSongStatus];[v refreshMixerMeters];[v refreshJam];if(v->recoveryPending&&NSDate.timeIntervalSinceReferenceDate-v->lastRecovery>2)[v writeRecovery];}}];
     }
     // Snapshot the launch state before any session is restored; New Project returns to it.
     [self syncControls];freshProject=[self project];return self;
@@ -599,9 +604,10 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
 #include "SynthPanel.hpp"
 #include "MixerPanel.hpp"
 #include "ProjectPanel.hpp"
+#include "JamPanel.hpp"
 // ---- The six areas ----
 -(void)buildTabs {
-    tabViews=[NSMutableDictionary dictionary];currentTab=TabPattern;
+    tabViews=[NSMutableDictionary dictionary];currentTab=TabPattern;jamQuantise=2;liveTracks=0xFFFF;
     NSMutableArray* area=[NSMutableArray array];for(NSView* v in self.subviews)if(v.frame.origin.y>=140&&v.frame.origin.y<745)[area addObject:v];patternTabViews=area;
     tabBar=[NSSegmentedControl segmentedControlWithLabels:@[@"Project ⌘1",@"Pattern ⌘2",@"Instrument ⌘3",@"Mixer ⌘4",@"Jam ⌘5",@"Song ⌘6"] trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(tabClicked:)];
     tabBar.frame=NSMakeRect(190,20,785,28);tabBar.segmentDistribution=NSSegmentDistributionFillEqually;tabBar.selectedSegment=TabPattern;[tabBar setAccessibilityLabel:@"Area"];[self addSubview:tabBar];
@@ -627,7 +633,8 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     if(tab==TabProject)v=[self buildProjectTab];
     else if(tab==-1)v=[self placeholderTab:@"PROJECT" text:@"The overview of patterns and their tracks comes here next, as on the handheld: each pattern's name and length, each track's name, note columns, motion and effects. Until then, these are where they were:" buttons:@[@[@"Patterns & Song… ⌘6",@"showSong:"],@[@"Track Effects… ⇧⌘T",@"showTrackFx:"],@[@"Name Pattern…",@"namePattern:"],@[@"Name Track…",@"nameTrack:"]]];
     else if(tab==TabInstrument)v=[self buildInstrumentTab];
-    else if(tab==TabJam)v=[self placeholderTab:@"JAM" text:@"Jam comes to the Mac in a later step: each track plays its own pattern as a clip, launched on the beat or bar, with the live effects. Until then, jam on the handheld." buttons:@[]];
+    else if(tab==TabJam)v=[self buildJamTab];
+    else if(tab==-2)v=[self placeholderTab:@"JAM" text:@"Jam comes to the Mac in a later step: each track plays its own pattern as a clip, launched on the beat or bar, with the live effects. Until then, jam on the handheld." buttons:@[]];
     if(!v)return nil;
     v.frame=NSMakeRect(0,tabHost.bounds.size.height-v.frame.size.height,v.frame.size.width,v.frame.size.height);[tabHost addSubview:v];tabViews[@(tab)]=v;return v;
 }
@@ -708,11 +715,13 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
 }
 -(void)showTab:(int)tab {
     tab=std::clamp(tab,0,TrackerTabs-1);
+    if(currentTab==TabJam&&tab!=TabJam&&liveHeld)[self setLive:0];   // live effects let go with the area
     if(currentTab==TabPattern&&tab!=TabPattern){NSMutableSet* hidden=[NSMutableSet set];for(NSView* v in patternTabViews){if(v.hidden)[hidden addObject:v];v.hidden=YES;}patternHidden=hidden;}
     else if(currentTab!=TabPattern&&tab==TabPattern)for(NSView* v in patternTabViews)v.hidden=[patternHidden containsObject:v];
     currentTab=tab;tabBar.selectedSegment=tab;tabHost.hidden=tab==TabPattern;
     if(tab!=TabPattern){NSView* shown=[self tabView:tab];for(NSView* v in tabHost.subviews)v.hidden=v!=shown;}
     if(tab==TabProject)[self syncProjectTab];
+    if(tab==TabJam)[self refreshJam];
     [self setNeedsDisplay:YES];
 }
 // Command-1 to 6, or a click on the bar: the area, with the keyboard in it.
@@ -720,7 +729,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     if(tab==TabMixer){[self showMixer:nil];return;}
     if(tab==TabSong){[self showSong:nil];return;}
     [self showTab:tab];
-    NSView* first=nil;if(tab==TabInstrument){[self tabView:tab];first=instrumentTable;}else if(tab==TabProject){[self tabView:tab];first=patternsTable;}else if(tab!=TabPattern)for(NSView* v in [self tabView:tab].subviews)if([v isKindOfClass:NSButton.class]){first=v;break;}
+    NSView* first=nil;if(tab==TabInstrument){[self tabView:tab];first=instrumentTable;}else if(tab==TabProject){[self tabView:tab];first=patternsTable;}else if(tab==TabJam){[self tabView:tab];first=jamGrid;}else if(tab!=TabPattern)for(NSView* v in [self tabView:tab].subviews)if([v isKindOfClass:NSButton.class]){first=v;break;}
     [self.window makeFirstResponder:first?:self];
 }
 -(void)tabClicked:(id)sender {[self chooseTab:(int)tabBar.selectedSegment];}
@@ -730,6 +739,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     if(currentTab==TabMixer)return mixerWindow.effectControls;
     if(currentTab==TabSong)return songWindow.effectControls;
     if(currentTab==TabProject)return projectControls;
+    if(currentTab==TabJam)return jamControls;
     if(currentTab==TabInstrument){NSMutableArray* list=[NSMutableArray arrayWithObjects:instrumentTable,sectionBar,nil];NSArray* own=currentSection==SectionSound?synthWindow.effectControls:currentSection==SectionEffects?effectsWindow.effectControls:currentSection==SectionTable?tableWindow.effectControls:nil;if(own)[list addObjectsFromArray:own];return list;}
     NSMutableArray* list=[NSMutableArray array];for(NSView* v in [self tabView:currentTab].subviews)if([v isKindOfClass:NSControl.class]&&[(NSControl*)v isEnabled]&&![v isKindOfClass:NSTextField.class])[list addObject:v];return list;
 }
@@ -771,6 +781,16 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     if(event.keyCode==51){[self.tracker removeSong:nil];return;}
     [super keyDown:event];
 }
+@end
+@implementation JamGrid
+-(BOOL)isFlipped{return YES;}
+-(BOOL)acceptsFirstResponder{return YES;}
+-(BOOL)becomeFirstResponder{[self setNeedsDisplay:YES];return YES;}
+-(void)drawRect:(NSRect)rect{[(TrackerView*)self.tracker drawJam:self.bounds];}
+-(void)mouseDown:(NSEvent*)event{[self.window makeFirstResponder:self];[(TrackerView*)self.tracker jamClickAt:[self convertPoint:event.locationInWindow fromView:nil] flags:event.modifierFlags];}
+-(void)rightMouseDown:(NSEvent*)event{[(TrackerView*)self.tracker jamClickAt:[self convertPoint:event.locationInWindow fromView:nil] flags:NSEventModifierFlagControl];}
+-(void)keyDown:(NSEvent*)event{if(![(TrackerView*)self.tracker jamKey:event])[super keyDown:event];}
+-(void)keyUp:(NSEvent*)event{if(![(TrackerView*)self.tracker jamKeyUp:event])[super keyUp:event];}
 @end
 @implementation PatternGrid
 -(BOOL)isFlipped{return YES;}
@@ -834,7 +854,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
         }}
     [self.view restoreSession];[self.window center];[self.window makeKeyAndOrderFront:nil];[self.window makeFirstResponder:self.view];[NSApp activateIgnoringOtherApps:YES];
 }
--(void)windowDidResignKey:(NSNotification*)n{for(auto key:self.view->heldKeys)self.view->engine.push({Command::Off,0,key.second});self.view->heldKeys.clear();}
+-(void)windowDidResignKey:(NSNotification*)n{[self.view setLive:0];for(auto key:self.view->heldKeys)self.view->engine.push({Command::Off,0,key.second});self.view->heldKeys.clear();}
 -(BOOL)windowShouldClose:(NSWindow*)window{return [self canClose];}
 -(BOOL)canClose {
     if([self.view writeRecovery])return YES;
