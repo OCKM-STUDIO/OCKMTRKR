@@ -96,7 +96,7 @@ int main(){@autoreleasepool {
      for(NSView* c in t->tabHost.subviews)assert(c.hidden==![t->songTable isDescendantOf:c]);
      for(int a=0;a<TrackerTabs;a++){[t chooseTab:a];assert(t->currentTab==a&&t->tabBar.selectedSegment==a);}
      [t showTab:TabPattern];assert(!t->gridScroll.hidden);for(NSView* c in t->patternTabViews)assert(c.hidden==[bank containsObject:c]);
-     [t showTab:TabJam];[t toggleBank:nil];assert(t->currentTab==TabPattern);for(NSView* c in t->patternTabViews)if([bank containsObject:c])assert(!c.hidden);
+     [t showTab:TabJam];[t toggleBank:nil];assert(t->currentTab==TabPattern);for(NSView* c in t->patternTabViews)if([bank containsObject:c]&&![t->inspectorSliders containsObject:c]&&![t->inspectorLabels containsObject:c])assert(!c.hidden);   // the inspector shows only the controls its instrument has
      [t mixerKey:@"m" track:2];assert(t->trackMix[2].mute);
      // The Instrument area: Effects, Table and the synth are its sections; the list picks the instrument.
      [t showEffects:nil];assert(t->currentTab==TabInstrument&&t->currentSection==SectionEffects&&[t->effectsInstrument isDescendantOf:t->tabHost]&&!t->effectsWindow.isVisible);
