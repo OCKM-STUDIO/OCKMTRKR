@@ -64,9 +64,9 @@ inline VoiceBudget rg40xxvBudget() {
     b.acid = 6.77f;
     // An FM Kit hit: a guess until measured on the handheld with `voice_bench --drums`.
     b.fmDrum = 1.5f;
-    // A keys note, each (Rhodes, organ, piano, stab, hard stab): guesses until measured with
-    // `voice_bench --keys`, from the Mac's costs (0.13, 0.12, 0.27, 0.07, 0.79%) scaled as FM Kit's.
-    b.keys = {1.5f, 1.3f, 3.0f, 0.9f, 8.7f};
+    // A keys note, each (Rhodes, organ, piano, stab, hard stab), measured with
+    // `voice_bench --keys` on 28 November 2026. Hard stab's seven layers cost five Rhodes notes.
+    b.keys = {2.87f, 2.02f, 4.67f, 1.86f, 10.02f};
     // OCKM Mono, a track, by engine, measured with `voice_bench --mono` on 28 November 2026:
     // fm bass, wide bass, donk, raw bass, pulse bass, dx lead, sync lead, analogue lead,
     // supersaw, raw lead. The filtered engines cost about as much as two 03s.
