@@ -173,6 +173,7 @@ enum InstrumentSection { SectionSound, SectionEffects, SectionTable, SectionMoti
     NSArray<NSPopUpButton*>* motionTargets;NSArray<NSButton*>* motionGlides;NSArray<NSView*>* motionControls;
     NSTableView* instrumentTable;NSSegmentedControl* sectionBar;int currentSection;NSScrollView* sectionScroll;NSMutableDictionary<NSNumber*,NSView*>* sectionViews;
     BottomBar* bottomBar;NSString* barInfo;NSArray<NSString*>* barHints;NSString* barMessage;NSTimeInterval barMessageUntil;
+    NSTextField* jamWhen;NSTextField* jamClockLabel;
     InstrumentScreen* projectScreen;int projLevel,projListRow,projListTop,projPatRow,projPatTop,projTrackRow,projFxField,projStripItem;BOOL projOnStrip,projClearArmed;
     InstrumentScreen* songScreen;int songRow,songTop;
     InstrumentScreen* mixerScreen;int mixStrip,returnParam;std::array<float,Tracks+3> meterShown;
@@ -651,7 +652,11 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
 // ---- The six areas ----
 -(void)buildTabs {
     tabViews=[NSMutableDictionary dictionary];currentTab=TabPattern;jamQuantise=2;liveTracks=0xFFFF;motionSlot=-1;
-    NSMutableArray* area=[NSMutableArray array];for(NSView* v in self.subviews)if(v.frame.origin.y>=140-HeaderLift&&v.frame.origin.y<745)[area addObject:v];patternTabViews=area;
+    NSMutableArray* area=[NSMutableArray array];for(NSView* v in self.subviews)if(v.frame.origin.y>=140-HeaderLift&&v.frame.origin.y<745)[area addObject:v];
+    // As on the handheld, no buttons above the grid: a line saying where you are (drawn in drawRect),
+    // and the keys do the rest ([ ] spacing, Z X octave, ⌘[ ] columns, ⇧⌘C copy; patterns on Project).
+    for(NSView* v in [area copy])if(v!=gridScroll&&v.frame.origin.y<140-HeaderLift+35){v.hidden=YES;[area removeObject:v];}
+    patternTabViews=area;
     tabBar=[NSSegmentedControl segmentedControlWithLabels:@[@"Project ⌘1",@"Pattern ⌘2",@"Instrument ⌘3",@"Mixer ⌘4",@"Jam ⌘5",@"Song ⌘6"] trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(tabClicked:)];
     tabBar.frame=NSMakeRect(190,20,785,28);tabBar.segmentDistribution=NSSegmentDistributionFillEqually;tabBar.selectedSegment=TabPattern;[tabBar setAccessibilityLabel:@"Area"];[self addSubview:tabBar];
     tabHost=[[NSView alloc]initWithFrame:NSMakeRect(0,140-HeaderLift,std::max(1000.,self.bounds.size.width),self.bounds.size.height-52-(140-HeaderLift))];tabHost.wantsLayer=YES;tabHost.layer.backgroundColor=color(.045,.06,.075).CGColor;tabHost.hidden=YES;tabHost.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;[self addSubview:tabHost];
@@ -843,6 +848,9 @@ static BOOL folded(TrackerView* v,int section){return [v->foldedSections contain
     text(@"OCKM TRKR",24,20,24,ink());
     NSString* transport=engine.playing?[NSString stringWithFormat:@"%@ · P%02d · ROW %02d",engine.songPosition>=0?[NSString stringWithFormat:@"SONG %02d",engine.songPosition.load()+1]:@"PATTERN",engine.playingPattern.load()+1,engine.row.load()+1]:@"STOPPED";text(transport,26,50,10,accent(),true);
     text(@"LEVEL",590,79,11,ink(),true);
+    if(currentTab==TabPattern){NSString* name=[self patternNameList][selectedPattern];
+        text([NSString stringWithFormat:@"P%02d%@",selectedPattern+1,name.length?[@" " stringByAppendingString:name]:@""],24,110,14,accent(),true);
+        text([NSString stringWithFormat:@"%d STEPS  ·  SPACING %d  ·  OCTAVE %d  ·  %@",[self patternLength],entrySpacing,octave,armed?@"WRITING NOTES":@"AUDITION ONLY"],24+(name.length+5)*8.6,111,13,armed?accent():ink(),true);}
 
 }
 -(void)shutdown{if(fillWindow.sheetParent)[fillWindow.sheetParent endSheet:fillWindow];if(copyWindow.sheetParent)[copyWindow.sheetParent endSheet:copyWindow];[copyWindow close];[fillWindow close];[effectsWindow close];[settingsWindow close];[synthWindow close];[mixerWindow close];[songWindow close];[sampleEditor close];[libraryBrowser stopPreview:nil];[libraryBrowser close];[timer invalidate];if(midiPort)MIDIPortDispose(midiPort);if(midiClient)MIDIClientDispose(midiClient);if(unit){AudioOutputUnitStop(unit);AudioUnitUninitialize(unit);AudioComponentInstanceDispose(unit);unit=nullptr;}}

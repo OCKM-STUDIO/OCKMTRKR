@@ -1,5 +1,5 @@
 -(int)patternLength {return patternLengths[selectedPattern];}
--(void)focusPatternLength:(id)sender {[self.window makeKeyAndOrderFront:nil];[self.window makeFirstResponder:patternLengthMenu];}
+-(void)focusPatternLength:(id)sender {[self.window makeKeyAndOrderFront:nil];[self chooseTab:TabProject];projOnStrip=NO;projLevel=1;projPatRow=PRLength;[projectScreen setNeedsDisplay:YES];[self message:@"Pattern length: ⌥← → by a step, ⌥↑↓ by a bar"];}   // on Project, as on the handheld
 -(void)setPatternLength:(int)length {
     length=std::clamp(length,1,Rows);if(length==[self patternLength])return;
     [self rememberRows];patternLengths[selectedPattern]=length;engine.push({Command::PatternLength,selectedPattern,length});selectedRow=std::min(selectedRow,length-1);[self resetSelection];[self markChanged];[self syncControls];

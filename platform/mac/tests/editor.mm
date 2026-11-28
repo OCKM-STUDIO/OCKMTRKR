@@ -89,7 +89,7 @@ int main(){@autoreleasepool {
     // shows and come back as they were (one hidden before stays hidden).
     {TrackerView* t=[[TrackerView alloc]initWithFrame:NSMakeRect(0,0,1000,840)];
      assert(t->currentTab==TabPattern&&t->tabHost.hidden&&!t->gridScroll.hidden);
-     t->patternMenu.hidden=YES;NSArray* bank=@[t->patternMenu];assert([t->patternTabViews containsObject:t->patternMenu]);
+     NSArray* bank=@[];assert([t->patternTabViews containsObject:t->gridScroll]);   // Pattern is the grid alone now
      [t showMixer:nil];assert(t->currentTab==TabMixer&&!t->tabHost.hidden&&t->gridScroll.hidden&&[t->mixerScreen isDescendantOf:t->tabHost]&&!t->mixerScreen.hidden);   // the handheld's mixer, drawn
      for(NSView* c in t->patternTabViews)assert(c.hidden);
      [t showSong:nil];assert(t->currentTab==TabSong&&[t->songScreen isDescendantOf:t->tabHost]&&!t->mixerLevels[0].window.isVisible);
@@ -100,7 +100,6 @@ int main(){@autoreleasepool {
       [t songScreenKey:k(51,@"",0)];assert(t->songOrder.count==entries);}
      for(int a=0;a<TrackerTabs;a++){[t chooseTab:a];assert(t->currentTab==a&&t->tabBar.selectedSegment==a);}
      [t showTab:TabPattern];assert(!t->gridScroll.hidden);for(NSView* c in t->patternTabViews)assert(c.hidden==[bank containsObject:c]);
-     t->patternMenu.hidden=NO;
      {auto k=[&](unsigned short code,NSString* chars,NSEventModifierFlags flags){return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:flags timestamp:0 windowNumber:0 context:nil characters:chars charactersIgnoringModifiers:chars isARepeat:NO keyCode:code];};
       [t showMixer:nil];t->mixStrip=3;[t mixerScreenKey:k(126,@"",NSEventModifierFlagOption)];assert(t->trackMix[3].level==105);   // ⌥↑: louder by 5%
       [t mixerScreenKey:k(46,@"m",0)];assert(t->trackMix[3].mute);[t mixerScreenKey:k(46,@"m",0)];assert(!t->trackMix[3].mute);
