@@ -69,5 +69,7 @@
         mixerWindow.effectControls=order;[mixerWindow center];
     }
     [self adoptTab:TabMixer from:mixerWindow];
-    mixerWindow.activeTrack=selectedTrack;[self syncMixerControls];[self showTab:TabMixer];[self.window makeKeyAndOrderFront:nil];[self.window makeFirstResponder:mixerLevels[selectedTrack]];
+    // The handheld's mixer, drawn, in front of the old panel (which goes in the last step).
+    if(!mixerScreen){mixerScreen=[[InstrumentScreen alloc]initWithFrame:tabHost.bounds];mixerScreen.tracker=self;mixerScreen.area=TabMixer;mixerScreen.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;[mixerScreen setAccessibilityLabel:@"Mixer"];[tabHost addSubview:mixerScreen];tabViews[@(TabMixer)]=mixerScreen;mixStrip=selectedTrack;}
+    mixerWindow.activeTrack=selectedTrack;[self syncMixerControls];[self showTab:TabMixer];[self.window makeKeyAndOrderFront:nil];[self.window makeFirstResponder:mixerScreen];
 }

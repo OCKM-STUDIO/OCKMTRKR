@@ -178,6 +178,7 @@ static NSArray<NSString*>* choiceText(Choice c,BOOL synth,BOOL used){
 // ---- keys ----
 -(void)screenMoveSlot:(int)to {to=std::clamp(to,0,Instruments-1);if(to!=selectedInstrument){[self chooseInstrumentSlot:to];screenEqOpen=NO;}[instrumentScreen setNeedsDisplay:YES];}
 -(BOOL)instrumentScreenKey:(NSEvent*)event {
+    if(currentTab==TabMixer)return [self mixerScreenKey:event];
     const NSEventModifierFlags flags=event.modifierFlags;const BOOL option=(flags&NSEventModifierFlagOption)!=0,shift=(flags&NSEventModifierFlagShift)!=0;
     const unsigned short code=event.keyCode;const int dx=code==123?-1:code==124?1:0,dy=code==126?-1:code==125?1:0;
     if(flags&NSEventModifierFlagCommand)return NO;

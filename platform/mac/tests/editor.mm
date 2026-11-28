@@ -90,13 +90,19 @@ int main(){@autoreleasepool {
     {TrackerView* t=[[TrackerView alloc]initWithFrame:NSMakeRect(0,0,1000,840)];
      assert(t->currentTab==TabPattern&&t->tabHost.hidden&&!t->gridScroll.hidden);
      t->patternMenu.hidden=YES;NSArray* bank=@[t->patternMenu];assert([t->patternTabViews containsObject:t->patternMenu]);
-     [t showMixer:nil];assert(t->currentTab==TabMixer&&!t->tabHost.hidden&&t->gridScroll.hidden&&[t->mixerLevels[0] isDescendantOf:t->tabHost]&&!t->mixerLevels[0].hidden);
+     [t showMixer:nil];assert(t->currentTab==TabMixer&&!t->tabHost.hidden&&t->gridScroll.hidden&&[t->mixerScreen isDescendantOf:t->tabHost]&&!t->mixerScreen.hidden);   // the handheld's mixer, drawn
      for(NSView* c in t->patternTabViews)assert(c.hidden);
      [t showSong:nil];assert(t->currentTab==TabSong&&[t->songTable isDescendantOf:t->tabHost]&&!t->mixerLevels[0].window.isVisible);
      for(NSView* c in t->tabHost.subviews)assert(c.hidden==![t->songTable isDescendantOf:c]);
      for(int a=0;a<TrackerTabs;a++){[t chooseTab:a];assert(t->currentTab==a&&t->tabBar.selectedSegment==a);}
      [t showTab:TabPattern];assert(!t->gridScroll.hidden);for(NSView* c in t->patternTabViews)assert(c.hidden==[bank containsObject:c]);
      t->patternMenu.hidden=NO;
+     {auto k=[&](unsigned short code,NSString* chars,NSEventModifierFlags flags){return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:flags timestamp:0 windowNumber:0 context:nil characters:chars charactersIgnoringModifiers:chars isARepeat:NO keyCode:code];};
+      [t showMixer:nil];t->mixStrip=3;[t mixerScreenKey:k(126,@"",NSEventModifierFlagOption)];assert(t->trackMix[3].level==105);   // ⌥↑: louder by 5%
+      [t mixerScreenKey:k(46,@"m",0)];assert(t->trackMix[3].mute);[t mixerScreenKey:k(46,@"m",0)];assert(!t->trackMix[3].mute);
+      [t mixerScreenKey:k(1,@"s",0)];assert(t->trackMix[3].solo);[t mixerScreenKey:k(1,@"s",0)];assert(!t->trackMix[3].solo);   // alone, then all back
+      t->mixStrip=DelayStrip;t->returnParam=2;const int fb=t->delaySettings.feedback;[t mixerScreenKey:k(124,@"",NSEventModifierFlagOption)];assert(t->delaySettings.feedback==fb+1);   // the delay's feedback
+      [t mixerScreenKey:k(51,@"",0)];assert(t->delaySettings.feedback==DelaySettings{}.feedback);t->trackMix[3]=TrackMix{};[t sendTrackMix:3];}
      [t mixerKey:@"m" track:2];assert(t->trackMix[2].mute);
      // The Instrument area: Effects, Table and the synth are its sections; the list picks the instrument.
      [t showEffects:nil];assert(t->currentTab==TabInstrument&&t->currentSection==SectionEffects&&[t->effectsInstrument isDescendantOf:t->tabHost]&&!t->effectsWindow.isVisible);
