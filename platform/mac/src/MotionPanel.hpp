@@ -82,7 +82,9 @@ static NSString* motionValueText(const Motion& mo,int l,int v){
     }else motionNote.stringValue=@"+ New motion makes one for this instrument's engine.";
     const int rows=shown?motionData[size_t(motionSlot)].length:0;
     motionGrid.frame=NSMakeRect(0,MotionGridTop,720,rows*MotionRowHeight+6);
-    motionView.frame=NSMakeRect(0,0,720,std::max(560.,MotionGridTop+rows*MotionRowHeight+20.));
+    // Its place on the Instrument page is the page's to set; only its height is Motion's.
+    const CGFloat height=std::max(560.,MotionGridTop+rows*MotionRowHeight+20.);
+    if(motionView.frame.size.height!=height){[motionView setFrameSize:NSMakeSize(720,height)];if(sectionHeads)[self layoutInstrumentPage];}
     [motionGrid setNeedsDisplay:YES];
 }
 -(void)motionMenuChanged:(id)sender {motionSlot=(int)motionMenu.selectedTag;motionRow=0;motionLane=0;[self syncMotionSection];}

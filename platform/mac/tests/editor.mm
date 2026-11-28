@@ -131,6 +131,7 @@ int main(){@autoreleasepool {
      // The Motion section: this engine's motions; a new one; its lanes; steps typed, nudged, drawn and
      // blanked; it saves as the handheld reads it.
      {t->selectedInstrument=0;[t syncControls];[t showInstrumentSection:SectionMotion];assert(t->currentSection==SectionMotion&&t->motionView&&[t->motionGrid isDescendantOf:t->tabHost]);
+      [t syncControls];assert(t->motionView.frame.origin.y==NSMaxY(t->sectionHeads[@(SectionMotion)].frame));   // Motion stays under its heading on the page, not on top of Sound
       assert(t->motionSlot==5&&[t motionShown]);   // the samples motion from the project
       [t newMotionHere:nil];const int m=t->motionSlot;assert(m==0&&t->motionData[0].used&&t->motionData[0].engine==MotionSamples&&t->motionData[0].lanes[0].target==MotionLowPass);
       [t->motionTargets[0] selectItemWithTag:MotionVolume];[t motionTargetChanged:t->motionTargets[0]];assert(t->motionData[0].lanes[0].target==MotionVolume);
