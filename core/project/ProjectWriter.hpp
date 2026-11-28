@@ -1,5 +1,5 @@
 #pragma once
-// Writes a Project as a .trkr file (version 23), the same keys and shapes the Mac writes,
+// Writes a Project as a .trkr file (version 24), the same keys and shapes the Mac writes,
 // so the Mac opens what the handheld saves and the handheld reads it back unchanged.
 #include <cmath>
 #include <cstdio>
@@ -37,7 +37,7 @@ inline std::string number(double v) {
 inline std::string writeProject(const Project& p) {
     using namespace project_writer;
     std::ostringstream o;
-    o << "{\n \"version\": 23,\n \"bpm\": " << p.bpm << ",\n \"volume\": " << p.volume << ",\n \"swing\": " << p.swing << ",\n \"newPatternLength\": " << p.newPatternLength << ",\n";
+    o << "{\n \"version\": 24,\n \"bpm\": " << p.bpm << ",\n \"volume\": " << p.volume << ",\n \"swing\": " << p.swing << ",\n \"newPatternLength\": " << p.newPatternLength << ",\n";
     o << " \"delay\": {\"division\": " << p.delay.division << ", \"feedback\": " << p.delay.feedback << ", \"mix\": " << p.delay.mix << "},\n";
     o << " \"reverb\": {\"size\": " << p.reverb.size << ", \"tone\": " << p.reverb.tone << ", \"mix\": " << p.reverb.mix << "},\n";
     o << " \"mixer\": [";
@@ -112,7 +112,33 @@ inline std::string writeProject(const Project& p) {
         }
         o << "  ]" << (pi + 1 < p.patterns.size() ? "," : "") << "\n";
     }
-    o << " ]\n}\n";
+    o << " ],\n \"motions\": [";
+    bool first = true;
+    for (int m = 0; m < Motions; m++) {
+        const Motion& mo = p.motions[size_t(m)];
+        if (!mo.used) continue;
+        o << (first ? "\n" : ",\n") << "  {\"slot\": " << m << ", \"name\": " << quoted(p.motionNames[size_t(m)]) << ", \"engine\": " << quoted(motionEngineKey(mo.engine))
+          << ", \"length\": " << mo.length << ", \"lanes\": [";
+        first = false;
+        for (int l = 0; l < MotionLanes; l++) {
+            const MotionLane& lane = mo.lanes[size_t(l)];
+            o << (l ? ", " : "") << "{\"target\": " << quoted(lane.target >= 0 ? motionTargetKey(mo.engine, lane.target) : "") << ", \"glide\": " << (lane.glide ? 1 : 0) << ", \"values\": [";
+            for (int s = 0; s < mo.length; s++) {
+                const int v = lane.values[size_t(s)];
+                o << (s ? ", " : "");
+                if (v == MotionBlank) o << "null"; else o << v;
+            }
+            o << "]}";
+        }
+        o << "]}";
+    }
+    o << (first ? "" : "\n ") << "],\n \"patternMotions\": [";
+    for (size_t pi = 0; pi < p.patterns.size(); pi++) {
+        o << (pi ? ", " : "") << "[";
+        for (int t = 0; t < Tracks; t++) o << (t ? ", " : "") << (pi < p.patternMotions.size() ? p.patternMotions[pi][size_t(t)] : -1);
+        o << "]";
+    }
+    o << "]\n}\n";
     return o.str();
 }
 

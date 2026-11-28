@@ -23,15 +23,15 @@ inline std::vector<Lane> projectLanes(const Project& p) {
     return lanes;
 }
 
-// One letter per effect, as the Mac types them: P O C L H D T B K R Q A.
+// One letter per effect, as the Mac types them: P O C L H D T B K R Q A M.
 inline char effectLetter(int effect) {
-    static const char letters[] = "-POCLHDTBKRQA";
+    static const char letters[] = "-POCLHDTBKRQAM";
     return effect >= 0 && effect <= LastEffect ? letters[effect] : '?';
 }
 
 inline int maxEffectValue(int effect) { return effectMaxValue(effect); }
 // What an effect starts at when chosen: K at no change.
-inline int defaultEffectValue(int effect) { return effect == Pitch ? PitchCentre : 0; }
+inline int defaultEffectValue(int effect) { return effect == Pitch ? PitchCentre : effect == MotionFx ? 1 : 0; }   // M01
 
 inline Cell& cellAt(PatternData& p, int row, const Lane& l) { return p[size_t(row)][size_t(l.track)][size_t(l.column)]; }
 inline const Cell& cellAt(const PatternData& p, int row, const Lane& l) { return p[size_t(row)][size_t(l.track)][size_t(l.column)]; }

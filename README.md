@@ -250,6 +250,19 @@ Each instrument can have a **table**: up to 16 rows that run by themselves on ev
 
 On the Mac, open **Table…** (**Command-T**) for the selected instrument. On the handheld, the Instrument screen has a **TABLE** row: A opens the table, A+◀▶ turns it on or off. A table that's off opens with the cursor on its red **TABLE OFF** switch: A turns it on. Editing any row turns it on too. Only the rows it uses are shown; rows past **Length** are hidden but kept, so making it longer again brings them back (the Mac's Table window does the same). In the table, the D-pad moves, A+◀▶ changes by one (A+▲▼ by ten, or an octave for TSP), B+A clears, X plays the instrument, L1/R1 change instrument and B goes back.
 
+### Motion
+
+A **motion** moves up to four of an instrument's parameters, step by step, in time with the pattern, whatever the notes are doing: 16 steps of cutoff, env mod and resonance under an 03 line, say. A table belongs to each note and starts again with it; a motion belongs to the bar.
+
+- The project holds up to 32 motions, **M01–M32**, each with a name and a length of 1–64 steps. Each is made for an engine (03, BSS, Plaits, samples…) and moves any instrument of that engine, so two 03s with different sounds can share one.
+- Each of its four **lanes** is assigned, like an MC-101's C1/C2 knobs, to one parameter: any of the engine's own controls (the 03's cutoff, resonance, env mod, decay, accent, slide time, grit; every BSS, Mono, FM Kit or keys control), Braids/Plaits/Rings timbre, colour, harmonics and position, or for any instrument low-pass, high-pass, pan, delay send, reverb send and volume.
+- A step holds a value or a blank. A blank changes nothing, so a lane can be a few points. A lane with **glide** slides into each value over its step; otherwise it jumps, smoothed so it doesn't click.
+- Each pattern's track picks the motion it runs. It's locked to the pattern: step 5 of the pattern is step 5 of the motion, and a shorter motion loops (12 against 16 drifts). The **M** step effect (M01–M32) switches the track to another motion from that step, starting it from its own first step; **M00** stops it. A step's own effect (T, LPF…) wins over the motion on that step.
+- It moves notes already sounding, held and slid ones too, and only instruments of its engine on that track. The jam's clips run their patterns' motions.
+- Projects keep motions from version 24; older projects open with none.
+
+The engine, the project file and the Mac's opening and saving of motions are done; the handheld's Motion editor and the Mac's Motion window come next.
+
 ### Copying tracks and patterns
 
 Copy a track, with all its note columns, or a whole pattern to another place. Choose **From**: a pattern, and **All tracks** or one track. Then choose **To**: a pattern, or a new one at the end, and the track it goes to. With All tracks, every track goes to the same track, and the pattern's length comes too. A single track keeps the destination's length, and the destination track gets as many note columns as the source, so nothing copied is hidden. All 32 stored rows are copied, including rows hidden by a shorter length.

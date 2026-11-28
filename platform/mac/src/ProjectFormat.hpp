@@ -115,8 +115,35 @@ static NSDictionary* normalizePatternProject(id p,int maxEffect=int(Colour),bool
 
 static NSDictionary* sampleEditDictionary(SampleEdit e){NSMutableArray* chops=[NSMutableArray array];for(int marker:e.chops)[chops addObject:@(marker)];return @{@"start":@(e.start),@"end":@(e.end),@"fadeIn":@(e.fadeIn),@"fadeOut":@(e.fadeOut),@"reverse":@(e.reverse),@"normalize":@(e.normalize),@"chops":chops};}
 static SampleEdit sampleEditFromDictionary(NSDictionary* e){SampleEdit edit;edit.start=[e[@"start"]intValue];edit.end=[e[@"end"]intValue];edit.fadeIn=[e[@"fadeIn"]intValue];edit.fadeOut=[e[@"fadeOut"]intValue];edit.reverse=[e[@"reverse"]boolValue];edit.normalize=[e[@"normalize"]boolValue];id chops=e[@"chops"];if([chops isKindOfClass:NSArray.class])for(id marker in chops)edit.chops.push_back([marker intValue]);return edit;}
+// Motions (version 24), as core/project/Project.hpp reads them: the ones in use by slot, then
+// each pattern's track settings. NO if anything is damaged.
+static BOOL motionsFromProject(NSDictionary* p,NSUInteger patternCount,std::array<Motion,Motions>& motions,std::vector<std::array<int,Tracks>>& byPattern){
+    motions={};byPattern.assign(patternCount,[]{std::array<int,Tracks> a{};a.fill(-1);return a;}());
+    id list=p[@"motions"];if(![list isKindOfClass:NSArray.class])return NO;
+    for(id m in list){
+        if(![m isKindOfClass:NSDictionary.class]||!projectInteger(m[@"slot"],0,Motions-1))return NO;
+        Motion& mo=motions[size_t([m[@"slot"]intValue])];if(mo.used)return NO;
+        const int engine=[m[@"engine"]isKindOfClass:NSString.class]?motionEngineFromKey([m[@"engine"]UTF8String]):-2;
+        if(engine==-2||(engine<0&&engine!=MotionSamples))return NO;
+        if(![m[@"name"]isKindOfClass:NSString.class]||[m[@"name"]length]>MaxNameLength||!projectInteger(m[@"length"],1,MotionSteps))return NO;
+        mo.used=true;mo.engine=engine;mo.length=[m[@"length"]intValue];
+        id lanes=m[@"lanes"];if(![lanes isKindOfClass:NSArray.class]||[lanes count]!=MotionLanes)return NO;
+        for(int l=0;l<MotionLanes;l++){
+            id lane=lanes[l];if(![lane isKindOfClass:NSDictionary.class]||![lane[@"target"]isKindOfClass:NSString.class])return NO;
+            if([lane[@"target"]length]==0)continue;
+            MotionLane& ml=mo.lanes[size_t(l)];ml.target=motionTargetFromKey(engine,[lane[@"target"]UTF8String]);if(ml.target<0)return NO;
+            ml.glide=[lane[@"glide"]isEqual:@1];
+            id values=lane[@"values"];if(![values isKindOfClass:NSArray.class]||[values count]>MotionSteps)return NO;
+            for(NSUInteger s=0;s<[values count];s++){id v=values[s];if(v==NSNull.null)continue;if(!projectInteger(v,motionTargetMin(engine,ml.target),motionTargetMax(engine,ml.target)))return NO;ml.values[s]=[v intValue];}
+        }
+    }
+    id settings=p[@"patternMotions"];if(![settings isKindOfClass:NSArray.class]||[settings count]!=patternCount)return NO;
+    for(NSUInteger i=0;i<patternCount;i++){id row=settings[i];if(![row isKindOfClass:NSArray.class]||[row count]!=Tracks)return NO;
+        for(int t=0;t<Tracks;t++){if(!projectInteger(row[t],-1,Motions-1))return NO;const int m=[row[t]intValue];if(m>=0&&!motions[size_t(m)].used)return NO;byPattern[i][size_t(t)]=m;}}
+    return YES;
+}
 static NSDictionary* normalizeProject(id p){
-    if(![p isKindOfClass:NSDictionary.class]||!projectInteger(p[@"version"],1,23))return nil;
+    if(![p isKindOfClass:NSDictionary.class]||!projectInteger(p[@"version"],1,24))return nil;
     int version=[p[@"version"]intValue];
     BOOL edits=version>=9;NSMutableDictionary* input=[p mutableCopy];if(edits)input[@"version"]=@8;
     // Version 22: BSS and 03 instruments (their controls under "bass"); 23: FM Kit too, and
@@ -154,7 +181,7 @@ static NSDictionary* normalizeProject(id p){
             [bank addObject:rows];}
         input[@"patterns"]=bank;
     }
-    NSMutableDictionary* result=[normalizePatternProject(input,version>=22?LastEffect:version>=18?int(Chord):version>=17?int(ReverbSend):version>=11?int(Pitch):int(Colour),version>=12,version>=13) mutableCopy];if(!result)return nil;
+    NSMutableDictionary* result=[normalizePatternProject(input,version>=24?LastEffect:version>=22?int(Acid):version>=18?int(Chord):version>=17?int(ReverbSend):version>=11?int(Pitch):int(Colour),version>=12,version>=13) mutableCopy];if(!result)return nil;
     NSMutableArray* instruments=[NSMutableArray array];
     for(id instrument in result[@"instruments"]){NSMutableDictionary* inst=[instrument mutableCopy];id edit=inst[@"sampleEdit"];
         if(edits){
@@ -216,7 +243,11 @@ static NSDictionary* normalizeProject(id p){
         result[@"reverb"]=@{@"size":v[@"size"],@"tone":v[@"tone"],@"mix":v[@"mix"]};}
     else result[@"reverb"]=@{@"size":@60,@"tone":@60,@"mix":@0};
     for(NSNumber* i in basses){NSMutableDictionary* inst=[instruments[i.unsignedIntegerValue] mutableCopy];inst[@"type"]=basses[i][0];inst[@"synth"]=basses[i][1];instruments[i.unsignedIntegerValue]=inst;}
-    result[@"patternLengths"]=lengths;result[@"instruments"]=instruments;result[@"version"]=@23;return result;
+    // Version 24: motions, kept as they are; older projects have none.
+    const NSUInteger patternCount=[result[@"patterns"]count];
+    if(version>=24){std::array<Motion,Motions> motions;std::vector<std::array<int,Tracks>> byPattern;if(!motionsFromProject(p,patternCount,motions,byPattern))return nil;result[@"motions"]=p[@"motions"];result[@"patternMotions"]=p[@"patternMotions"];}
+    else{result[@"motions"]=@[];NSMutableArray* none=[NSMutableArray array];for(NSUInteger i=0;i<patternCount;i++){NSMutableArray* row=[NSMutableArray array];for(int t=0;t<Tracks;t++)[row addObject:@(-1)];[none addObject:row];}result[@"patternMotions"]=none;}
+    result[@"patternLengths"]=lengths;result[@"instruments"]=instruments;result[@"version"]=@24;return result;
 }
 
 // A project's sample on this Mac: at its saved path; else relative to the project's folder (an

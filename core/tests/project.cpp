@@ -281,7 +281,7 @@ int main() {
         for (int l : old.patternLengths) assert(l <= LegacyRows);
         Project q = old;q.newPatternLength = 16;q.patternLengths[0] = 64;q.patterns[0][63][0][0] = {67, 100, 0, NoEffect, 0};
         Project back;assert(parseProject(writeProject(q), back, why));
-        assert(back.version == 23 && back.newPatternLength == 16 && back.patternLengths[0] == 64 && back.patterns[0][63][0][0].note == 67);
+        assert(back.version == 24 && back.newPatternLength == 16 && back.patternLengths[0] == 64 && back.patterns[0][63][0][0].note == 67);
         assert(writeProject(back) == writeProject(q));
         std::string text = writeProject(q);const auto at = text.find("\"newPatternLength\": 16");assert(at != std::string::npos);
         text.replace(at, 22, "\"newPatternLength\": 65");assert(!parseProject(text, back, why));
@@ -322,15 +322,19 @@ int main() {
         {std::string text = writeProject(q); const auto at = text.find("\"bark\": 80"); text.replace(at, 11, "\"bark\": 180"); assert(!parseProject(text, back, why));}
         {std::string text = writeProject(q); const auto at = text.find("\"velmorph\": "); text.replace(at, 13, "\"velmorph\": 200, \"x\": "); assert(!parseProject(text, back, why));}
         {   // a version 22 file keeps its basses under "bass"
-            std::string text = writeProject(q); text.replace(text.find("\"version\": 23"), 13, "\"version\": 22");
+            std::string text = writeProject(q); text.replace(text.find("\"version\": 24"), 13, "\"version\": 22");
             const auto fm = text.find("\"fmkit\""); text.replace(fm, 7, "\"acid\""); assert(!parseProject(text, back, why));   // no FM Kit before 23
-            text = writeProject(q); text.replace(text.find("\"version\": 23"), 13, "\"version\": 22");
+            text = writeProject(q); text.replace(text.find("\"version\": 24"), 13, "\"version\": 22");
             for (size_t at = text.find("\"controls\""); at != std::string::npos; at = text.find("\"controls\"")) text.replace(at, 10, "\"bass\"");
             assert(!parseProject(text, back, why));   // FM Kit isn't a version 22 type
-            q.instruments[12] = q.instruments[13] = q.instruments[14] = q.instruments[15] = InstrumentSpec{}; text = writeProject(q); text.replace(text.find("\"version\": 23"), 13, "\"version\": 22");
+            q.instruments[12] = q.instruments[13] = q.instruments[14] = q.instruments[15] = InstrumentSpec{}; text = writeProject(q); text.replace(text.find("\"version\": 24"), 13, "\"version\": 22");
             for (size_t at = text.find("\"controls\""); at != std::string::npos; at = text.find("\"controls\"")) text.replace(at, 10, "\"bass\"");
             if (!parseProject(text, back, why)) printf("v22: %s\n", why.c_str());
             assert(parseProject(text, back, why) && back.instruments[10].synth.controls == q.instruments[10].synth.controls);
+        }
+        {   // version 23, before motions: opens with none
+            std::string text = writeProject(q); text.replace(text.find("\"version\": 24"), 13, "\"version\": 23");
+            assert(parseProject(text, back, why) && !back.motions[0].used && back.patternMotions.size() == back.patterns.size() && back.patternMotions[0][0] == -1);
         }
         printf("PASS: version 23: FM Kit drums and the keys, and version 22's basses still read\n");
     }

@@ -94,6 +94,7 @@ static bool testMode=false;
     EffectsWindow* songWindow;NSTableView* songTable;NSPopUpButton* songPatternMenu;NSTextField* songStatus;NSPopUpButton* newLengthMenu;
     int newPatternLength;   // the length new patterns start at (project format 19)
     NSMutableArray<NSString*>* patternNames;NSMutableArray<NSString*>* trackNames;   // "" for none (project format 20)
+    NSArray* motionList;NSArray* patternMotionList;   // motions as the project holds them (format 24); edited on the handheld for now
     std::array<TrackFx,Tracks> trackEffects;   // two effect slots a track (project format 21)
     bool songPlayback,bankHidden;
     int selectedTrack,selectedRow,selectedInstrument,trackPage,octave; bool armed;
@@ -421,7 +422,9 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     NSMutableArray* counts=[NSMutableArray array];for(int count:columnCounts)[counts addObject:@(count)];
     NSMutableArray* mix=[NSMutableArray array];for(auto m:trackMix)[mix addObject:@{@"level":@(m.level),@"pan":@(m.pan),@"mute":@(m.mute),@"solo":@(m.solo)}];
     NSMutableArray* lengths=[NSMutableArray array];for(int length:patternLengths)[lengths addObject:@(length)];
-    return @{@"version":@23,@"trackFx":[self trackFxList],@"patternNames":[self patternNameList],@"trackNames":[trackNames copy],@"newPatternLength":@(newPatternLength),@"reverb":@{@"size":@(reverbSettings.size),@"tone":@(reverbSettings.tone),@"mix":@(reverbSettings.mix)},@"patternLengths":lengths,@"mixer":mix,@"swing":@(swingControl.integerValue),@"delay":@{@"division":@(delaySettings.division),@"feedback":@(delaySettings.feedback),@"mix":@(delaySettings.mix)},@"bpm":@(tempo.integerValue),@"volume":@(volume.integerValue),@"instruments":instruments,@"patterns":bank,@"columns":counts,@"song":songOrder};
+    NSMutableArray* motionSettings=[NSMutableArray array];
+    for(size_t i=0;i<patterns.size();i++){if(i<patternMotionList.count)[motionSettings addObject:patternMotionList[i]];else{NSMutableArray* row=[NSMutableArray array];for(int t=0;t<Tracks;t++)[row addObject:@(-1)];[motionSettings addObject:row];}}
+    return @{@"version":@24,@"motions":motionList?:@[],@"patternMotions":motionSettings,@"trackFx":[self trackFxList],@"patternNames":[self patternNameList],@"trackNames":[trackNames copy],@"newPatternLength":@(newPatternLength),@"reverb":@{@"size":@(reverbSettings.size),@"tone":@(reverbSettings.tone),@"mix":@(reverbSettings.mix)},@"patternLengths":lengths,@"mixer":mix,@"swing":@(swingControl.integerValue),@"delay":@{@"division":@(delaySettings.division),@"feedback":@(delaySettings.feedback),@"mix":@(delaySettings.mix)},@"bpm":@(tempo.integerValue),@"volume":@(volume.integerValue),@"instruments":instruments,@"patterns":bank,@"columns":counts,@"song":songOrder};
 }
 -(void)markChanged {changed=YES;recoveryPending=YES;self.window.documentEdited=YES;}
 -(BOOL)write:(NSDictionary*)p to:(NSURL*)url {
@@ -527,6 +530,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     for(int t=0;t<Tracks;t++)for(int k=0;k<TrackFxSlots;k++){NSArray* e=p[@"trackFx"][t][k];trackEffects[t][k]={trackFxFromKey([e[0]UTF8String]),[e[1]intValue],[e[2]intValue],[e[3]intValue]};[self sendTrackFx:t slot:k];}
     patterns.clear();for(id pattern in p[@"patterns"])patterns.push_back(patternFromDictionary(pattern));patternLengths.clear();for(NSNumber* length in p[@"patternLengths"])patternLengths.push_back(length.intValue);selectedPattern=0;selectedNoteColumn=0;cells=patterns[0];
     for(int t=0;t<Tracks;t++)columnCounts[t]=[p[@"columns"][t]intValue];songOrder=[p[@"song"]mutableCopy];engine.installPatterns(patterns,patternLengths);[self sendSong];
+    motionList=p[@"motions"];patternMotionList=p[@"patternMotions"];{std::array<Motion,Motions> motions;std::vector<std::array<int,Tracks>> byPattern;if(motionsFromProject(p,patterns.size(),motions,byPattern))engine.installMotions(motions,byPattern);}
     swingControl.integerValue=[p[@"swing"]intValue];[self swingChanged:nil];
     tempo.integerValue=[p[@"bpm"]intValue];[self tempo:nil];volume.integerValue=[p[@"volume"]intValue];[self volume:nil];selectedTrack=0;selectedRow=0;selectedInstrument=0;trackPage=0;pages.selectedSegment=0;selectedField=0;anchorRow=-1;numberEntry=nil;
     [synthPresetOrigins removeAllObjects];[self resumeAudio];[self syncControls];[patternUndo removeAllActions];changed=NO;self.window.documentEdited=NO;return YES;

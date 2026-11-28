@@ -8,6 +8,7 @@
 #include "engine/AudioEffects.hpp"
 #include "engine/Reverb.hpp"
 #include "engine/Table.hpp"
+#include "engine/Motion.hpp"
 #include "engine/SampleEditing.hpp"
 #include "engine/VoiceBudget.hpp"
 #include "synth/BraidsSynth.hpp"
@@ -22,8 +23,8 @@ constexpr int MaxNameLength=16;   // pattern and track names (project version 20
 constexpr int Tracks=16, Instruments=48, Rows=64, Voices=64, NoteColumns=4, MaxPatterns=32, MaxSong=128;
 constexpr double Rate=48000;
 constexpr int MaxTrackLevel=400;
-enum Effect { NoEffect, Pan, Offset, Chance, LowPass, HighPass, DelaySend, Timbre, Colour, Pitch, ReverbSend, Chord, Acid };
-constexpr int LastEffect=Acid;
+enum Effect { NoEffect, Pan, Offset, Chance, LowPass, HighPass, DelaySend, Timbre, Colour, Pitch, ReverbSend, Chord, Acid, MotionFx };
+constexpr int LastEffect=MotionFx;   // M: 01..32 switches the track to that motion from this step, 00 stops it
 // A on a BSS or 03 note: an accent, a slide from the note before, or both.
 enum AcidMove { AcidAccent, AcidSlide, AcidBoth };
 inline bool acidAccent(int effect,int value){return effect==Acid&&(value==AcidAccent||value==AcidBoth);}
@@ -40,7 +41,7 @@ inline constexpr ChordShape ChordShapes[]={
 constexpr int ChordCount=int(sizeof(ChordShapes)/sizeof(ChordShapes[0]));
 // Pitch (K) shifts one step by -24..+24 semitones, stored 0..48 with 24 as no change.
 constexpr int PitchCentre=24;
-inline int effectMaxValue(int effect){return effect==Offset?99:effect==Pitch?2*PitchCentre:effect==Chord?ChordCount-1:effect==Acid?AcidBoth:100;}
+inline int effectMaxValue(int effect){return effect==Offset?99:effect==Pitch?2*PitchCentre:effect==Chord?ChordCount-1:effect==Acid?AcidBoth:effect==MotionFx?Motions:100;}
 struct TrackMix { int level=100,pan=50; bool mute=false,solo=false; };
 struct Cell { int note=-1, velocity=100, instrument=-1, effect=NoEffect, value=0; };
 using PatternData = std::array<std::array<std::array<Cell,NoteColumns>,Tracks>,Rows>;
@@ -53,7 +54,11 @@ struct Command {
         TableSettings,      // a instrument, b on, c speed, d length, e loop row (-1 off)
         TableRowEdit,       // a instrument, b row, c transpose, d volume, e fx1, f value1, g fx2, column value2
         TrackEffect,        // a track, b slot, c type, d e f its three settings
-        JamLaunch           // a track (-1 every track), b pattern (-1 stops it), c quantise in steps (0 now)
+        JamLaunch,          // a track (-1 every track), b pattern (-1 stops it), c quantise in steps (0 now)
+        MotionSettings,     // a motion, b used, c engine (MotionSamples for samples), d length
+        MotionLaneSet,      // a motion, b lane, c target (-1 unused), d glide
+        MotionStepEdit,     // a motion, b lane, c step, d value (MotionBlank for none)
+        PatternMotion       // a pattern, b track, c motion (-1 none)
     } type;
     int a=0,b=0,c=0,d=0,e=-1,f=0,g=0;
     SynthPatch patch{};
@@ -61,7 +66,7 @@ struct Command {
 };
 // One producer (main/UI thread), one consumer (audio callback). Never blocks audio.
 class Engine {
-    struct Voice { int track=0,note=0,instrument=0; double pos=0,step=1; float gain=0,env=0,releaseRate=float(1./(.035*Rate)); bool active=false,releasing=false,held=false,sequence=false; uint64_t age=0; float left=1,right=1,targetLeft=1,targetRight=1; int filterOverride=-1; float cutoffOverride=1,sendOverride=-1,send=0; VoiceFilter filter{}; int timbreOverride=-1,colourOverride=-1,envelopeStage=0,auditionFrames=0; bool synth=false,releaseStarted=false; int column=0; bool sliced=false,sliceReverse=false; int sliceStart=0,sliceEnd=0,sliceLength=0,sliceFadeIn=0,sliceFadeOut=0; float sliceGain=1; float cost=0; int transpose=0; float reverbOverride=-1,reverbSend=0; DriveState drive{}; EqState eq{};
+    struct Voice { int track=0,note=0,instrument=0; double pos=0,step=1; float gain=0,env=0,releaseRate=float(1./(.035*Rate)); bool active=false,releasing=false,held=false,sequence=false; uint64_t age=0; float left=1,right=1,targetLeft=1,targetRight=1; int filterOverride=-1; float cutoffOverride=1,sendOverride=-1,send=0; VoiceFilter filter{}; int timbreOverride=-1,colourOverride=-1,harmonicsOverride=-1,positionOverride=-1,envelopeStage=0,auditionFrames=0; bool synth=false,releaseStarted=false; int column=0; bool sliced=false,sliceReverse=false; int sliceStart=0,sliceEnd=0,sliceLength=0,sliceFadeIn=0,sliceFadeOut=0; float sliceGain=1; float cost=0; int transpose=0; float reverbOverride=-1,reverbSend=0; DriveState drive{}; EqState eq{};
         // The instrument's table, as this note runs it.
         int stepPattern=-1,stepRow=-1;   // the step that started it, if the sequencer did
         bool chordNote=false;            // one of a chord's notes: given up for room last
@@ -74,6 +79,7 @@ class Engine {
         bool hit=false;
         // Given up for room: it fades out over StealFade frames, no longer counted in the budget.
         bool stolen=false; float stealGain=1;
+        float motionVolume=1,motionGain=1;   // a motion's Volume lane: where it's going, and where it is
         int gateRows=-1;   // BSS or 03 from a pattern: steps left before it lets go (-1: hold)
     };
     std::array<Voice,Voices> voices{};
@@ -107,6 +113,12 @@ class Engine {
     void trackFxChanged(){tracksWithFx=0;fxCost=0;for(int t=0;t<Tracks;t++)for(const auto& u:(*trackFx)[size_t(t)])if(u.on()){tracksWithFx|=1u<<t;fxCost+=budget.limited()?budget.trackFx[size_t(u.type())]:0.f;}}
     LiveBus live;int liveTracks=0xFFFF;float throwLevel=0;   // throwLevel: the reverb's return floor while a throw rings out
     std::array<InstrumentTable,Instruments> tables{};
+    // Motion: the project's motions, each pattern's track setting, and what each track is running.
+    std::unique_ptr<std::array<Motion,Motions>> motions{new std::array<Motion,Motions>{}};
+    std::array<std::array<int,Tracks>,MaxPatterns> patternMotion=[]{std::array<std::array<int,Tracks>,MaxPatterns> a{};for(auto& p:a)p.fill(-1);return a;}();
+    struct TrackMotion { int motion=-1,step=0,pattern=-1; std::array<float,MotionLanes> value{},target{},rate{}; std::array<int,MotionLanes> applied{}; std::array<bool,MotionLanes> set{}; bool controls=false; };
+    std::array<TrackMotion,Tracks> trackMotions{};
+    std::array<std::array<int,EngineControlCount>,Tracks> motionControl=[]{std::array<std::array<int,EngineControlCount>,Tracks> a{};for(auto& t:a)t.fill(MotionBlank);return a;}();
     std::array<float,Instruments> levelGains=[]{std::array<float,Instruments> g;g.fill(1.f);return g;}();   // each instrument's LEVEL as a gain
     DelaySettings delaySettings;StereoDelay delay;
     std::array<TrackMix,Tracks> mixer{};
@@ -152,6 +164,7 @@ class Engine {
             if(bass&&sequence){const int g=engineGateControl(patches[instrument].engine);it->gateRows=g>=0?gateSteps(patches[instrument].controls[size_t(g)]):-1;}
         }
         else if(it->synth){auto slot=it-voices.begin();const int kind=patches[instrument].engine;if(kind==PlaitsEngine)plaitsVoices[slot].start(patches[instrument].model);else if(kind==RingsEngine)ringsVoices[slot].start(patches[instrument].model);else synthVoices[slot].start(patches[instrument].model);}
+        motionOnNewVoice(*it);   // the track's motion first, so the step's own effect wins
         if(effect==Timbre)it->timbreOverride=value;
         if(effect==Colour)it->colourOverride=value;
         if(slice>=0&&!sound.slices.empty()){
@@ -162,7 +175,7 @@ class Engine {
         if(effect==Offset&&!it->synth)it->pos=(it->sliced?it->sliceLength:double(sound.pcm.size()/2))*std::clamp(value,0,99)/100.;
         if(effect==Pan){it->left=std::min(1.f,(100-value)/50.f);it->right=std::min(1.f,value/50.f);}
         it->targetLeft=it->left;it->targetRight=it->right;
-        const auto& fx=effects[instrument];int mode=fx.filter;float coefficient=coefficients[instrument];
+        const auto& fx=effects[instrument];int mode=it->filterOverride>=0?it->filterOverride:fx.filter;float coefficient=it->filterOverride>=0?it->cutoffOverride:coefficients[instrument];
         if(effect==LowPass||effect==HighPass){mode=effect==LowPass?1:2;coefficient=filterCoefficient(value);it->filterOverride=mode;it->cutoffOverride=coefficient;}
         if(effect==DelaySend)it->sendOverride=value/100.f;
         it->send=it->sendOverride>=0?it->sendOverride:fx.send/100.f;
@@ -172,7 +185,8 @@ class Engine {
         if(tables[instrument].on&&tables[instrument].length>0){it->table=true;it->tableRow=0;applyTableRow(*it);it->tableGain=it->tableVolume;}
         if(hit){   // after the table's first row too
             const auto& patch=patches[instrument];
-            hitVoices[size_t(it-voices.begin())].start(patch.engine,patch.controls.data(),std::clamp(note+it->transpose,0,127),it->velocity01,it->timbreOverride,it->colourOverride);
+            std::array<int,EngineControlCount> scratch;
+            hitVoices[size_t(it-voices.begin())].start(patch.engine,soundValues(*it,patch,scratch),std::clamp(note+it->transpose,0,127),it->velocity01,it->timbreOverride,it->colourOverride);
         }
         if(bass){   // after the table's first row, so a transposing table starts where it says
             BassUnit& unit=bassUnits[size_t(track)];
@@ -265,6 +279,10 @@ class Engine {
         case Command::Audition: {auto before=age;on(c.a,c.b,100,c.d,false,c.e==Chord?int(Chord):int(NoEffect),c.f);if(age!=before)for(auto& v:voices)if(v.active&&v.age>before&&!v.sequence)v.auditionFrames=int(Rate*.6);break;}   // e Chord, f its shape: hear the whole chord
         case Command::SynthParameters: if(c.a>=0&&c.a<Instruments){patches[c.a]=clampPatch(c.patch);updateEnvelopeRates(c.a);}break;
         case Command::JamLaunch: jamLaunch(c.a,c.b,c.c);break;
+        case Command::MotionSettings: if(c.a>=0&&c.a<Motions){auto& m=(*motions)[size_t(c.a)];m.used=c.b!=0;m.engine=c.c;m.length=std::clamp(c.d,1,MotionSteps);}break;
+        case Command::MotionLaneSet: if(c.a>=0&&c.a<Motions&&c.b>=0&&c.b<MotionLanes){auto& l=(*motions)[size_t(c.a)].lanes[size_t(c.b)];l.target=c.c;l.glide=c.d!=0;}break;
+        case Command::MotionStepEdit: if(c.a>=0&&c.a<Motions&&c.b>=0&&c.b<MotionLanes&&c.c>=0&&c.c<MotionSteps)(*motions)[size_t(c.a)].lanes[size_t(c.b)].values[size_t(c.c)]=c.d;break;
+        case Command::PatternMotion: if(c.a>=0&&c.a<MaxPatterns&&c.b>=0&&c.b<Tracks)patternMotion[size_t(c.a)][size_t(c.b)]=c.c>=0&&c.c<Motions?c.c:-1;break;
         case Command::PlaySong: jamming=false;songMode=true;orderPosition=std::clamp(c.b,0,songLength-1);activePattern=song[orderPosition];startPlayback(c.a);break;
         case Command::Play: jamming=false;songMode=false;activePattern=std::clamp(c.b,0,MaxPatterns-1);cuedPattern=-1;startPlayback(c.a);break;
         // Play pattern b when the current one reaches its end (leaves song mode then). b = -1 cancels.
@@ -273,7 +291,7 @@ class Engine {
         case Command::SongLength: songLength=std::clamp(c.a,1,MaxSong);orderPosition=std::min(orderPosition,songLength-1);break;
         case Command::CopyPattern: if(c.a>=0&&c.a<MaxPatterns&&c.b>=0&&c.b<MaxPatterns){patterns[c.b]=patterns[c.a];patternLengths[c.b]=patternLengths[c.a];}break;
         case Command::PatternLength: if(c.a>=0&&c.a<MaxPatterns){patternLengths[c.a]=std::clamp(c.b,1,Rows);if(c.a==activePattern&&cursor>=patternLengths[c.a]){cursor=0;advancePattern=true;}}break;
-        case Command::Stop: playing=false;cuedPattern=-1;jamming=false;jamActive.store(false); [[fallthrough]];
+        case Command::Stop: playing=false;cuedPattern=-1;jamming=false;jamActive.store(false);stopMotions(); [[fallthrough]];
         case Command::Panic: resetVoices(); sustain=false; break;
         case Command::Edit: if(c.a>=0&&c.a<Rows&&c.b>=0&&c.b<Tracks&&c.pattern>=0&&c.pattern<MaxPatterns&&c.column>=0&&c.column<NoteColumns){
             Cell& cell=patterns[c.pattern][c.a][c.b][c.column];
@@ -317,8 +335,106 @@ void jamLaunch(int track,int pattern,int quantise){
     const int p=pattern<0?-1:std::clamp(pattern,0,MaxPatterns-1),q=std::clamp(quantise,0,4096);
     for(int t=0;t<Tracks;t++)if(track<0||track==t){clipCued[size_t(t)]=p;cueSteps[size_t(t)]=q;}
 }
+// ---- Motion ----
+// Whether a track's motion moves this instrument: made for its engine (or for samples).
+bool motionMatches(int t,int instrument) const {
+    const auto& m=trackMotions[size_t(t)];if(m.motion<0)return false;
+    const int engine=(*motions)[size_t(m.motion)].engine;
+    return samples[size_t(instrument)].synth?patches[size_t(instrument)].engine==engine:engine==MotionSamples;
+}
+// The controls a voice's sound reads: the patch's, with the track's motion in place.
+const int* soundValues(const Voice& v,const SynthPatch& patch,std::array<int,EngineControlCount>& scratch) const {
+    if(!trackMotions[size_t(v.track)].controls||!motionMatches(v.track,v.instrument))return patch.controls.data();
+    scratch=patch.controls;const auto& o=motionControl[size_t(v.track)];
+    for(int k=0;k<EngineControlCount;k++)if(o[size_t(k)]!=MotionBlank)scratch[size_t(k)]=o[size_t(k)];
+    return scratch.data();
+}
+static void motionOnVoice(Voice& v,int target,int value){
+    switch(target){
+    case MotionLowPass: effectOnVoice(v,LowPass,value);break;
+    case MotionHighPass: effectOnVoice(v,HighPass,value);break;
+    case MotionPan: effectOnVoice(v,Pan,value);break;
+    case MotionDelay: effectOnVoice(v,DelaySend,value);break;
+    case MotionReverb: effectOnVoice(v,ReverbSend,value);break;
+    case MotionTimbre: effectOnVoice(v,Timbre,value);break;
+    case MotionColour: effectOnVoice(v,Colour,value);break;
+    case MotionHarmonics: if(v.synth)v.harmonicsOverride=value;break;
+    case MotionPosition: if(v.synth)v.positionOverride=value;break;
+    case MotionVolume: v.motionVolume=value/100.f;break;
+    default: break;
+    }
+}
+// A new note on a track with a motion takes its lanes as they stand.
+void motionOnNewVoice(Voice& v){
+    if(!motionMatches(v.track,v.instrument))return;
+    const auto& m=trackMotions[size_t(v.track)];const Motion& mo=(*motions)[size_t(m.motion)];
+    for(int l=0;l<MotionLanes;l++)if(m.set[size_t(l)]&&m.applied[size_t(l)]!=MotionBlank){
+        motionOnVoice(v,mo.lanes[size_t(l)].target,m.applied[size_t(l)]);
+        if(mo.lanes[size_t(l)].target==MotionPan){v.left=v.targetLeft;v.right=v.targetRight;}
+        if(mo.lanes[size_t(l)].target==MotionVolume)v.motionGain=v.motionVolume;
+    }
+}
+void startMotion(int t,int motion,int step){
+    auto& m=trackMotions[size_t(t)];
+    const int next=motion>=0&&motion<Motions&&(*motions)[size_t(motion)].used?motion:-1;
+    m.step=step;
+    if(next==m.motion)return;   // the same one carries on from the new step, its values as they are
+    m.motion=next;m.rate.fill(0);m.applied.fill(MotionBlank);m.set.fill(false);m.controls=false;motionControl[size_t(t)].fill(MotionBlank);
+}
+void stopMotions(){for(int t=0;t<Tracks;t++){startMotion(t,-1,0);trackMotions[size_t(t)].pattern=-1;}}
+// One lane's value has moved: into the track's controls, or onto its sounding notes.
+void applyMotionLane(int t,int l){
+    auto& m=trackMotions[size_t(t)];const Motion& mo=(*motions)[size_t(m.motion)];const int target=mo.lanes[size_t(l)].target;
+    const int value=std::clamp(int(std::lround(m.value[size_t(l)])),motionTargetMin(mo.engine,target),motionTargetMax(mo.engine,target));
+    if(value==m.applied[size_t(l)])return;
+    m.applied[size_t(l)]=value;
+    if(target>=0&&target<EngineControlCount){motionControl[size_t(t)][size_t(target)]=value;m.controls=true;return;}
+    for(auto& v:voices)if(v.active&&v.track==t&&motionMatches(t,v.instrument))motionOnVoice(v,target,value);
+}
+// A step of a track's motion, before the step's notes: the pattern's setting from its first
+// step (or wherever playback starts), an M on the step switching it, then the step's values.
+void motionRow(int p,int r,int t){
+    auto& m=trackMotions[size_t(t)];
+    if(r==0||m.pattern!=p){m.pattern=p;startMotion(t,patternMotion[size_t(p)][size_t(t)],r);}
+    for(int col=0;col<NoteColumns;col++){const Cell& c=patterns[p][r][t][col];if(c.effect==MotionFx)startMotion(t,c.value-1,0);}
+    if(m.motion<0)return;
+    const Motion& mo=(*motions)[size_t(m.motion)];
+    const int s=m.step%std::clamp(mo.length,1,MotionSteps);m.step++;
+    const double stepFrames=Rate*60./bpm.load()/4.;
+    for(int l=0;l<MotionLanes;l++){
+        const MotionLane& lane=mo.lanes[size_t(l)];
+        if(lane.target<0||!motionTargetValid(mo.engine,lane.target))continue;
+        const int v=lane.values[size_t(s)];
+        if(v==MotionBlank)continue;
+        if(lane.glide&&m.set[size_t(l)]){m.target[size_t(l)]=float(v);m.rate[size_t(l)]=float((v-m.value[size_t(l)])/stepFrames);}
+        else{m.value[size_t(l)]=m.target[size_t(l)]=float(v);m.rate[size_t(l)]=0;}
+        m.set[size_t(l)]=true;
+        applyMotionLane(t,l);
+    }
+}
+// Every frame while playing: gliding lanes slide on.
+void motionFrame(){
+    for(int t=0;t<Tracks;t++){
+        auto& m=trackMotions[size_t(t)];if(m.motion<0)continue;
+        for(int l=0;l<MotionLanes;l++){
+            float& rate=m.rate[size_t(l)];if(rate==0)continue;
+            float& value=m.value[size_t(l)];const float target=m.target[size_t(l)];
+            value+=rate;if((rate>0&&value>=target)||(rate<0&&value<=target)){value=target;rate=0;}
+            applyMotionLane(t,l);
+        }
+    }
+}
+public:
+// Loads every motion and each pattern's track settings at once. Audio must be stopped.
+void installMotions(const std::array<Motion,Motions>& all,const std::vector<std::array<int,Tracks>>& byPattern){
+    *motions=all;
+    for(int p=0;p<MaxPatterns;p++)patternMotion[size_t(p)]=p<int(byPattern.size())?byPattern[size_t(p)]:[]{std::array<int,Tracks> a{};a.fill(-1);return a;}();
+    stopMotions();
+}
+private:
 // One step of one track's note columns from a pattern's row: notes, OFFs and automation.
 void playRow(int p,int r,int t){
+    motionRow(p,r,t);
     for(int col=0;col<NoteColumns;col++){
         const Cell& cell=patterns[p][r][t][col];
         if(cell.note==-1){automate(t,cell.effect,cell.value,col);continue;}
@@ -354,7 +470,7 @@ void jamTick(){
     bool any=false;for(int t=0;t<Tracks;t++)if(clipPattern[size_t(t)]>=0||clipCued[size_t(t)]!=-2)any=true;
     if(!any){jamming=false;playing=false;}
 }
-void startPlayback(int start){for(auto& v:voices)if(v.sequence)v.active=false;playing=true;cursor=std::clamp(start,0,patternLengths[activePattern]-1);swingOdd=cursor%2;untilRow=0;advancePattern=false;playingPattern=activePattern;songPosition=songMode?orderPosition:-1;}
+void startPlayback(int start){stopMotions();for(auto& v:voices)if(v.sequence)v.active=false;playing=true;cursor=std::clamp(start,0,patternLengths[activePattern]-1);swingOdd=cursor%2;untilRow=0;advancePattern=false;playingPattern=activePattern;songPosition=songMode?orderPosition:-1;}
 public:
     // The master volume (0..1), so a preview outside the engine can match a note's level.
     float masterVolume() const {return volume;}
@@ -406,6 +522,7 @@ public:
         while(r!=w){command((*queue)[r]);r=(r+1)%queue->size();}read.store(r,std::memory_order_release);
         float p=0;std::array<float,Tracks> meterPeaks{};
         for(unsigned i=0;i<frames;i++) {
+            if(playing)motionFrame();
             if(playing&&untilRow<=0) {
                 // A bass note's Gate runs out at a step: it lets go before that step's notes play,
                 // unless the next note in its column slides from it.
@@ -447,22 +564,25 @@ public:
                     BassUnit& unit=bassUnits[size_t(v.track)];
                     if(v.releasing&&!v.bassOff){unit.noteOff();v.bassOff=true;}
                     const int pitch=std::clamp(v.note+v.transpose,0,127);   // K, or a table, moves it: a slide there
-                    if(!v.releasing&&pitch!=v.bassNote){unit.noteOn(patch.engine,patch.controls.data(),pitch,v.velocity01,false,true);v.bassNote=pitch;}
-                    float side=0;const float mid=unit.next(patch.engine,patch.controls.data(),v.timbreOverride,v.colourOverride,side);
+                    std::array<int,EngineControlCount> scratch;const int* values=soundValues(v,patch,scratch);
+                    if(!v.releasing&&pitch!=v.bassNote){unit.noteOn(patch.engine,values,pitch,v.velocity01,false,true);v.bassNote=pitch;}
+                    float side=0;const float mid=unit.next(patch.engine,values,v.timbreOverride,v.colourOverride,side);
                     vl=(mid+side)*v.gain*v.left;vr=(mid-side)*v.gain*v.right;
                     if(v.bassOff){v.quiet=std::abs(mid)+std::abs(side)<1e-5f?v.quiet+1:0;if(v.quiet>2400)v.active=false;}
                 }else if(v.hit){
                     const auto slot=&v-voices.data();
                     if(!hitVoices[slot].busy()){v.active=false;continue;}
-                    const float sample=hitVoices[slot].next(patches[v.instrument].controls.data(),v.timbreOverride,v.colourOverride);
+                    std::array<int,EngineControlCount> scratch;
+                    const float sample=hitVoices[slot].next(soundValues(v,patches[v.instrument],scratch),v.timbreOverride,v.colourOverride);
                     vl=sample*v.gain*v.env*v.left;vr=sample*v.gain*v.env*v.right;
                 }else if(v.synth){
                     const auto& patch=patches[v.instrument];
                     int timbre=v.timbreOverride>=0?v.timbreOverride:patch.timbre,colour=v.colourOverride>=0?v.colourOverride:patch.colour;
                     const auto slot=&v-voices.data();
                     const int pitch=std::clamp(v.note+v.transpose,0,127);   // K moves a synth note too
-                    float sample=patch.engine==PlaitsEngine?plaitsVoices[slot].next(pitch,patch.model,patch.harmonics,timbre,colour)
-                        :patch.engine==RingsEngine?ringsVoices[slot].next(pitch,patch.model,patch.harmonics,timbre,colour,patch.position)
+                    const int harmonics=v.harmonicsOverride>=0?v.harmonicsOverride:patch.harmonics,position=v.positionOverride>=0?v.positionOverride:patch.position;
+                    float sample=patch.engine==PlaitsEngine?plaitsVoices[slot].next(pitch,patch.model,harmonics,timbre,colour)
+                        :patch.engine==RingsEngine?ringsVoices[slot].next(pitch,patch.model,harmonics,timbre,colour,position)
                         :synthVoices[slot].next(pitch,patch.model,timbre,colour);
                     vl=sample*v.gain*v.env*v.left;vr=sample*v.gain*v.env*v.right;
                 }else if(v.sliced){
@@ -479,6 +599,7 @@ public:
                     float g=v.gain*v.env*std::min(1.,(n-v.pos)/64.);
                     vl=(pcm[a*2]*(1-f)+pcm[b*2]*f)*g*v.left;vr=(pcm[a*2+1]*(1-f)+pcm[b*2+1]*f)*g*v.right;
                 }
+                if(v.motionGain!=v.motionVolume||v.motionGain!=1){v.motionGain+=(v.motionVolume-v.motionGain)*.004f;vl*=v.motionGain;vr*=v.motionGain;}   // a motion's Volume, smoothed
                 if(v.stolen){const float g=v.stealGain;vl*=g;vr*=g;v.stealGain-=1.f/StealFade;if(v.stealGain<=0)v.active=false;}
                 const auto& fx=effects[v.instrument];
                 v.filter.process(vl,vr,v.filterOverride>=0?v.filterOverride:fx.filter,v.filterOverride>=0?v.cutoffOverride:coefficients[v.instrument]);

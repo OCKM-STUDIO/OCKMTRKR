@@ -96,7 +96,7 @@ std::string chordTag(int value) {
 }
 
 const char* effectName(int e) {
-    static const char* names[] = {"NO EFFECT", "PAN", "SAMPLE OFFSET", "CHANCE", "LOW-PASS CUTOFF", "HIGH-PASS CUTOFF", "DELAY SEND", "TIMBRE", "COLOUR / MORPH", "PITCH", "REVERB SEND", "CHORD", "ACID: ACCENT / SLIDE"};
+    static const char* names[] = {"NO EFFECT", "PAN", "SAMPLE OFFSET", "CHANCE", "LOW-PASS CUTOFF", "HIGH-PASS CUTOFF", "DELAY SEND", "TIMBRE", "COLOUR / MORPH", "PITCH", "REVERB SEND", "CHORD", "ACID: ACCENT / SLIDE", "MOTION"};
     return e >= 0 && e <= LastEffect ? names[e] : "?";
 }
 

@@ -1,6 +1,6 @@
 #pragma once
 // OCKM TRKR projects (.trkr; .trackermac before 26 November 2026) in plain C++: read, find samples, load into the Engine.
-// Reads versions 8 to 23, as saved by the Mac app since patterns gained a bank and
+// Reads versions 8 to 24, as saved by the Mac app since patterns gained a bank and
 // note columns. Older projects: open and save them once on the Mac.
 // The checks mirror the Mac's normalizeProject (platform/mac/src/ProjectFormat.hpp).
 #include <array>
@@ -35,7 +35,7 @@ struct InstrumentSpec {
 };
 
 struct Project {
-    int version = 23, bpm = 120, volume = 80, swing = 50;
+    int version = 24, bpm = 120, volume = 80, swing = 50;
     int newPatternLength = DefaultPatternLength;   // the length a new pattern starts at (version 19)
     DelaySettings delay;
     ReverbSettings reverb;
@@ -48,6 +48,9 @@ struct Project {
     std::vector<std::string> patternNames;     // one per pattern, "" for none (version 20)
     std::array<std::string, Tracks> trackNames{};
     std::array<TrackFx, Tracks> trackFx{};      // two effect slots a track (version 21)
+    std::array<Motion, Motions> motions{};       // M01..M32 (version 24)
+    std::array<std::string, Motions> motionNames{};
+    std::vector<std::array<int, Tracks>> patternMotions;   // each pattern's track: the motion it runs, -1 for none
 };
 
 // A name as typed: printable ASCII, at most MaxNameLength characters.
@@ -66,10 +69,10 @@ inline bool parseProject(const std::string& text, Project& out, std::string& err
     Json p;
     std::string why;
     if (!parseJson(text, p, why)) return fail(error, "That file isn't valid JSON (" + why + ").");
-    if (!p.isObject() || !p["version"].isInt(1, 23)) return fail(error, "That isn't an OCKM TRKR project (supported versions: 8 to 23).");
+    if (!p.isObject() || !p["version"].isInt(1, 24)) return fail(error, "That isn't an OCKM TRKR project (supported versions: 8 to 24).");
     const int version = p["version"].toInt();
     if (version < 8) return fail(error, "This project is from an older OCKM TRKR (version " + std::to_string(version) + "). Open it on the Mac and save it once to update it.");
-    const int maxEffect = version >= 18 ? LastEffect : version >= 17 ? int(ReverbSend) : version >= 11 ? int(Pitch) : int(Colour);   // 9 was SLC before version 14, K since; R from 17; Q from 18
+    const int maxEffect = version >= 24 ? LastEffect : version >= 18 ? int(Acid) : version >= 17 ? int(ReverbSend) : version >= 11 ? int(Pitch) : int(Colour);   // 9 was SLC before version 14, K since; R from 17; Q from 18
     Project r;
     r.version = version;
 
@@ -284,6 +287,53 @@ inline bool parseProject(const std::string& text, Project& out, std::string& err
             }
         }
     }
+    r.patternMotions.assign(r.patterns.size(), [] { std::array<int, Tracks> a{}; a.fill(-1); return a; }());
+    if (version >= 24) {   // motions: the ones in use, by slot; then each pattern's track settings
+        const Json& list = p["motions"];
+        if (!list.isArray()) return fail(error, "The project's motions are missing.");
+        for (const Json& m : list.array) {
+            if (!m.isObject() || !m["slot"].isInt(0, Motions - 1)) return fail(error, "A motion has no slot.");
+            const int slot = m["slot"].toInt();
+            const std::string where = "Motion M" + std::to_string(slot + 1);
+            Motion& mo = r.motions[size_t(slot)];
+            if (mo.used) return fail(error, where + " is there twice.");
+            const int engine = m["engine"].isString() ? motionEngineFromKey(m["engine"].string) : -2;
+            if (engine == -2 || (engine < 0 && engine != MotionSamples)) return fail(error, where + " is for an unknown instrument.");
+            if (!m["name"].isString() || !validName(m["name"].string)) return fail(error, where + "'s name is too long or has odd characters.");
+            if (!m["length"].isInt(1, MotionSteps)) return fail(error, where + "'s length is out of range.");
+            mo.used = true; mo.engine = engine; mo.length = m["length"].toInt();
+            r.motionNames[size_t(slot)] = m["name"].string;
+            const Json& lanes = m["lanes"];
+            if (!lanes.isArray() || lanes.size() != size_t(MotionLanes)) return fail(error, where + " needs four lanes.");
+            for (int l = 0; l < MotionLanes; l++) {
+                const Json& lane = lanes[size_t(l)];
+                MotionLane& ml = mo.lanes[size_t(l)];
+                if (!lane.isObject() || !lane["target"].isString()) return fail(error, where + " has a damaged lane.");
+                if (lane["target"].string.empty()) continue;   // unused
+                ml.target = motionTargetFromKey(engine, lane["target"].string);
+                if (ml.target < 0) return fail(error, where + " moves a control its instrument doesn't have.");
+                ml.glide = lane["glide"].isInt(0, 1) && lane["glide"].toInt() == 1;
+                const Json& values = lane["values"];
+                if (!values.isArray() || values.size() > size_t(MotionSteps)) return fail(error, where + " has damaged steps.");
+                for (size_t s = 0; s < values.size(); s++) {
+                    if (values[s].type == Json::Null) continue;
+                    if (!values[s].isInt(motionTargetMin(engine, ml.target), motionTargetMax(engine, ml.target))) return fail(error, where + " has a step out of range.");
+                    ml.values[s] = values[s].toInt();
+                }
+            }
+        }
+        const Json& settings = p["patternMotions"];
+        if (!settings.isArray() || settings.size() != r.patterns.size()) return fail(error, "The patterns' motion settings don't match the patterns.");
+        for (size_t i = 0; i < settings.size(); i++) {
+            if (!settings[i].isArray() || settings[i].size() != size_t(Tracks)) return fail(error, "A pattern needs a motion setting (or none) for 16 tracks.");
+            for (int t = 0; t < Tracks; t++) {
+                if (!settings[i][size_t(t)].isInt(-1, Motions - 1)) return fail(error, "A track's motion is out of range.");
+                const int m = settings[i][size_t(t)].toInt();
+                if (m >= 0 && !r.motions[size_t(m)].used) return fail(error, "A track runs a motion that isn't there.");
+                r.patternMotions[i][size_t(t)] = m;
+            }
+        }
+    }
     out = std::move(r);
     return true;
 }
@@ -433,6 +483,7 @@ inline void applyProject(Engine& e, const Project& p, std::array<Sample, Instrum
     e.push({Command::DelayEffects, p.delay.division, p.delay.feedback, p.delay.mix});
     e.push({Command::ReverbEffects, p.reverb.size, p.reverb.tone, p.reverb.mix});
     e.installPatterns(p.patterns, p.patternLengths);
+    e.installMotions(p.motions, p.patternMotions);
     for (int i = 0; i < int(p.song.size()); i++) e.push({Command::SongEntry, i, p.song[size_t(i)]});
     e.push({Command::SongLength, int(p.song.size())});
     e.push({Command::Swing, p.swing});

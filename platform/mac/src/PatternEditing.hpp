@@ -19,7 +19,8 @@
         case 0:c.note=std::clamp(value,-2,127);if(c.note>=0&&c.instrument<0)c.instrument=selectedInstrument;break;
         case 1:c.instrument=std::clamp(value,-1,Instruments-1);if(c.instrument<0&&c.note>=0)c.note=-1;break;
         case 2:c.velocity=std::clamp(value,1,127);break;
-        case 3:c.effect=std::clamp(value,0,LastEffect);c.value=c.effect==Pan||c.effect==DelaySend||c.effect==ReverbSend||c.effect==Timbre||c.effect==Colour?50:c.effect==Chance?100:c.effect==LowPass?70:c.effect==HighPass?30:c.effect==Pitch?PitchCentre:0;break;
+        case 3:c.effect=std::clamp(value,0,int(Acid));   // M (motion) comes to the Mac with its Motion window
+        c.value=c.effect==Pan||c.effect==DelaySend||c.effect==ReverbSend||c.effect==Timbre||c.effect==Colour?50:c.effect==Chance?100:c.effect==LowPass?70:c.effect==HighPass?30:c.effect==Pitch?PitchCentre:0;break;
         case 4:c.value=std::clamp(value,0,effectMaxValue(c.effect));break;
     }
 }
