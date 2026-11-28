@@ -289,7 +289,7 @@ class Engine {
         case Command::Cue: cuedPattern=c.b<0?-1:std::clamp(c.b,0,MaxPatterns-1);break;
         case Command::SongEntry: if(c.a>=0&&c.a<MaxSong)song[c.a]=std::clamp(c.b,0,MaxPatterns-1);break;
         case Command::SongLength: songLength=std::clamp(c.a,1,MaxSong);orderPosition=std::min(orderPosition,songLength-1);break;
-        case Command::CopyPattern: if(c.a>=0&&c.a<MaxPatterns&&c.b>=0&&c.b<MaxPatterns){patterns[c.b]=patterns[c.a];patternLengths[c.b]=patternLengths[c.a];}break;
+        case Command::CopyPattern: if(c.a>=0&&c.a<MaxPatterns&&c.b>=0&&c.b<MaxPatterns){patterns[c.b]=patterns[c.a];patternLengths[c.b]=patternLengths[c.a];patternMotion[size_t(c.b)]=patternMotion[size_t(c.a)];}break;   // its tracks' motions too
         case Command::PatternLength: if(c.a>=0&&c.a<MaxPatterns){patternLengths[c.a]=std::clamp(c.b,1,Rows);if(c.a==activePattern&&cursor>=patternLengths[c.a]){cursor=0;advancePattern=true;}}break;
         case Command::Stop: playing=false;cuedPattern=-1;jamming=false;jamActive.store(false);stopMotions(); [[fallthrough]];
         case Command::Panic: resetVoices(); sustain=false; break;

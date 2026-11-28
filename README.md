@@ -261,7 +261,9 @@ A **motion** moves up to four of an instrument's parameters, step by step, in ti
 - It moves notes already sounding, held and slid ones too, and only instruments of its engine on that track. The jam's clips run their patterns' motions.
 - Projects keep motions from version 24; older projects open with none.
 
-The engine, the project file and the Mac's opening and saving of motions are done; the handheld's Motion editor and the Mac's Motion window come next.
+**On the handheld:** an instrument's **MOTION** row lists the motions for its engine; **A** opens the list, **+ New motion** makes one, **B+A** twice deletes one. In the editor the top line is **NAME** (A names it) and **LENGTH**; under it are the four lanes' controls (**A+◀▶** picks what a lane moves, **A** turns its glide on or off, shown ~, **B+A** clears the lane), then a row a step: **A** on a blank step writes where the lane already is, **A+◀▶** changes it by 1 and **A+▲▼** by 10, **B+A** blanks it. While playing, a green arrow shows the step. A pattern's track picks its motion in the Project overview (PATTERNS ▸ pattern ▸ track ▸ **MOTION**, A+◀▶; A opens it). In patterns, M shows its motion's number (M 03) or OFF, and the line underneath names it. Copying a pattern copies its tracks' motions.
+
+The Mac opens, keeps and plays motions; its Motion window comes later.
 
 ### Copying tracks and patterns
 

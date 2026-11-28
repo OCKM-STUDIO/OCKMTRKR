@@ -118,10 +118,10 @@ std::string upper(std::string s) { for (auto& c : s) c = char(toupper(static_cas
 
 // The tabs are Song, Pattern, Instrument, Mixer, Project and Live. The sound editor (sample or
 // synth) and the table are opened from the Instrument screen and belong to its tab.
-enum Screen { ScrSong, ScrPattern, ScrInstrument, ScrSound, ScrMixer, ScrProject, ScrJam, ScrTable, ScrCopy };
+enum Screen { ScrSong, ScrPattern, ScrInstrument, ScrSound, ScrMixer, ScrProject, ScrJam, ScrTable, ScrCopy, ScrMotion };
 constexpr Screen TabOrder[] = {ScrProject, ScrPattern, ScrInstrument, ScrMixer, ScrJam, ScrSong};   // the project, a pattern, the sounds, the mix, the jam, and last the song (the most formal)
 constexpr int Tabs = 6;
-inline Screen tabOf(Screen s) { return s == ScrSound || s == ScrTable ? ScrInstrument : s == ScrCopy ? ScrSong : s; }
+inline Screen tabOf(Screen s) { return s == ScrSound || s == ScrTable || s == ScrMotion ? ScrInstrument : s == ScrCopy ? ScrSong : s; }
 
 struct Audio {
     Engine* engine = nullptr;
@@ -223,7 +223,7 @@ public:
     std::string samplesRoot, projectDir;   // the browser's top folder; the open project's folder
 
     // Instrument screen
-    enum InstField { IType, ISound, ILevel, ITable, IKeys, IRoot, ITune, IFine, IOneShot, IFilter, ICutoff, IDrive, IDriveType, IEqLow, IEqMid, IEqFreq, IEqHigh, ISend, IReverb, IEq };
+    enum InstField { IType, ISound, ILevel, ITable, IKeys, IRoot, ITune, IFine, IOneShot, IFilter, ICutoff, IDrive, IDriveType, IEqLow, IEqMid, IEqFreq, IEqHigh, ISend, IReverb, IEq, IMotion };
     int inst = 0, instTop = 0, instRow = 0, instFieldTop = 0;
     static constexpr int VisibleFields = 11;
     bool instList = false;   // cursor on the slot list (left) or the settings (right)
@@ -252,6 +252,11 @@ public:
     enum Choice { CEdit, CSample, CSynth, CBass, CDrums, CKeys, CEmpty, CPlaits, CBraids, CRings, CBss, CAcid, CFmKit, CRhodes, COrgan, CPiano, CStab, CHard, CMono };
     bool chooserOpen = false;
     bool eqOpen = false; int eqRow = 0;   // the EQ box, from the Instrument screen's EQ row
+    // Motion: the list of this instrument's motions (from its MOTION row), and the editor.
+    // motionRow -2 is the settings line (NAME, LENGTH), -1 the lanes' controls, then the steps.
+    bool motionListOpen = false; int motionListItem = 0, motionDeleteArmed = -1;
+    int motionSlot = 0, motionRow = 0, motionCol = 0, motionTop = 0;
+    Screen motionReturn = ScrInstrument;
     int chooserItem = 0;
     int chooserFamily = -1;   // the family whose engines are listed, -1 for the top
     // While a sample or preset is being chosen from that menu, B returns to it,
@@ -304,7 +309,7 @@ public:
     int keyboardCursor = 0, keyRow = 1, keyCol = 0, quickWord = 0;
     static constexpr const char* KeyRows[] = {"1234567890", "QWERTYUIOP", "ASDFGHJKL-", "ZXCVBNM_.(", " "};   // the last is the space bar
     static constexpr int MaxProjectName = 32;
-    enum KeyboardFor { KProject, KPattern, KTrack };
+    enum KeyboardFor { KProject, KPattern, KTrack, KMotion };
     KeyboardFor keyboardFor = KProject;
     int keyboardIndex = 0;   // the pattern or track being named
     int keyboardLimit() const { return keyboardFor == KProject ? MaxProjectName : tracker::MaxNameLength; }
@@ -533,6 +538,7 @@ public:
             project.patternLengths.push_back(project.newPatternLength);
             project.patternNames.resize(project.patterns.size());
             engine->push({Command::PatternLength, next, project.newPatternLength});
+            noMotions(next);
             say("New pattern " + two(next + 1));
         }
         pat = next;
@@ -564,8 +570,8 @@ public:
     InstrumentSpec& spec() { return project.instruments[size_t(inst)]; }
     std::vector<InstField> instFields() const {
         static const std::vector<InstField> effects = {IFilter, ICutoff, IDrive, IDriveType, IEq, ISend, IReverb};
-        std::vector<InstField> f = project.instruments[size_t(inst)].isSynth() ? std::vector<InstField>{IType, ISound, ILevel, ITable}
-                                                                                : std::vector<InstField>{IType, ISound, ILevel, ITable, IKeys, IRoot, ITune, IFine, IOneShot};
+        std::vector<InstField> f = project.instruments[size_t(inst)].isSynth() ? std::vector<InstField>{IType, ISound, ILevel, ITable, IMotion}
+                                                                                : std::vector<InstField>{IType, ISound, ILevel, ITable, IMotion, IKeys, IRoot, ITune, IFine, IOneShot};
         f.insert(f.end(), effects.begin(), effects.end());
         return f;
     }
@@ -665,7 +671,7 @@ public:
         case IEqMid: s.fx.eqMid = std::clamp(s.fx.eqMid + (dx ? dx : -dy * 6), -MaxEqGain, MaxEqGain); sendEffects(inst); break;
         case IEqFreq: s.fx.eqFreq = std::clamp(s.fx.eqFreq + (dx ? dx : -dy * 10), 0, 100); sendEffects(inst); break;
         case IEqHigh: s.fx.eqHigh = std::clamp(s.fx.eqHigh + (dx ? dx : -dy * 6), -MaxEqGain, MaxEqGain); sendEffects(inst); break;
-        case IEq: break;   // edited in its box
+        case IEq: case IMotion: break;   // edited in their own boxes
         }
     }
 
@@ -691,6 +697,7 @@ public:
     }
     void instrumentButton(Btn b, Input& in) {
         if (eqOpen) { eqButton(b, in); return; }
+        if (motionListOpen) { motionListButton(b, in); return; }
         if (chooserOpen) { chooserButton(b); return; }
         if (browsing) { browserButton(b, in); return; }
         int dx = b == Left ? -1 : b == Right ? 1 : 0, dy = b == Up ? -1 : b == Down ? 1 : 0;
@@ -715,6 +722,7 @@ public:
                 else openBrowser();
             }
             else if (fields[size_t(instRow)] == IEq) { eqOpen = true; aUsed = true; }
+            else if (fields[size_t(instRow)] == IMotion) { motionListOpen = true; motionListItem = 0; motionDeleteArmed = -1; aUsed = true; }
             else if (fields[size_t(instRow)] == ITable) { screen = ScrTable; aUsed = true; if (!spec().table.on) { tableRow = -1; tableCol = 0; } }   // off: start on its switch
             else if (fields[size_t(instRow)] == IOneShot || fields[size_t(instRow)] == IKeys) editInstrument(fields[size_t(instRow)], 1, 0);
             else if (fields[size_t(instRow)] == ILevel) { matchLevel(inst); say("Level matched: " + std::string(spec().fx.level > 0 ? "+" : "") + std::to_string(spec().fx.level) + " dB"); }
@@ -1413,8 +1421,9 @@ public:
         project.patterns.push_back(from >= 0 ? project.patterns[size_t(from)] : PatternData{});
         project.patternLengths.push_back(from >= 0 ? project.patternLengths[size_t(from)] : project.newPatternLength);
         project.patternNames.resize(project.patterns.size());
+        { const std::array<int, Tracks> row = from >= 0 ? patternMotionRow(from) : noMotionRow(); patternMotionRow(n) = row; }
         if (from >= 0) engine->push({Command::CopyPattern, from, n});
-        else engine->push({Command::PatternLength, n, project.newPatternLength});
+        else { engine->push({Command::PatternLength, n, project.newPatternLength}); noMotions(n); }
         return n;
     }
     // Which tracks of pattern p have any notes (for the song list's little map).
@@ -1717,6 +1726,8 @@ public:
         project.patternLengths.erase(project.patternLengths.begin() + p);
         project.patternNames.resize(size_t(n));
         project.patternNames.erase(project.patternNames.begin() + p);
+        patternMotionRow(n - 1);   // sized to the patterns before the one going
+        project.patternMotions.erase(project.patternMotions.begin() + p);
         for (int i = p; i < n - 1; i++) engine->push({Command::CopyPattern, i + 1, i});
         for (int& e : project.song) if (e > p) e--;
         sendSong();
@@ -1728,7 +1739,7 @@ public:
         say("Pattern deleted; the ones after it moved up");
     }
     enum PatternRow { PRName, PRLength, PRTracks };            // in a pattern; tracks follow
-    enum TrackRow { TRName, TRColumns, TRFx1, TRFx2, TRCopy, TRClear, TrackRows };
+    enum TrackRow { TRName, TRColumns, TRMotion, TRFx1, TRFx2, TRCopy, TRClear, TrackRows };
     int fxField = 0;   // on an FX row: 0 its type, 1-3 its settings
     void enterPattern(int p) { projLevel = 1; projPattern = p; patRow = PRTracks; patTop = 0; deleteArmed = -1; }
     void enterTrack(int t) { projLevel = 2; projTrack = t; trackRow = TRName; clearArmed = false; }
@@ -1833,6 +1844,14 @@ public:
             if (in.held(A)) {
                 aUsed = true;
                 if (trackRow == TRColumns) changeColumns(projTrack, dx ? dx : -dy);
+                else if (trackRow == TRMotion) {   // none, then every motion there is
+                    std::vector<int> options{-1};
+                    for (int m = 0; m < Motions; m++) if (project.motions[size_t(m)].used) options.push_back(m);
+                    int& setting = patternMotionRow(projPattern)[size_t(projTrack)];
+                    int at = 0; for (size_t i = 0; i < options.size(); i++) if (options[i] == setting) at = int(i);
+                    setting = options[size_t((at + (dx ? dx : -dy) + int(options.size())) % int(options.size()))];
+                    engine->push({Command::PatternMotion, projPattern, projTrack, setting});
+                }
                 else if (onFx) changeTrackFx(projTrack, trackRow - TRFx1, dx, dy);
             }
             else if (dy < 0 && trackRow == 0) onStrip = true;
@@ -1855,6 +1874,11 @@ public:
         if (b != A || in.held(B) || in.held(Y)) return;
         switch (trackRow) {
         case TRName: openKeyboard(project.trackNames[size_t(projTrack)], KTrack, projTrack); break;
+        case TRMotion: {
+            const int m = patternMotionRow(projPattern)[size_t(projTrack)];
+            if (m >= 0) openMotion(m, ScrProject); else say("No motion: A+\x03\x01 picks one");
+            break;
+        }
         case TRCopy:
             openCopy(projPattern);
             copySpec.fromTrack = copySpec.toTrack = projTrack;
@@ -1945,7 +1969,7 @@ public:
         } else {
             const std::string& tn = project.trackNames[size_t(projTrack)];
             const int notes = notesIn(projPattern, projTrack), mi = mainInstrument(projPattern, projTrack), cols = project.columns[size_t(projTrack)];
-            const std::string labels[] = {"NAME", "NOTE COLUMNS", "FX 1", "FX 2", "COPY", "CLEAR"};
+            const std::string labels[] = {"NAME", "NOTE COLUMNS", "MOTION", "FX 1", "FX 2", "COPY", "CLEAR"};
             int y = ly;
             for (int r = 0; r < TrackRows; r++) {
                 const bool cur = !onStrip && r == trackRow, fx = r == TRFx1 || r == TRFx2;
@@ -1969,21 +1993,22 @@ public:
                         }
                     }
                 } else {
-                    const std::string value = r == TRName ? (tn.empty() ? "-" : tn) : r == TRColumns ? std::to_string(cols) : r == TRCopy ? "to another pattern or track" : clearArmed ? "A AGAIN TO CLEAR" : "its notes in this pattern";
+                    const int tm = patternMotionRow(projPattern)[size_t(projTrack)];
+                    const std::string value = r == TRName ? (tn.empty() ? "-" : tn) : r == TRColumns ? std::to_string(cols) : r == TRMotion ? (tm < 0 ? "NONE" : motionLabel(tm) + " \x06 " + motionEngineName(project.motions[size_t(tm)].engine)) : r == TRCopy ? "to another pattern or track" : clearArmed ? "A AGAIN TO CLEAR" : "its notes in this pattern";
                     d.textAt(vx, y, value, r == TRClear && clearArmed ? pal::red : r == TRName && !tn.empty() ? pal::gold : cur ? pal::text : pal::soft);
                 }
                 y += h;
             }
             const int iy = y + 6;
             d.textAt(8, iy, "IN PATTERN " + two(projPattern + 1) + ": " + (notes ? std::to_string(notes) + (notes == 1 ? " note" : " notes") : std::string("no notes")) + (mi >= 0 ? ", mostly " + two(mi + 1) + " " + instrumentName(mi) : std::string()), pal::soft);
-            d.textAt(8, iy + CellH + 2, "Name, columns and effects: the same in every pattern.", pal::faint);
-            static const char* trackHelp[] = {"A names this track (in every pattern)", "A+\x03\x01 adds or takes off a note column", "", "", "A opens Copy, from this track", "A twice clears it in this pattern"};
+            d.textAt(8, iy + CellH + 2, "Name, columns, effects: the same in every pattern.", pal::faint);
+            static const char* trackHelp[] = {"A names this track (in every pattern)", "A+\x03\x01 adds or takes off a note column", "Runs from step 1, this pattern \x06 A+\x03\x01 picks \x06 A edits", "", "", "A opens Copy, from this track", "A twice clears it in this pattern"};
             help = trackHelp[std::clamp(trackRow, 0, TrackRows - 1)];
             const bool onFx = trackRow == TRFx1 || trackRow == TRFx2;
             if (onFx && project.trackFx[size_t(projTrack)][size_t(trackRow - TRFx1)].type == TFOff) fxField = 0;
             if (onFx) help = fxField == 0 ? "A+\x03\x01 picks the effect \x06 \x03\x01 its settings \x06 B+A off" : "A+\x03\x01 by 1, A+\x04\x05 by 10 \x06 \x03\x01 the next setting";
             hints = onFx ? std::vector<Hint>{{"\x03\x01", "part"}, {"A+\x03\x01", "change"}, {"B+A", "off"}, {"X", "edit"}, {"B", "back"}}
-                         : std::vector<Hint>{{"A", trackRow == TRColumns ? "+\x03\x01 change" : "do it"}, {"X", "edit"}, {"B", "back"}, {"START", "play"}};
+                         : std::vector<Hint>{{"A", trackRow == TRColumns || trackRow == TRMotion ? "+\x03\x01 change" : "do it"}, {"X", "edit"}, {"B", "back"}, {"START", "play"}};
         }
         if (onStrip) {
             static const char* stripHelp[] = {"Tempo \x06 A+\x03\x01 by 1, A+\x04\x05 by 10", "Delays every other step: off is straight, 66% a triplet feel",
@@ -1993,6 +2018,247 @@ public:
         }
         drawInfo(d, help);
         drawHints(d, hints);
+    }
+
+    // ---- Motion: up to four of an instrument's controls, a value a step, in time with the pattern ----
+    static std::array<int, Tracks> noMotionRow() { std::array<int, Tracks> a{}; a.fill(-1); return a; }
+    std::array<int, Tracks>& patternMotionRow(int p) {
+        if (project.patternMotions.size() < project.patterns.size()) project.patternMotions.resize(project.patterns.size(), noMotionRow());
+        return project.patternMotions[size_t(p)];
+    }
+    void noMotions(int p) { patternMotionRow(p) = noMotionRow(); for (int t = 0; t < Tracks; t++) engine->push({Command::PatternMotion, p, t, -1}); }
+    int instEngine() const { const InstrumentSpec& s = project.instruments[size_t(inst)]; return s.isSynth() ? s.synth.engine : MotionSamples; }
+    std::vector<int> motionsFor(int engineKind) const {
+        std::vector<int> list;
+        for (int m = 0; m < Motions; m++) if (project.motions[size_t(m)].used && project.motions[size_t(m)].engine == engineKind) list.push_back(m);
+        return list;
+    }
+    std::string motionLabel(int m) const {
+        if (m < 0) return "NONE";
+        const std::string& n = project.motionNames[size_t(m)];
+        return "M" + two(m + 1) + (n.empty() ? "" : " " + n);
+    }
+    static const char* motionEngineName(int engineKind) { return engineKind == MotionSamples ? "SAMPLE" : synthEngineName(engineKind); }
+    void sendMotionSettings(int m) { const Motion& mo = project.motions[size_t(m)]; engine->push({Command::MotionSettings, m, int(mo.used), mo.engine, mo.length}); }
+    void sendMotionLane(int m, int l) {
+        const MotionLane& lane = project.motions[size_t(m)].lanes[size_t(l)];
+        engine->push({Command::MotionLaneSet, m, l, lane.target, int(lane.glide)});
+        for (int st = 0; st < MotionSteps; st++) engine->push({Command::MotionStepEdit, m, l, st, lane.values[size_t(st)]});
+    }
+    void sendMotion(int m) { sendMotionSettings(m); for (int l = 0; l < MotionLanes; l++) sendMotionLane(m, l); }
+    // A new motion for this instrument's engine, in the first free slot; -1 if all 32 are used.
+    int addMotion() {
+        for (int m = 0; m < Motions; m++) if (!project.motions[size_t(m)].used) {
+            project.motions[size_t(m)] = newMotion(instEngine());
+            project.motionNames[size_t(m)].clear();
+            sendMotion(m);
+            return m;
+        }
+        say("32 motions is the most");
+        return -1;
+    }
+    // Gone: and every track that ran it runs none. M steps that named it do nothing.
+    void deleteMotion(int m) {
+        project.motions[size_t(m)] = Motion{};
+        project.motionNames[size_t(m)].clear();
+        sendMotion(m);
+        for (size_t p = 0; p < project.patterns.size(); p++) for (int t = 0; t < Tracks; t++)
+            if (patternMotionRow(int(p))[size_t(t)] == m) { patternMotionRow(int(p))[size_t(t)] = -1; engine->push({Command::PatternMotion, int(p), t, -1}); }
+    }
+    void openMotion(int m, Screen from) { motionSlot = m; motionReturn = from; motionRow = -1; motionCol = 0; motionTop = 0; motionListOpen = false; screen = ScrMotion; aUsed = true; }
+    // What a control is on the instrument now: where a lane's first value starts.
+    int instrumentValue(int engineKind, int target) const {
+        const InstrumentSpec& s = project.instruments[size_t(inst)];
+        const bool same = instEngine() == engineKind;
+        if (target >= 0 && target < EngineControlCount) return same ? s.synth.controls[size_t(target)] : engineControls(engineKind)[target].def;
+        switch (target) {
+        case MotionTimbre: return same ? s.synth.timbre : 50;
+        case MotionColour: return same ? s.synth.colour : 50;
+        case MotionHarmonics: return same ? s.synth.harmonics : 50;
+        case MotionPosition: return same ? s.synth.position : 50;
+        case MotionLowPass: return same && s.fx.filter == 1 ? s.fx.cutoff : 100;
+        case MotionHighPass: return same && s.fx.filter == 2 ? s.fx.cutoff : 0;
+        case MotionDelay: return same ? s.fx.send : 0;
+        case MotionReverb: return same ? s.fx.reverb : 0;
+        case MotionVolume: return 100;
+        default: return 50;   // pan: the middle
+        }
+    }
+    int laneStart(const Motion& mo, int l, int step) const {
+        for (int st = step - 1; st >= 0; st--) if (mo.lanes[size_t(l)].values[size_t(st)] != MotionBlank) return mo.lanes[size_t(l)].values[size_t(st)];
+        return instrumentValue(mo.engine, mo.lanes[size_t(l)].target);
+    }
+    static std::string motionValueText(const Motion& mo, int l, int v) {
+        if (v == MotionBlank) return "---";
+        const int target = mo.lanes[size_t(l)].target;
+        if (target >= 0 && target < EngineControlCount && mo.engine >= 0 && engineControls(mo.engine)[target].options[0]) {   // a switch: its position's name
+            std::string names = engineControls(mo.engine)[target].options; int at = v - engineControls(mo.engine)[target].min;
+            size_t from = 0; while (at-- > 0 && from != std::string::npos) { from = names.find('|', from); if (from != std::string::npos) from++; }
+            if (from == std::string::npos) return "?";
+            return upper(names.substr(from, std::min(names.find('|', from), names.size()) - from)).substr(0, 5);
+        }
+        if (target == MotionPan) return v == 50 ? "MID" : v < 50 ? "L" + std::to_string(50 - v) : "R" + std::to_string(v - 50);
+        return v < 0 ? std::to_string(v) : three(v);
+    }
+    void toggleGlide() {
+        MotionLane& lane = project.motions[size_t(motionSlot)].lanes[size_t(motionCol)];
+        if (lane.target < 0) { say("Pick a control for this lane first: A+\x03\x01"); return; }
+        lane.glide = !lane.glide; sendMotionLane(motionSlot, motionCol);
+        say(lane.glide ? "Glide: it slides into each value" : "Glide off: it jumps at each step");
+    }
+    void motionListButton(Btn b, Input& in) {
+        const auto list = motionsFor(instEngine());
+        const int items = int(list.size()) + 1;   // then New
+        motionListItem = std::clamp(motionListItem, 0, items - 1);
+        if (b == Up || b == Down) { motionListItem = std::clamp(motionListItem + (b == Down ? 1 : -1), 0, items - 1); motionDeleteArmed = -1; return; }
+        if (b == X) { hearInstrument(); return; }
+        if (b != A) return;
+        const bool isNew = motionListItem == int(list.size());
+        if (in.held(B)) {   // B+A twice: delete it
+            bUsed = true;
+            if (isNew) return;
+            const int m = list[size_t(motionListItem)];
+            if (motionDeleteArmed != m) { motionDeleteArmed = m; say("B+A again deletes " + motionLabel(m)); return; }
+            motionDeleteArmed = -1; deleteMotion(m); say("Motion deleted");
+            return;
+        }
+        if (isNew) { const int m = addMotion(); if (m >= 0) { openMotion(m, ScrInstrument); say("New motion M" + two(m + 1) + ": pick its controls, then write steps"); } return; }
+        openMotion(list[size_t(motionListItem)], ScrInstrument);
+    }
+    void drawMotionList(Draw& d) {
+        const auto list = motionsFor(instEngine());
+        const int items = int(list.size()) + 1, shown = std::min(items, 9);
+        const int w = 460, rowH = 30, h = 70 + shown * rowH + 10, x = (ScreenW - w) / 2, y = 84;
+        motionListItem = std::clamp(motionListItem, 0, items - 1);
+        const int topItem = std::clamp(motionListItem - shown + 1, 0, std::max(0, items - shown));
+        drawOverlayBox(d, x, y, w, h);
+        d.textAt(x + 16, y + 12, fit(two(inst + 1) + " \x06 " + instrumentName(inst), 30), pal::amber);
+        d.textAt(x + 16, y + 36, std::string(motionEngineName(instEngine())) + " MOTIONS: ANY " + motionEngineName(instEngine()) + " CAN USE THEM", pal::dim);
+        for (int i = 0; i < shown; i++) {
+            const int item = topItem + i, ry = y + 66 + i * rowH;
+            const bool cur = item == motionListItem;
+            if (cur) d.fill(x + 8, ry - 4, w - 16, CellH + 8, motionDeleteArmed >= 0 && item < int(list.size()) && list[size_t(item)] == motionDeleteArmed ? pal::red : pal::amber);
+            if (item == int(list.size())) { d.textAt(x + 16, ry, "+ New motion", cur ? pal::bg : pal::green); continue; }
+            const int m = list[size_t(item)];
+            const Motion& mo = project.motions[size_t(m)];
+            d.textAt(x + 16, ry, fit(motionLabel(m), 20), cur ? pal::bg : pal::text);
+            std::string lanes;
+            for (const auto& lane : mo.lanes) if (lane.target >= 0) lanes += (lanes.empty() ? "" : ", ") + std::string(motionTargetName(mo.engine, lane.target));
+            d.textAt(x + 16 + 21 * CellW, ry, fit(std::to_string(mo.length) + " \x06 " + (lanes.empty() ? "no controls" : lanes), 14), cur ? pal::bg : pal::faint);
+        }
+        drawInfo(d, "A opens one \x06 B+A twice deletes it");
+        drawHints(d, {{"\x04\x05", "choose"}, {"A", "open"}, {"B+A", "delete"}, {"X", "hear"}, {"B", "close"}});
+    }
+    void motionButton(Btn b, Input& in) {
+        Motion& mo = project.motions[size_t(motionSlot)];
+        if (!mo.used) { screen = motionReturn; return; }
+        const int dx = b == Left ? -1 : b == Right ? 1 : 0, dy = b == Up ? -1 : b == Down ? 1 : 0;
+        if ((dx || dy) && in.held(A)) { aUsed = true; editMotion(mo, dx, dy); return; }
+        if (dx || dy) {
+            if (dy) { motionRow = std::clamp(motionRow + dy, -2, mo.length - 1); if (motionRow == -2) motionCol = std::min(motionCol, 1); }
+            else { const int cols = motionRow == -2 ? 2 : MotionLanes; motionCol = (motionCol + dx + cols) % cols; }
+            return;
+        }
+        switch (b) {
+        case A:
+            if (in.held(B)) { bUsed = true; clearMotionField(mo); break; }
+            if (motionRow == -2 && motionCol == 0) { openKeyboard(project.motionNames[size_t(motionSlot)], KMotion, motionSlot); aUsed = true; }
+            else if (motionRow >= 0) {   // A on a blank step writes where the lane already is
+                MotionLane& lane = mo.lanes[size_t(motionCol)];
+                if (lane.target < 0) { say("Pick a control for this lane first: \x04 then A+\x03\x01"); aUsed = true; break; }
+                if (lane.values[size_t(motionRow)] == MotionBlank) {
+                    lane.values[size_t(motionRow)] = laneStart(mo, motionCol, motionRow);
+                    engine->push({Command::MotionStepEdit, motionSlot, motionCol, motionRow, lane.values[size_t(motionRow)]});
+                }
+            }
+            break;
+        case X: hearInstrument(); break;
+        default: break;
+        }
+    }
+    void editMotion(Motion& mo, int dx, int dy) {
+        if (motionRow == -2) {
+            if (motionCol == 1) { mo.length = std::clamp(mo.length + (dx ? dx : -dy * 4), 1, MotionSteps); sendMotionSettings(motionSlot); }
+            return;
+        }
+        MotionLane& lane = mo.lanes[size_t(motionCol)];
+        if (motionRow == -1) {   // the lane's control: none, then the engine's list
+            const int n = motionTargetCount(mo.engine);
+            int at = -1;
+            for (int i = 0; i < n; i++) if (motionTargetAt(mo.engine, i) == lane.target) at = i;
+            at = (at + 1 + (dx ? dx : -dy) + n + 1) % (n + 1) - 1;
+            lane.target = at < 0 ? -1 : motionTargetAt(mo.engine, at);
+            for (int& v : lane.values) if (v != MotionBlank) v = lane.target < 0 ? MotionBlank : std::clamp(v, motionTargetMin(mo.engine, lane.target), motionTargetMax(mo.engine, lane.target));
+            sendMotionLane(motionSlot, motionCol);
+            return;
+        }
+        if (lane.target < 0) { say("Pick a control for this lane first: \x04 then A+\x03\x01"); return; }
+        int& v = lane.values[size_t(motionRow)];
+        const int low = motionTargetMin(mo.engine, lane.target), high = motionTargetMax(mo.engine, lane.target);
+        if (v == MotionBlank) v = laneStart(mo, motionCol, motionRow);
+        v = std::clamp(v + (dx ? dx : -dy * (high - low > 20 ? 10 : 1)), low, high);
+        engine->push({Command::MotionStepEdit, motionSlot, motionCol, motionRow, v});
+    }
+    void clearMotionField(Motion& mo) {
+        if (motionRow == -2) return;
+        MotionLane& lane = mo.lanes[size_t(motionCol)];
+        if (motionRow == -1) { lane = MotionLane{}; sendMotionLane(motionSlot, motionCol); say("Lane cleared"); return; }
+        lane.values[size_t(motionRow)] = MotionBlank;
+        engine->push({Command::MotionStepEdit, motionSlot, motionCol, motionRow, MotionBlank});
+    }
+    void drawMotion(Draw& d) {
+        const Motion& mo = project.motions[size_t(motionSlot)];
+        motionRow = std::min(motionRow, mo.length - 1);
+        const int top = CellH * 2 + 6;
+        d.textAt(16, top, fit(motionLabel(motionSlot) + " \x06 " + motionEngineName(mo.engine) + " MOTION", 50), pal::amber);
+        // The settings line.
+        const std::string name = project.motionNames[size_t(motionSlot)];
+        const std::string settings[] = {"NAME " + (name.empty() ? std::string("-") : name), "LENGTH " + two(mo.length)};
+        int x = 16;
+        const int y0 = top + CellH + 8;
+        for (int c = 0; c < 2; c++) {
+            if (motionRow == -2 && motionCol == c) d.textOn(x, y0, settings[c], pal::bg, pal::amber); else d.textAt(x, y0, settings[c], pal::text);
+            x += int(settings[c].size() + 3) * CellW;
+        }
+        // The lanes: their controls, then a value (or ---) a step.
+        const int laneX0 = 16 + 4 * CellW, laneW = 12 * CellW;
+        const int gy = y0 + CellH + 10;
+        d.textAt(16, gy, "STP", pal::faint);
+        for (int l = 0; l < MotionLanes; l++) {
+            const MotionLane& lane = mo.lanes[size_t(l)];
+            const std::string head = lane.target < 0 ? "-" : fit(motionTargetName(mo.engine, lane.target), 10) + (lane.glide ? "~" : "");
+            const bool cur = motionRow == -1 && motionCol == l;
+            if (cur) d.textOn(laneX0 + l * laneW, gy, head, pal::bg, pal::amber); else d.textAt(laneX0 + l * laneW, gy, head, lane.target < 0 ? pal::faint : pal::gold);
+        }
+        const int rows = 14;
+        if (motionRow >= 0) motionTop = std::clamp(motionTop, std::max(0, motionRow - rows + 1), motionRow); else motionTop = 0;
+        motionTop = std::clamp(motionTop, 0, std::max(0, mo.length - rows));
+        const int playing = engine->playing ? engine->row.load() % mo.length : -1;
+        for (int i = 0; i < rows && motionTop + i < mo.length; i++) {
+            const int st = motionTop + i, y = gy + CellH + 4 + i * (CellH - 1);
+            d.textAt(16, y, (st == playing ? "\x01" : " ") + two(st + 1), st == playing ? pal::green : st % 4 == 0 ? pal::soft : pal::dim);
+            for (int l = 0; l < MotionLanes; l++) {
+                const MotionLane& lane = mo.lanes[size_t(l)];
+                const int v = lane.values[size_t(st)];
+                const std::string text = lane.target < 0 ? "" : motionValueText(mo, l, v);
+                const bool cur = st == motionRow && l == motionCol;
+                if (cur) d.textOn(laneX0 + l * laneW, y, text.empty() ? " " : text, pal::bg, pal::amber);
+                else d.textAt(laneX0 + l * laneW, y, text, v == MotionBlank ? pal::faint : pal::text);
+            }
+        }
+        if (motionTop > 0) d.textAt(ScreenW - 3 * CellW, gy + CellH + 4, "\x04", pal::faint);
+        if (motionTop + rows < mo.length) d.textAt(ScreenW - 3 * CellW, gy + CellH + 4 + (rows - 1) * (CellH - 1), "\x05", pal::faint);
+        std::string help;
+        if (motionRow == -2) help = motionCol == 0 ? "A names it" : "How many steps before it loops \x06 A+\x04\x05 by 4";
+        else if (motionRow == -1) {
+            const MotionLane& lane = mo.lanes[size_t(motionCol)];
+            help = lane.target < 0 ? "A+\x03\x01 picks what this lane moves" : std::string(motionTargetName(mo.engine, lane.target)) + (lane.glide ? " \x06 glides" : " \x06 jumps") + " \x06 A glide on/off \x06 A+\x03\x01 another";
+        } else {
+            const MotionLane& lane = mo.lanes[size_t(motionCol)];
+            help = lane.target < 0 ? "Pick this lane's control first, at the top" : mo.lanes[size_t(motionCol)].values[size_t(motionRow)] == MotionBlank ? "Blank: no change \x06 A writes one" : "A+\x03\x01 by 1, A+\x04\x05 by 10 \x06 B+A blank";
+        }
+        drawInfo(d, help);
+        drawHints(d, {{"A+\x03\x01", "change"}, {"A", motionRow == -1 ? "glide" : motionRow == -2 ? "name" : "write"}, {"B+A", "clear"}, {"X", "hear"}, {"B", "back"}});
     }
 
     // ---- the table editor: the instrument's rows, like a small pattern ----
@@ -2494,7 +2760,7 @@ public:
         Screen before = screen;
         navigateTo(b);
         if (before != screen && browsing) { stopPreview(); browsing = false; }
-        if (before == ScrInstrument && screen != ScrInstrument) eqOpen = false;
+        if (before == ScrInstrument && screen != ScrInstrument) { eqOpen = false; motionListOpen = false; }
         if (before == ScrSound && screen != ScrSound) { stopHeld(); stopPlaying(); if (editPending) applyEdit(); presetOpen = false; presetsFromChooser = false; }
         // Back on the Pattern screen, A writes the instrument you were just working on.
         if ((before == ScrInstrument || before == ScrSound) && screen == ScrPattern) lastInstrument = inst;
@@ -2568,6 +2834,7 @@ public:
             if (b == A && !aUsed && aOnSong && screen == ScrSong) { pat = project.song[size_t(songRow)]; row = std::min(row, length() - 1); screen = ScrPattern; }
             if (b == A && !aUsed && aOnList && screen == ScrProject && !onStrip && !keyboardOpen && projLevel == 0 && listRow < int(project.patterns.size()))
                 enterPattern(listRow);   // A tapped on a pattern: into it (held, A+◀▶ is its length)
+            if (b == A && !aUsed && screen == ScrMotion && motionRow == -1) toggleGlide();   // A tapped on a lane's control
             if (b == A) { aInSampleEditor = false; aOnSong = false; aOnList = false; }
             if (b == A) aOpensPresets = false;
         }
@@ -2591,6 +2858,7 @@ public:
         else if (screen == ScrMixer) mixerButton(b, in);
         else if (screen == ScrJam) jamButton(b, in);
         else if (screen == ScrTable) tableButton(b, in);
+        else if (screen == ScrMotion) motionButton(b, in);
         else if (screen == ScrProject) projectButton(b, in);
         else if (screen == ScrSong) songButton(b, in);
         else if (screen == ScrCopy) copyButton(b, in);
@@ -2605,8 +2873,10 @@ public:
     void back() {
         if (screen == ScrProject) { if (onStrip) onStrip = false; else if (projLevel > 0) { projLevel--; if (projLevel == 1) patRow = PRTracks + projTrack; else listRow = projPattern; } return; }
         if (screen == ScrPattern) { selecting = false; return; }
+        if (screen == ScrMotion) { screen = motionReturn; if (motionReturn == ScrInstrument) motionListOpen = true; return; }
         if (screen == ScrInstrument) {
             if (eqOpen) eqOpen = false;
+            else if (motionListOpen) motionListOpen = false;
             else if (chooserOpen) chooserBack();
             else if (browsing) browseUp();
             else if (!instList) instList = true;
@@ -2867,7 +3137,8 @@ public:
             static const char* projectWords[] = {"Song", "Beat", "Loop", "Jam", "Idea", "Break", "Dub", "House", "Techno", "Groove", "Sketch"};
             static const char* patternWords[] = {"Intro", "Verse", "Chorus", "Drop", "Break", "Build", "Outro", "Fill", "Main", "Alt", "Dub"};
             static const char* trackWords[] = {"Kick", "Snare", "Clap", "Hat", "Perc", "Bass", "Chord", "Pad", "Lead", "Stab", "FX"};
-            const char** words = keyboardFor == KProject ? projectWords : keyboardFor == KPattern ? patternWords : trackWords;
+            static const char* motionWords[] = {"Build", "Sweep", "Wobble", "Acid", "Rise", "Fall", "Pulse", "Open", "Close", "Groove", "Fill"};
+            const char** words = keyboardFor == KProject ? projectWords : keyboardFor == KPattern ? patternWords : keyboardFor == KMotion ? motionWords : trackWords;
             const std::string w = std::string(keyboardCursor > 0 && keyboardText[size_t(keyboardCursor - 1)] != ' ' ? " " : "") + words[quickWord++ % 11];
             if (int(keyboardText.size() + w.size()) <= keyboardLimit()) { keyboardText.insert(size_t(keyboardCursor), w); keyboardCursor += int(w.size()); }
             break;
@@ -2888,6 +3159,9 @@ public:
             project.patternNames.resize(project.patterns.size());
             project.patternNames[size_t(keyboardIndex)] = n;
             say(n.empty() ? "Pattern " + two(keyboardIndex + 1) + " has no name" : "Pattern " + two(keyboardIndex + 1) + " is " + n);
+        } else if (keyboardFor == KMotion) {
+            project.motionNames[size_t(keyboardIndex)] = n;
+            say(n.empty() ? motionLabel(keyboardIndex) + " has no name" : "M" + two(keyboardIndex + 1) + " is " + n);
         } else {
             project.trackNames[size_t(keyboardIndex)] = n;
             say(n.empty() ? "Track " + two(keyboardIndex + 1) + " has no name" : "Track " + two(keyboardIndex + 1) + " is " + n);
@@ -2912,7 +3186,7 @@ public:
     }
     void drawKeyboard(Draw& d) {
         drawOverlayBox(d, 30, 80, 580, 320);
-        d.textAt(50, 92, keyboardFor == KProject ? "NAME THIS PROJECT" : keyboardFor == KPattern ? "NAME PATTERN " + two(keyboardIndex + 1) : "NAME TRACK " + two(keyboardIndex + 1), pal::amber);
+        d.textAt(50, 92, keyboardFor == KProject ? "NAME THIS PROJECT" : keyboardFor == KPattern ? "NAME PATTERN " + two(keyboardIndex + 1) : keyboardFor == KMotion ? "NAME MOTION M" + two(keyboardIndex + 1) : "NAME TRACK " + two(keyboardIndex + 1), pal::amber);
         // The name, with its cursor.
         d.fill(50, 120, 540, 26, pal::bg);
         d.textAt(56, 124, keyboardText, pal::text);
@@ -3074,7 +3348,7 @@ public:
                     c.instrument >= 0 ? two(c.instrument + 1) : "--",
                     c.note >= 0 ? three(c.velocity) : "---",
                     std::string(1, c.effect ? effectLetter(c.effect) : '-'),
-                    c.effect == Pitch ? signedTwo(c.value - PitchCentre) : c.effect == Chord ? chordTag(c.value) : c.effect == Acid ? acidTag(c.value) : c.effect ? three(c.value) : "---"};
+                    c.effect == Pitch ? signedTwo(c.value - PitchCentre) : c.effect == Chord ? chordTag(c.value) : c.effect == Acid ? acidTag(c.value) : c.effect == MotionFx ? (c.value ? " " + two(c.value) : "OFF") : c.effect ? three(c.value) : "---"};
                 const int offsets[5] = {0, 4, 7, 11, 12};
                 // A slice shows in gold, or red when the sample hasn't got that slice.
                 const ui::Colour noteColour = sliceMissing(c) ? pal::red : c.note >= 0 && sliced(c.instrument) ? pal::gold : pal::text;
@@ -3127,6 +3401,7 @@ public:
             case Field::Value:
                 if (c.effect == Pitch) info = "PITCH " + signedTwo(c.value - PitchCentre) + " SEMITONES \x06 this step only";
                 else if (c.effect == Chord) info = "CHORD " + chordNotes(c) + " \x06 " + ChordShapes[std::clamp(c.value, 0, ChordCount - 1)].name;
+                else if (c.effect == MotionFx) info = c.value ? "MOTION " + motionLabel(c.value - 1) + " FROM HERE" + (c.value - 1 < Motions && !project.motions[size_t(c.value - 1)].used ? " (NOT MADE YET)" : "") : "STOPS THE TRACK'S MOTION";
                 else if (c.effect == Acid) info = std::string(c.value == AcidAccent ? "ACCENT" : c.value == AcidSlide ? "SLIDE FROM THE NOTE BEFORE" : "ACCENT AND SLIDE") + " \x06 BSS AND 03";
                 else info = std::string(effectName(c.effect)) + (c.effect ? " " + std::to_string(c.value) : " \x06 A+\x03\x01 chooses one");
                 break;
@@ -3218,6 +3493,11 @@ public:
             }
             case IEqHigh: label = "EQ HIGH"; value = gainText(s.fx.eqHigh); help = "Above 8 kHz \x06 A+\x04\x05 6 dB"; break;
             case IEq: label = "EQ"; value = eqSummary(s.fx); help = "Low, mid and high bands \x06 A opens them"; break;
+            case IMotion: {
+                const int n = int(motionsFor(instEngine()).size());
+                label = "MOTION"; value = n ? std::to_string(n) + (n == 1 ? " MOTION" : " MOTIONS") : "NONE";
+                help = "Controls that move in time with the pattern \x06 A opens"; break;
+            }
             }
             if (fields[i] == IFilter) y += 8;
             d.textAt(x, y, label, pal::dim);
@@ -3235,7 +3515,7 @@ public:
 
         drawInfo(d, instList ? "INSTRUMENT " + two(inst + 1) + " \x06 " + instrumentName(inst) : helpText);
         if (instList) drawHints(d, {{"\x04\x05", "choose"}, {"A", "sound"}, {"\x01", "settings"}, {"X", "hear"}, {"B+A", "empty"}});
-        else drawHints(d, {{"A+\x03\x01", "change"}, {"A", fields[size_t(instRow)] == ISound ? (s.isSynth() || !s.path.empty() || s.demo >= 0 ? "edit" : "browse") : fields[size_t(instRow)] == ITable || fields[size_t(instRow)] == IEq ? "edit" : fields[size_t(instRow)] == IRoot ? "detect" : fields[size_t(instRow)] == ILevel ? "match" : "toggle"}, {"X", "hear"}, {"L1/R1", "instrument"}, {"\x03", "list"}});
+        else drawHints(d, {{"A+\x03\x01", "change"}, {"A", fields[size_t(instRow)] == ISound ? (s.isSynth() || !s.path.empty() || s.demo >= 0 ? "edit" : "browse") : fields[size_t(instRow)] == ITable || fields[size_t(instRow)] == IEq || fields[size_t(instRow)] == IMotion ? "edit" : fields[size_t(instRow)] == IRoot ? "detect" : fields[size_t(instRow)] == ILevel ? "match" : "toggle"}, {"X", "hear"}, {"L1/R1", "instrument"}, {"\x03", "list"}});
     }
     std::string helpText;
 
@@ -3727,12 +4007,13 @@ public:
     }
 
     void draw(Draw& d) {
-        int shown = screen == ScrInstrument || screen == ScrSound || screen == ScrTable ? inst : std::max(0, cell().instrument);
+        int shown = screen == ScrInstrument || screen == ScrSound || screen == ScrTable || screen == ScrMotion ? inst : std::max(0, cell().instrument);
         drawChrome(d, project.instruments[size_t(shown)].isSynth());
         switch (screen) {
         case ScrPattern: drawPattern(d); break;
         case ScrSong: drawSong(d); break;
-        case ScrInstrument: drawInstrument(d); if (chooserOpen) drawChooser(d); if (eqOpen) drawEq(d); break;
+        case ScrInstrument: drawInstrument(d); if (chooserOpen) drawChooser(d); if (eqOpen) drawEq(d); if (motionListOpen) drawMotionList(d); break;
+        case ScrMotion: drawMotion(d); break;
         case ScrSound: if (presetOpen) drawPresets(d); else if (spec().isSynth()) drawSynth(d); else drawSampleEditor(d); break;
         case ScrMixer: drawMixer(d); break;
         case ScrJam: drawJam(d); break;
