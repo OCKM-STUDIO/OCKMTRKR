@@ -45,6 +45,7 @@
 }
 
 -(void)toggleBank:(id)sender {
+    if(currentTab!=TabPattern)[self showTab:TabPattern];
     bankHidden=!bankHidden;for(NSView* child in self.subviews)if(child!=gridScroll&&child.frame.origin.x>=self.bounds.size.width-300&&child.frame.origin.y>=175)child.hidden=bankHidden;
     gridScroll.frame=NSMakeRect(24,180,self.bounds.size.width-(bankHidden?48:328),self.bounds.size.height-280);[self layoutGrid];[self setNeedsDisplay:YES];[self.window makeFirstResponder:self];
 }

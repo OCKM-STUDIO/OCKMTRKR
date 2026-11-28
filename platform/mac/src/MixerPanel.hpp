@@ -2,7 +2,7 @@
     const auto& m=trackMix[t];engine.push({Command::TrackMixer,t,m.level,m.pan,int(m.mute),int(m.solo)});
 }
 -(void)refreshMixerMeters {
-    if(!mixerWindow.visible)return;
+    if(currentTab!=TabMixer)return;
     for(int t=0;t<Tracks;t++){TrackMeter* meter=mixerMeters[t];meter.level=std::max(engine.trackPeaks[t].load(std::memory_order_relaxed),meter.level*.82f);[meter setNeedsDisplay:YES];}
 }
 -(void)syncMixerControls {
@@ -31,13 +31,13 @@
 -(void)mixerKey:(NSString*)key track:(int)t {
     t=std::clamp(t,0,Tracks-1);
     if([key isEqual:@" "]){if(engine.playing)[self stop:nil];else if(songPlayback)[self playSong:nil];else [self play:nil];return;}
-    if([key isEqual:@"["]||[key isEqual:@"]"]){t=std::clamp(t+([key isEqual:@"]"]?1:-1),0,Tracks-1);mixerWindow.activeTrack=t;selectedTrack=t;[mixerWindow makeFirstResponder:mixerLevels[t]];[self syncControls];return;}
+    if([key isEqual:@"["]||[key isEqual:@"]"]){t=std::clamp(t+([key isEqual:@"]"]?1:-1),0,Tracks-1);mixerWindow.activeTrack=t;selectedTrack=t;[self.window makeFirstResponder:mixerLevels[t]];[self syncControls];return;}
     if([key isEqual:@"m"])trackMix[t].mute=!trackMix[t].mute;
     else if([key isEqual:@"s"])trackMix[t].solo=!trackMix[t].solo;
     else return;
     mixerWindow.activeTrack=t;selectedTrack=t;[self sendTrackMix:t];[self markChanged];[self syncControls];
 }
--(void)mixerDone:(id)sender {[mixerWindow orderOut:nil];[self.window makeKeyAndOrderFront:nil];[self.window makeFirstResponder:self];}
+-(void)mixerDone:(id)sender {[self showTab:TabPattern];[self.window makeFirstResponder:self];}
 -(void)showMixer:(id)sender {
     if(!mixerWindow){
         mixerWindow=[[MixerWindow alloc]initWithContentRect:NSMakeRect(0,0,1064,530) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
@@ -48,7 +48,7 @@
         label(@"100% = original level · 200% = +6 dB · 400% = +12 dB",NSMakeRect(390,494,654,22));
         NSMutableArray *levels=[NSMutableArray array],*pans=[NSMutableArray array],*mutes=[NSMutableArray array],*solos=[NSMutableArray array],*headers=[NSMutableArray array],*levelLabels=[NSMutableArray array],*panLabels=[NSMutableArray array],*meters=[NSMutableArray array],*order=[NSMutableArray array];
         for(int t=0;t<Tracks;t++){
-            CGFloat x=20+t*64;
+            CGFloat x=20+t*60;   // sixteen strips across the main window's 1000 points
             NSTextField* head=label([NSString stringWithFormat:@"%02d",t+1],NSMakeRect(x,459,56,24));head.alignment=NSTextAlignmentCenter;head.font=[NSFont monospacedSystemFontOfSize:18 weight:NSFontWeightBold];[headers addObject:head];
             NSTextField* value=label(@"100%",NSMakeRect(x,432,56,22));value.alignment=NSTextAlignmentCenter;[levelLabels addObject:value];
             KeyboardSlider* level=[[KeyboardSlider alloc]initWithFrame:NSMakeRect(x+7,236,24,190)];level.minValue=0;level.maxValue=MaxTrackLevel;level.numberOfTickMarks=5;level.allowsTickMarkValuesOnly=NO;level.tickMarkPosition=NSTickMarkPositionTrailing;level.integerValue=100;level.continuous=YES;level.tag=t;level.target=self;level.action=@selector(mixerChanged:);[level setAccessibilityLabel:[NSString stringWithFormat:@"Track %02d volume (0–400%%, 100%% is original level)",t+1]];[view addSubview:level];[levels addObject:level];[order addObject:level];
@@ -65,8 +65,9 @@
         mixerMasterLabel=label(@"Master",NSMakeRect(20,20,110,22));
         mixerMaster=[[KeyboardSlider alloc]initWithFrame:NSMakeRect(132,17,220,26)];mixerMaster.minValue=0;mixerMaster.maxValue=100;mixerMaster.tag=-1;mixerMaster.continuous=YES;mixerMaster.target=self;mixerMaster.action=@selector(mixerMasterChanged:);[mixerMaster setAccessibilityLabel:@"Master volume"];[view addSubview:mixerMaster];[order addObject:mixerMaster];
         NSButton* hear=[NSButton buttonWithTitle:@"Clear mute / solo" target:self action:@selector(mixerHearAll:)];hear.frame=NSMakeRect(390,15,185,30);hear.bezelStyle=NSBezelStyleRounded;hear.tag=-1;[view addSubview:hear];[order addObject:hear];
-        NSButton* done=[NSButton buttonWithTitle:@"Back to pattern" target:self action:@selector(mixerDone:)];done.frame=NSMakeRect(854,15,190,30);done.bezelStyle=NSBezelStyleRounded;done.keyEquivalent=@"\r";done.tag=-1;[view addSubview:done];[order addObject:done];
+        NSButton* done=[NSButton buttonWithTitle:@"Back to pattern" target:self action:@selector(mixerDone:)];done.frame=NSMakeRect(786,15,190,30);done.bezelStyle=NSBezelStyleRounded;done.keyEquivalent=@"\r";done.tag=-1;[view addSubview:done];[order addObject:done];
         mixerWindow.effectControls=order;[mixerWindow center];
     }
-    mixerWindow.activeTrack=selectedTrack;[self syncMixerControls];[mixerWindow makeKeyAndOrderFront:nil];[mixerWindow makeFirstResponder:mixerLevels[selectedTrack]];
+    [self adoptTab:TabMixer from:mixerWindow];
+    mixerWindow.activeTrack=selectedTrack;[self syncMixerControls];[self showTab:TabMixer];[self.window makeKeyAndOrderFront:nil];[self.window makeFirstResponder:mixerLevels[selectedTrack]];
 }

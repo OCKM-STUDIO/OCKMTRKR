@@ -45,7 +45,7 @@
     if([column.identifier isEqual:@"length"])return @(patternLengths[[songOrder[row]intValue]]);
     return [column.identifier isEqual:@"position"]?[NSString stringWithFormat:@"%02ld",row+1]:[self patternTitle:[songOrder[row]intValue]];
 }
--(void)editSongPattern:(id)sender {NSInteger row=songTable.selectedRow;if(row<0)return;[self selectPattern:[songOrder[row]intValue]];[songWindow orderOut:nil];[self.window makeKeyAndOrderFront:nil];[self.window makeFirstResponder:self];}
+-(void)editSongPattern:(id)sender {NSInteger row=songTable.selectedRow;if(row<0)return;[self selectPattern:[songOrder[row]intValue]];[self showTab:TabPattern];[self.window makeKeyAndOrderFront:nil];[self.window makeFirstResponder:self];}
 -(void)appendSong:(id)sender {
     if(songOrder.count>=MaxSong){songStatus.stringValue=@"The song can contain up to 128 entries.";return;}
     NSInteger row=songTable.selectedRow;NSUInteger insertion=row<0?songOrder.count:row+1;[songOrder insertObject:@(songPatternMenu.indexOfSelectedItem) atIndex:insertion];[self sendSong];[self markChanged];[self syncSong];[songTable selectRowIndexes:[NSIndexSet indexSetWithIndex:insertion] byExtendingSelection:NO];[songTable scrollRowToVisible:insertion];
@@ -78,5 +78,5 @@
         songStatus=label(@"",NSMakeRect(20,87,500,28));label(@"↑ ↓: select entry · Tab: controls · Space in list: play / stop\nReturn / double-click: edit pattern · Escape: back to tracker\n⌘⌥← / →: change pattern · ⌘⇧Space: play song",NSMakeRect(20,18,500,64));
         songWindow.effectControls=@[newLengthMenu,songTable,songPatternMenu,add,remove,up,down,edit,play,stop];[songWindow center];
     }
-    [newLengthMenu selectItemAtIndex:newPatternLength-1];[self syncSong];if(songTable.selectedRow<0)[songTable selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];[songWindow makeKeyAndOrderFront:nil];[songWindow makeFirstResponder:songTable];
+    [newLengthMenu selectItemAtIndex:newPatternLength-1];[self syncSong];if(songTable.selectedRow<0)[songTable selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];[self adoptTab:TabSong from:songWindow];[self showTab:TabSong];[self.window makeKeyAndOrderFront:nil];[self.window makeFirstResponder:songTable];
 }

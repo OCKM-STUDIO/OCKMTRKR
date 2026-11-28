@@ -84,6 +84,7 @@ static void text(NSString* s,CGFloat x,CGFloat y,CGFloat size,NSColor* c,bool mo
 @property(weak) id tracker;
 @end
 static bool testMode=false;
+enum TrackerTab { TabProject, TabPattern, TabInstrument, TabMixer, TabJam, TabSong, TrackerTabs };
 @interface TrackerView : NSView <SampleLibraryTarget,NSTextFieldDelegate,TrackMixerTarget,SampleEditTarget,NSTableViewDataSource,NSTableViewDelegate> { @public
     Engine engine; AudioUnit unit; MIDIClientRef midiClient; MIDIPortRef midiPort; MIDIEndpointRef endpoint;
     PatternData cells;
@@ -131,6 +132,9 @@ static bool testMode=false;
     NSArray<NSSlider*>* bassSliders;NSArray<NSTextField*>* bassLabels;NSArray<NSView*>* browserViews;
     std::array<TrackMix,Tracks> trackMix;
     MixerWindow* mixerWindow;
+    // The six areas, as on the handheld: a tab bar (Command-1 to 6) over the area below the
+    // transport. Pattern is the grid and instrument bank; the others fill tabHost.
+    NSSegmentedControl* tabBar;int currentTab;NSView* tabHost;NSArray<NSView*>* patternTabViews;NSSet<NSView*>* patternHidden;NSMutableDictionary<NSNumber*,NSView*>* tabViews;
     NSArray<KeyboardSlider*>* mixerLevels;NSArray<KeyboardSlider*>* mixerPans;
     NSArray<NSButton*>* mixerMutes;NSArray<NSButton*>* mixerSolos;
     NSArray<NSTextField*>* mixerHeaders;NSArray<NSTextField*>* mixerLevelLabels;NSArray<NSTextField*>* mixerPanLabels;
@@ -246,6 +250,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     [self button:@"Keys ?" x:880 y:620 width:95 action:@selector(keyboardHelp:)];
     cursorLabel=[NSTextField labelWithString:@""];cursorLabel.frame=NSMakeRect(24,784,950,45);cursorLabel.maximumNumberOfLines=2;cursorLabel.font=[NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightRegular];cursorLabel.textColor=ink();[self addSubview:cursorLabel];
     statusLabel=[NSTextField labelWithString:@"Ready. Play your keyboard, or click Audition C4."];statusLabel.frame=NSMakeRect(24,750,950,35);statusLabel.textColor=accent();statusLabel.font=[NSFont systemFontOfSize:12];[self addSubview:statusLabel];
+    [self buildTabs];
     if(!testMode){
     AudioComponentDescription desc{kAudioUnitType_Output,kAudioUnitSubType_DefaultOutput,kAudioUnitManufacturer_Apple,0,0};
     AudioComponent component=AudioComponentFindNext(nullptr,&desc);OSStatus err=component?AudioComponentInstanceNew(component,&unit):-1;
@@ -588,12 +593,67 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
 #include "TrackFxPanel.hpp"
 #include "SynthPanel.hpp"
 #include "MixerPanel.hpp"
+// ---- The six areas ----
+-(void)buildTabs {
+    tabViews=[NSMutableDictionary dictionary];currentTab=TabPattern;
+    NSMutableArray* area=[NSMutableArray array];for(NSView* v in self.subviews)if(v.frame.origin.y>=140&&v.frame.origin.y<745)[area addObject:v];patternTabViews=area;
+    tabBar=[NSSegmentedControl segmentedControlWithLabels:@[@"Project ⌘1",@"Pattern ⌘2",@"Instrument ⌘3",@"Mixer ⌘4",@"Jam ⌘5",@"Song ⌘6"] trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(tabClicked:)];
+    tabBar.frame=NSMakeRect(190,20,785,28);tabBar.segmentDistribution=NSSegmentDistributionFillEqually;tabBar.selectedSegment=TabPattern;[tabBar setAccessibilityLabel:@"Area"];[self addSubview:tabBar];
+    tabHost=[[NSView alloc]initWithFrame:NSMakeRect(0,140,std::max(1000.,self.bounds.size.width),605)];tabHost.wantsLayer=YES;tabHost.layer.backgroundColor=color(.045,.06,.075).CGColor;tabHost.hidden=YES;tabHost.autoresizingMask=NSViewWidthSizable;[self addSubview:tabHost];
+}
+// A panel's contents, moved out of its old window into its tab (top left of the area).
+-(void)adoptTab:(int)tab from:(NSWindow*)window {
+    if(tabViews[@(tab)]||!window)return;
+    NSView* v=window.contentView;window.contentView=[NSView new];
+    v.frame=NSMakeRect(0,tabHost.bounds.size.height-v.frame.size.height,v.frame.size.width,v.frame.size.height);v.autoresizingMask=NSViewMinYMargin;
+    [tabHost addSubview:v];tabViews[@(tab)]=v;
+}
+// Project, Instrument and Jam until they're built: what's coming, and where those things are now.
+-(NSView*)placeholderTab:(NSString*)title text:(NSString*)body buttons:(NSArray<NSArray*>*)buttons {
+    NSView* v=[[NSView alloc]initWithFrame:NSMakeRect(0,0,1000,605)];v.autoresizingMask=NSViewMinYMargin;
+    NSTextField* head=[NSTextField labelWithString:title];head.frame=NSMakeRect(24,560,900,24);head.font=[NSFont monospacedSystemFontOfSize:13 weight:NSFontWeightBold];head.textColor=accent();[v addSubview:head];
+    NSTextField* words=[NSTextField wrappingLabelWithString:body];words.frame=NSMakeRect(24,470,900,80);words.textColor=ink();[v addSubview:words];
+    CGFloat x=24;for(NSArray* b in buttons){NSButton* button=[NSButton buttonWithTitle:b[0] target:self action:NSSelectorFromString(b[1])];button.bezelStyle=NSBezelStyleRounded;[button sizeToFit];button.frame=NSMakeRect(x,420,button.frame.size.width+16,32);[v addSubview:button];x+=button.frame.size.width+10;}
+    return v;
+}
+-(NSView*)tabView:(int)tab {
+    NSView* v=tabViews[@(tab)];if(v)return v;
+    if(tab==TabProject)v=[self placeholderTab:@"PROJECT" text:@"The overview of patterns and their tracks comes here next, as on the handheld: each pattern's name and length, each track's name, note columns, motion and effects. Until then, these are where they were:" buttons:@[@[@"Patterns & Song… ⌘6",@"showSong:"],@[@"Track Effects… ⇧⌘T",@"showTrackFx:"],@[@"Name Pattern…",@"namePattern:"],@[@"Name Track…",@"nameTrack:"]]];
+    else if(tab==TabInstrument)v=[self placeholderTab:@"INSTRUMENT" text:@"Each instrument's sound, settings, effects, table and motions come together here next, as on the handheld. Until then, they open in their own windows:" buttons:@[@[@"Synth… ⇧⌘S",@"showSynth:"],@[@"Edit Sample… ⇧⌘E",@"showSampleEditor:"],@[@"Effects… ⌘E",@"showEffects:"],@[@"Table… ⌘T",@"showTable:"],@[@"Sample Library… ⌘B",@"browse:"]]];
+    else if(tab==TabJam)v=[self placeholderTab:@"JAM" text:@"Jam comes to the Mac in a later step: each track plays its own pattern as a clip, launched on the beat or bar, with the live effects. Until then, jam on the handheld." buttons:@[]];
+    if(!v)return nil;
+    v.frame=NSMakeRect(0,tabHost.bounds.size.height-v.frame.size.height,v.frame.size.width,v.frame.size.height);[tabHost addSubview:v];tabViews[@(tab)]=v;return v;
+}
+-(void)showTab:(int)tab {
+    tab=std::clamp(tab,0,TrackerTabs-1);
+    if(currentTab==TabPattern&&tab!=TabPattern){NSMutableSet* hidden=[NSMutableSet set];for(NSView* v in patternTabViews){if(v.hidden)[hidden addObject:v];v.hidden=YES;}patternHidden=hidden;}
+    else if(currentTab!=TabPattern&&tab==TabPattern)for(NSView* v in patternTabViews)v.hidden=[patternHidden containsObject:v];
+    currentTab=tab;tabBar.selectedSegment=tab;tabHost.hidden=tab==TabPattern;
+    if(tab!=TabPattern){NSView* shown=[self tabView:tab];for(NSView* v in tabHost.subviews)v.hidden=v!=shown;}
+    [self setNeedsDisplay:YES];
+}
+// Command-1 to 6, or a click on the bar: the area, with the keyboard in it.
+-(void)chooseTab:(int)tab {
+    if(tab==TabMixer){[self showMixer:nil];return;}
+    if(tab==TabSong){[self showSong:nil];return;}
+    [self showTab:tab];
+    NSView* first=nil;if(tab!=TabPattern)for(NSView* v in [self tabView:tab].subviews)if([v isKindOfClass:NSButton.class]){first=v;break;}
+    [self.window makeFirstResponder:first?:self];
+}
+-(void)tabClicked:(id)sender {[self chooseTab:(int)tabBar.selectedSegment];}
+-(void)showTabFromMenu:(NSMenuItem*)item {[self chooseTab:(int)item.tag];}
+// The controls Tab moves through in the area showing (the pattern's own keys handle Pattern).
+-(NSArray<NSView*>*)tabControls {
+    if(currentTab==TabMixer)return mixerWindow.effectControls;
+    if(currentTab==TabSong)return songWindow.effectControls;
+    NSMutableArray* list=[NSMutableArray array];for(NSView* v in [self tabView:currentTab].subviews)if([v isKindOfClass:NSControl.class]&&[(NSControl*)v isEnabled]&&![v isKindOfClass:NSTextField.class])[list addObject:v];return list;
+}
 -(void)drawRect:(NSRect)dirty {
     [color(.045,.06,.075) setFill];NSRectFill(self.bounds);
-    text(@"OCKM TRKR",24,20,24,ink());text(@"PERSONAL PLAYGROUND   /   16",720,28,11,accent(),true);
-    NSString* transport=engine.playing?[NSString stringWithFormat:@"%@ · P%02d · ROW %02d",engine.songPosition>=0?[NSString stringWithFormat:@"SONG %02d",engine.songPosition.load()+1]:@"PATTERN",engine.playingPattern.load()+1,engine.row.load()+1]:@"STOPPED";text(transport,285,29,11,accent(),true);
+    text(@"OCKM TRKR",24,20,24,ink());
+    NSString* transport=engine.playing?[NSString stringWithFormat:@"%@ · P%02d · ROW %02d",engine.songPosition>=0?[NSString stringWithFormat:@"SONG %02d",engine.songPosition.load()+1]:@"PATTERN",engine.playingPattern.load()+1,engine.row.load()+1]:@"STOPPED";text(transport,26,50,10,accent(),true);
     text(@"LEVEL",590,79,11,ink(),true);text(@"MIDI INPUT",24,119,11,ink(),true);
-    if(bankHidden)return;
+    if(bankHidden||currentTab!=TabPattern)return;
     [NSGraphicsContext saveGraphicsState];NSAffineTransform* shift=[NSAffineTransform transform];[shift translateXBy:self.bounds.size.width-1000 yBy:0];[shift concat];
     text(@"INSTRUMENT BANK / 48 SLOTS",720,157,11,accent(),true);
     text(engine.samples[selectedInstrument].synth?@"Played pitch":@"Root note",720,309,12,ink());
@@ -632,6 +692,33 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
 -(void)drawRect:(NSRect)rect{[self.tracker drawGrid];}
 -(void)mouseDown:(NSEvent*)event{[self.tracker gridClick:[self convertPoint:event.locationInWindow fromView:nil] extending:(event.modifierFlags&NSEventModifierFlagShift)!=0];}
 @end
+// The main window: outside the Pattern area, Tab moves through the area's controls, Escape
+// goes back to the pattern, and the Mixer keeps its keys (M, S, [ ], Space), as its own window did.
+@interface TrackerWindow : NSWindow
+@property(weak) TrackerView* tracker;
+@end
+@implementation TrackerWindow
+-(void)sendEvent:(NSEvent*)event {
+    TrackerView* v=self.tracker;
+    if(event.type==NSEventTypeKeyDown&&v&&v->currentTab!=TabPattern&&!(event.modifierFlags&(NSEventModifierFlagCommand|NSEventModifierFlagOption|NSEventModifierFlagControl))){
+        id focus=self.firstResponder;const BOOL typing=[focus isKindOfClass:NSTextView.class];
+        if(event.keyCode==53&&!typing){[v showTab:TabPattern];[self makeFirstResponder:v];return;}
+        if(event.keyCode==48&&!typing){
+            NSArray<NSView*>* order=[v tabControls];NSInteger count=order.count;
+            if(count){NSInteger at=[order indexOfObjectIdenticalTo:focus];const BOOL back=(event.modifierFlags&NSEventModifierFlagShift)!=0;
+                if(at==NSNotFound)at=back?0:-1;
+                for(NSInteger tries=0;tries<count;tries++){at=(at+(back?-1:1)+count)%count;NSView* next=order[at];if(!next.hidden&&(![next isKindOfClass:NSControl.class]||[(NSControl*)next isEnabled])){[self makeFirstResponder:next];break;}}
+                return;}
+        }
+        if(v->currentTab==TabMixer&&!typing){
+            if([focus isKindOfClass:NSControl.class]){NSInteger tag=[focus tag];if(tag>=0&&tag<Tracks)v->mixerWindow.activeTrack=(int)tag;}
+            NSString* key=event.charactersIgnoringModifiers.lowercaseString;
+            if([@[@"m",@"s",@"[",@"]",@" "]containsObject:key]){if(!event.isARepeat)[v mixerKey:key track:v->mixerWindow.activeTrack];return;}
+        }
+    }
+    [super sendEvent:event];
+}
+@end
 @interface Delegate:NSObject<NSApplicationDelegate,NSWindowDelegate>
 @property(strong)NSWindow* window;@property(strong)TrackerView* view;
 @end
@@ -639,10 +726,14 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
 -(void)applicationDidFinishLaunching:(NSNotification*)n{
     NSString* iconPath=[NSBundle.mainBundle pathForResource:@"TrackerMac" ofType:@"icns"];
     if(iconPath)NSApp.applicationIconImage=[[NSImage alloc]initWithContentsOfFile:iconPath];
-    self.window=[[NSWindow alloc]initWithContentRect:NSMakeRect(0,0,1000,840) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];self.window.title=@"OCKM TRKR";self.window.delegate=self;self.window.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];self.view=[[TrackerView alloc]initWithFrame:NSMakeRect(0,0,1000,840)];self.window.contentView=self.view;self.window.contentMinSize=NSMakeSize(1000,840);[self.window setContentSize:NSMakeSize(1360,880)];[self.window setFrameAutosaveName:@"OCKM TRACKR workspace"];
+    self.window=[[TrackerWindow alloc]initWithContentRect:NSMakeRect(0,0,1000,840) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];self.window.title=@"OCKM TRKR";self.window.delegate=self;self.window.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];self.view=[[TrackerView alloc]initWithFrame:NSMakeRect(0,0,1000,840)];self.window.contentView=self.view;((TrackerWindow*)self.window).tracker=self.view;self.window.contentMinSize=NSMakeSize(1000,840);[self.window setContentSize:NSMakeSize(1360,880)];[self.window setFrameAutosaveName:@"OCKM TRACKR workspace"];
     for(NSString* title in @[@"File",@"Edit",@"View"]){NSMenuItem* top=[NSMenuItem new];top.title=title;NSMenu* menu=[[NSMenu alloc]initWithTitle:title];top.submenu=menu;[NSApp.mainMenu addItem:top];
         if([title isEqual:@"File"]){NSMenuItem* fresh=[menu addItemWithTitle:@"New Project" action:@selector(newProject:) keyEquivalent:@"n"];fresh.target=self.view;NSMenuItem* sample=[menu addItemWithTitle:@"Sample Editor…" action:@selector(showSampleEditor:) keyEquivalent:@"e"];sample.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;sample.target=self.view;NSMenuItem* song=[menu addItemWithTitle:@"Patterns & Song…" action:@selector(showSong:) keyEquivalent:@"p"];song.target=self.view;NSMenuItem* save=[menu addItemWithTitle:@"Save Project…" action:@selector(save:) keyEquivalent:@"s"];save.target=self.view;NSMenuItem* open=[menu addItemWithTitle:@"Open Project…" action:@selector(open:) keyEquivalent:@"o"];open.target=self.view;NSMenuItem* browser=[menu addItemWithTitle:@"Sample Library…" action:@selector(browse:) keyEquivalent:@"b"];browser.target=self.view;NSMenuItem* fx=[menu addItemWithTitle:@"Effects…" action:@selector(showEffects:) keyEquivalent:@"e"];fx.target=self.view;NSMenuItem* table=[menu addItemWithTitle:@"Table…" action:@selector(showTable:) keyEquivalent:@"t"];table.target=self.view;NSMenuItem* trackFx=[menu addItemWithTitle:@"Track Effects…" action:@selector(showTrackFx:) keyEquivalent:@"t"];trackFx.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;trackFx.target=self.view;NSMenuItem* synth=[menu addItemWithTitle:@"Synth…" action:@selector(showSynth:) keyEquivalent:@"s"];synth.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;synth.target=self.view;NSMenuItem* length=[menu addItemWithTitle:@"Pattern Length" action:@selector(focusPatternLength:) keyEquivalent:@"l"];length.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;length.target=self.view;NSMenuItem* swing=[menu addItemWithTitle:@"Adjust Swing" action:@selector(focusSwing:) keyEquivalent:@"g"];swing.target=self.view;NSMenuItem* mixer=[menu addItemWithTitle:@"Track Mixer…" action:@selector(showMixer:) keyEquivalent:@"m"];mixer.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;mixer.target=self.view;}
-        else if([title isEqual:@"View"]){NSMenuItem* bank=[menu addItemWithTitle:@"Show / Hide Instrument Bank" action:@selector(toggleBank:) keyEquivalent:@"b"];bank.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;bank.target=self.view;}
+        else if([title isEqual:@"View"]){
+            NSArray* areas=@[@"Project",@"Pattern",@"Instrument",@"Mixer",@"Jam",@"Song"];
+            for(NSUInteger a=0;a<areas.count;a++){NSMenuItem* area=[menu addItemWithTitle:areas[a] action:@selector(showTabFromMenu:) keyEquivalent:[NSString stringWithFormat:@"%lu",(unsigned long)a+1]];area.tag=(NSInteger)a;area.target=self.view;}
+            [menu addItem:NSMenuItem.separatorItem];
+            NSMenuItem* bank=[menu addItemWithTitle:@"Show / Hide Instrument Bank" action:@selector(toggleBank:) keyEquivalent:@"b"];bank.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;bank.target=self.view;}
         else{NSMenuItem* undo=[menu addItemWithTitle:@"Undo Pattern Edit" action:@selector(undoPattern:) keyEquivalent:@"z"];undo.target=self.view;NSMenuItem* redo=[menu addItemWithTitle:@"Redo Pattern Edit" action:@selector(redoPattern:) keyEquivalent:@"z"];redo.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;redo.target=self.view;
             NSMenuItem* fill=[menu addItemWithTitle:@"Fill From/To…" action:@selector(showFill:) keyEquivalent:@"f"];fill.target=self.view;
             NSMenuItem* copyTo=[menu addItemWithTitle:@"Copy Track or Pattern…" action:@selector(showCopy:) keyEquivalent:@"c"];copyTo.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;copyTo.target=self.view;

@@ -81,4 +81,21 @@ int main(){@autoreleasepool {
     [v mixerHearAll:nil];for(auto m:v->trackMix)assert(!m.mute&&!m.solo);for(int r=0;r<Rows;r++)for(int t=0;t<Tracks;t++)assert(v->cells[r][t][0].note==patternBeforeMix[r][t][0].note);
     assert(normalizeProject([v project]));[v shutdown];
     puts("PASS: field navigation, track pages, selection anchors, note spacing, decimal entry, clipped block paste, undo/redo, note-only paste, transpose, field deletion, duplication, fill ramps, one-step undo/redo, preserved notes, edge bounds, input validation, automation persistence");
+    // The six areas: Mixer and Song open in their tabs; Pattern's controls hide while another
+    // shows and come back as they were (the instrument bank stays hidden if it was).
+    {TrackerView* t=[[TrackerView alloc]initWithFrame:NSMakeRect(0,0,1000,840)];
+     assert(t->currentTab==TabPattern&&t->tabHost.hidden&&!t->gridScroll.hidden);
+     [t toggleBank:nil];NSMutableArray* bank=[NSMutableArray array];for(NSView* c in t->patternTabViews)if(c.hidden)[bank addObject:c];assert(bank.count>0);
+     [t showMixer:nil];assert(t->currentTab==TabMixer&&!t->tabHost.hidden&&t->gridScroll.hidden&&[t->mixerLevels[0] isDescendantOf:t->tabHost]&&!t->mixerLevels[0].hidden);
+     for(NSView* c in t->patternTabViews)assert(c.hidden);
+     [t showSong:nil];assert(t->currentTab==TabSong&&[t->songTable isDescendantOf:t->tabHost]&&!t->mixerLevels[0].window.isVisible);
+     for(NSView* c in t->tabHost.subviews)assert(c.hidden==![t->songTable isDescendantOf:c]);
+     for(int a=0;a<TrackerTabs;a++){[t chooseTab:a];assert(t->currentTab==a&&t->tabBar.selectedSegment==a);}
+     [t showTab:TabPattern];assert(!t->gridScroll.hidden);for(NSView* c in t->patternTabViews)assert(c.hidden==[bank containsObject:c]);
+     [t showTab:TabJam];[t toggleBank:nil];assert(t->currentTab==TabPattern);for(NSView* c in t->patternTabViews)if([bank containsObject:c])assert(!c.hidden);
+     [t mixerKey:@"m" track:2];assert(t->trackMix[2].mute);
+     // A look at each area, when asked for (OCKM_SNAPSHOTS=folder).
+     if(const char* dir=getenv("OCKM_SNAPSHOTS"))for(int a=0;a<TrackerTabs;a++){[t chooseTab:a];[t layoutSubtreeIfNeeded];NSBitmapImageRep* rep=[t bitmapImageRepForCachingDisplayInRect:t.bounds];[t cacheDisplayInRect:t.bounds toBitmapImageRep:rep];
+         [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:[NSString stringWithFormat:@"%s/area%d.png",dir,a] atomically:YES];}
+     printf("PASS: the six areas: tabs, Mixer and Song inside, Pattern's controls kept as they were\n");}
 }return 0;}
