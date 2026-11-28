@@ -2,7 +2,10 @@
 // an engine with no budget still plays 64 voices of anything.
 #include "engine/Engine.hpp"
 #include <cassert>
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
+#include <vector>
 using namespace tracker;
 
 static void render(Engine& e, int frames = 256) {
@@ -114,6 +117,41 @@ int main() {
         assert(used <= device.total + 1e-3);
         assert(used > device.total - 3.5f);   // full, to within one voice
         printf("PASS: mixed synth and sample voices share the budget (%d voices, %.1f%% of a core)\n", sounding, used);
+    }
+    // A voice given up for room fades out over a few milliseconds instead of stopping dead.
+    {
+        Engine e; e.samples[0] = tone();
+        e.budget.total = 15; e.budget.sample = 10;
+        hold(e, 60, 0); render(e, 4800);   // past its attack, at full level
+        hold(e, 61, 0);                    // takes 60's room
+        std::vector<float> b(1024 * 2);
+        e.render(b.data(), 1024);
+        float step = 0;
+        for (size_t i = 2; i < b.size(); i += 2) step = std::max(step, std::abs(b[i] - b[i - 2]));
+        render(e);
+        assert(e.voicesSounding == 1);
+        printf("PASS: a freed voice fades out (largest step %.4f)\n", step);
+        assert(step < .005f);   // cut dead, it would step by its level, about .036
+    }
+
+    // Late buffers lower the budget and free notes at once; on-time buffers bring it back.
+    {
+        Engine e; e.samples[0] = tone();
+        e.budget.total = 100; e.budget.sample = 10;
+        for (int n = 0; n < 10; n++) hold(e, 40 + n, 0);
+        render(e);
+        assert(e.voicesSounding == 10);
+        e.reportLoad(.95f); e.reportLoad(.95f);
+        render(e);
+        assert(e.voicesSounding == 8 && std::abs(e.budgetShare - .8f) < 1e-4);
+        e.reportLoad(.8f);   // in between: no change
+        assert(std::abs(e.budgetShare - .8f) < 1e-4);
+        for (int i = 0; i < 20; i++) e.reportLoad(.99f);
+        assert(std::abs(e.budgetShare - .5f) < 1e-4);   // never below half
+        for (int i = 0; i < 300; i++) e.reportLoad(.4f);
+        assert(e.budgetShare > .99f);
+        Engine mac; mac.reportLoad(2); assert(mac.budgetShare == 1);   // no budget: nothing to lower
+        printf("PASS: late buffers lower the budget, down to half, and it recovers\n");
     }
     return 0;
 }

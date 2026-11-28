@@ -71,7 +71,9 @@ class Engine {
         // release it plays on until the instrument's own tail has been quiet a moment.
         bool bass=false,bassOff=false; int bassNote=-1,quiet=0; float velocity01=0;
         // FM Kit or keys: a note on its own envelope (the voice's only fades it out when cut).
-        bool hit=false; };
+        bool hit=false;
+        // Given up for room: it fades out over StealFade frames, no longer counted in the budget.
+        bool stolen=false; float stealGain=1; };
     std::array<Voice,Voices> voices{};
     std::unique_ptr<BraidsVoice[]> synthVoices{new BraidsVoice[Voices]};
     std::unique_ptr<PlaitsVoice[]> plaitsVoices{new PlaitsVoice[Voices]};
@@ -191,18 +193,23 @@ class Engine {
         return extra+(p.engine==PlaitsEngine?budget.plaits[std::clamp(p.model,0,PlaitsModels-1)]:budget.braids[std::clamp(p.model,0,SynthModels-1)]);
     }
     // Free voices until `cost` fits in the budget: fading voices first, then the oldest note,
-    // and a chord's notes only when nothing else is left, so a held chord stays whole.
+    // and a chord's notes only when nothing else is left, so a held chord stays whole. A freed
+    // voice fades out over 4 ms rather than stopping dead, which would click.
     void makeRoom(float cost) {
-        float used=fxCost;for(const auto& v:voices)if(v.active)used+=v.cost;
-        while(used+cost>budget.total){
+        const float limit=budgetLimit();
+        float used=fxCost;for(const auto& v:voices)if(v.active&&!v.stolen)used+=v.cost;
+        while(used+cost>limit+1e-3f){   // a little slack: a lowered budget is a float
             Voice* victim=nullptr;
-            for(auto& v:voices)if(v.active&&v.releasing&&(!victim||v.age<victim->age))victim=&v;
-            if(!victim)for(auto& v:voices)if(v.active&&!v.chordNote&&(!victim||v.age<victim->age))victim=&v;
-            if(!victim)for(auto& v:voices)if(v.active&&(!victim||v.age<victim->age))victim=&v;
+            for(auto& v:voices)if(v.active&&!v.stolen&&v.releasing&&(!victim||v.age<victim->age))victim=&v;
+            if(!victim)for(auto& v:voices)if(v.active&&!v.stolen&&!v.chordNote&&(!victim||v.age<victim->age))victim=&v;
+            if(!victim)for(auto& v:voices)if(v.active&&!v.stolen&&(!victim||v.age<victim->age))victim=&v;
             if(!victim)return;
-            victim->active=false;used-=victim->cost;
+            victim->stolen=true;used-=victim->cost;
         }
     }
+    static constexpr int StealFade=192;   // 4 ms
+    // The budget as it stands: lowered while real buffers run late (see reportLoad).
+    float budgetLimit() const { return budget.total*squeeze; }
     // An effect on a note that's already sounding: from a step with no note, or its table.
     static void effectOnVoice(Voice& v,int effect,int value){
         if(effect==Pan){v.targetLeft=std::min(1.f,(100-value)/50.f);v.targetRight=std::min(1.f,value/50.f);}
@@ -345,6 +352,7 @@ public:
     std::array<Sample,Instruments> samples;
     // Set before audio starts. The default is no budget (64 voices of anything).
     VoiceBudget budget;
+    float squeeze=1;   // audio thread only: see reportLoad
     // Updated once per render: voices sounding, and their cost as a share of the budget (0 when unlimited).
     std::atomic<int> voicesSounding{0};
     // The jam as last stepped, for the screen: each track's clip (-1 stopped), what's waiting
@@ -352,7 +360,20 @@ public:
     std::array<std::atomic<int>,Tracks> jamClip{},jamCued{},jamPosition{};
     std::atomic<long> jamClock{0};std::atomic<bool> jamActive{false};
     // Notes sounding (not fading) on a track: for tests. Read it with the audio stopped.
-    int notesOn(int track) const { int n=0; for(const auto& v:voices) if(v.active&&!v.releasing&&v.track==track) n++; return n; }
+    int notesOn(int track) const { int n=0; for(const auto& v:voices) if(v.active&&!v.releasing&&!v.stolen&&v.track==track) n++; return n; }
+    // The safety net under the cost table, called from the audio thread after each buffer with
+    // the share of the buffer's time that rendering took. A late buffer (over 85%) lowers the
+    // budget by a tenth, down to half, and frees notes to fit at once; on-time buffers (under
+    // 70%) let it back up, a tenth every 50 buffers or so. The costs are measured, so this should
+    // only act when something unexpected takes the time: an effect the table doesn't know, or the
+    // system busy elsewhere. The meter shows the load against the lowered budget.
+    void reportLoad(float load) {
+        if(!budget.limited())return;
+        if(load>.85f){squeeze=std::max(.5f,squeeze-.1f);makeRoom(0);}
+        else if(load<.7f)squeeze=std::min(1.f,squeeze+.002f);
+        budgetShare.store(squeeze,std::memory_order_relaxed);
+    }
+    std::atomic<float> budgetShare{1};   // the share of the budget in use after late buffers (1: all of it)
     std::atomic<float> voiceLoad{0};
     std::atomic<bool> playing{false};
     std::atomic<int> row{0},lastNote{-1},bpm{120},playingPattern{0},songPosition{-1},cuedPattern{-1};
@@ -441,6 +462,7 @@ public:
                     float g=v.gain*v.env*std::min(1.,(n-v.pos)/64.);
                     vl=(pcm[a*2]*(1-f)+pcm[b*2]*f)*g*v.left;vr=(pcm[a*2+1]*(1-f)+pcm[b*2+1]*f)*g*v.right;
                 }
+                if(v.stolen){const float g=v.stealGain;vl*=g;vr*=g;v.stealGain-=1.f/StealFade;if(v.stealGain<=0)v.active=false;}
                 const auto& fx=effects[v.instrument];
                 v.filter.process(vl,vr,v.filterOverride>=0?v.filterOverride:fx.filter,v.filterOverride>=0?v.cutoffOverride:coefficients[v.instrument]);
                 if(v.table){vl*=v.tableGain;vr*=v.tableGain;}
@@ -475,8 +497,8 @@ public:
             p=std::max({p,std::abs(out[2*i]),std::abs(out[2*i+1])});
         }
         peak=p;for(int t=0;t<Tracks;t++)trackPeaks[t].store(meterPeaks[t],std::memory_order_relaxed);
-        int sounding=0;float used=fxCost;for(const auto& v:voices)if(v.active){sounding++;used+=v.cost;}
-        voicesSounding.store(sounding,std::memory_order_relaxed);voiceLoad.store(budget.limited()?used/budget.total:0.f,std::memory_order_relaxed);
+        int sounding=0;float used=fxCost;for(const auto& v:voices)if(v.active&&!v.stolen){sounding++;used+=v.cost;}
+        voicesSounding.store(sounding,std::memory_order_relaxed);voiceLoad.store(budget.limited()?used/budgetLimit():0.f,std::memory_order_relaxed);
     }
 };
 // An instrument's table, into the engine.

@@ -165,6 +165,7 @@ void audioCallback(void* user, Uint8* stream, int bytes) {
     double spent = double(SDL_GetPerformanceCounter() - start) / double(SDL_GetPerformanceFrequency());
     float load = float(spent / (frames / Rate)), seen = a->worst.load();
     while (load > seen && !a->worst.compare_exchange_weak(seen, load)) {}
+    a->engine->reportLoad(load);   // a late buffer lowers the voice budget for a while
 }
 
 struct Hint { const char* key; const char* text; };
@@ -3998,7 +3999,7 @@ int main(int argc, char** argv) {
         if (frames == 0) mark("first frame");
         if (SDL_TICKS_PASSED(SDL_GetTicks(), lastLog + 5000)) {
             lastLog = SDL_GetTicks();
-            printf("Voices %d, budget %.0f%%, worst audio buffer %.0f%%\n", app.engine->voicesSounding.load(), 100 * app.engine->voiceLoad.load(), 100 * audio.worst.exchange(0));
+            printf("Voices %d, budget %.0f%% (of %.0f%% after late buffers), worst audio buffer %.0f%%\n", app.engine->voicesSounding.load(), 100 * app.engine->voiceLoad.load(), 100 * app.engine->budgetShare.load(), 100 * audio.worst.exchange(0));
         }
     }
     printf("Quitting.\n");
