@@ -96,6 +96,8 @@ static constexpr CGFloat MotionGridLeft=48,MotionLaneWidth=165,MotionRowHeight=1
 @property(weak) id tracker;
 @end
 static bool testMode=false;
+// The MIDI row left the top bar for Settings (⌘,): the areas below start this much higher.
+static constexpr CGFloat HeaderLift=40;
 enum TrackerTab { TabProject, TabPattern, TabInstrument, TabMixer, TabJam, TabSong, TrackerTabs };
 // The Instrument area's sections: the sound (synth page), effects, table and motion.
 enum InstrumentSection { SectionSound, SectionEffects, SectionTable, SectionMotion, InstrumentSections };
@@ -117,6 +119,7 @@ enum InstrumentSection { SectionSound, SectionEffects, SectionTable, SectionMoti
     NSString* numberEntry; NSTimeInterval numberTime;
     NSPopUpButton* spacingMenu; NSTextField* cursorLabel;
     NSArray* blockClipboard; int clipboardColumn;
+    EffectsWindow* settingsWindow;
     NSMutableArray<NSString*>* names; NSMutableArray<NSString*>* paths; NSMutableArray<NSNumber*>* demoIDs;
     PatternSlider* swingControl;NSTextField* swingLabel;
     NSPopUpButton* midiMenu; NSSlider* volume; NSStepper* tempo; NSTextField* bpmLabel;
@@ -236,11 +239,9 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     bpmLabel=[NSTextField labelWithString:@"120 BPM"];bpmLabel.frame=NSMakeRect(445,77,80,22);[self addSubview:bpmLabel];
     tempo=[[NSStepper alloc]initWithFrame:NSMakeRect(526,71,20,28)];tempo.minValue=40;tempo.maxValue=240;tempo.integerValue=120;tempo.target=self;tempo.action=@selector(tempo:);[self addSubview:tempo];
     volume=[[NSSlider alloc]initWithFrame:NSMakeRect(650,74,85,24)];volume.minValue=0;volume.maxValue=100;volume.doubleValue=70;volume.target=self;volume.action=@selector(volume:);[self addSubview:volume];
-    [self button:@"New" x:745 y:70 width:60 action:@selector(newProject:)];[self button:@"Save…" x:810 y:70 width:80 action:@selector(save:)];[self button:@"Open…" x:895 y:70 width:80 action:@selector(open:)];
-    midiMenu=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(112,111,410,28) pullsDown:NO];midiMenu.target=self;midiMenu.action=@selector(selectMidi:);[self addSubview:midiMenu];
-    [self button:@"Refresh MIDI" x:540 y:110 width:120 action:@selector(refreshClicked:)];
-    swingLabel=[NSTextField labelWithString:@"Swing 50% · ⌘G"];swingLabel.frame=NSMakeRect(700,116,125,22);[self addSubview:swingLabel];
-    swingControl=[[PatternSlider alloc]initWithFrame:NSMakeRect(830,111,145,28)];swingControl.minValue=50;swingControl.maxValue=75;swingControl.integerValue=50;swingControl.continuous=YES;swingControl.target=self;swingControl.action=@selector(swingChanged:);swingControl.patternView=self;[swingControl setAccessibilityLabel:@"Swing percent (50 is straight)"];[self addSubview:swingControl];
+    [self buildSettingsWindow];
+    swingLabel=[NSTextField labelWithString:@"Swing 50% · ⌘G"];swingLabel.frame=NSMakeRect(750,77,110,22);[self addSubview:swingLabel];
+    swingControl=[[PatternSlider alloc]initWithFrame:NSMakeRect(860,72,115,28)];swingControl.minValue=50;swingControl.maxValue=75;swingControl.integerValue=50;swingControl.continuous=YES;swingControl.target=self;swingControl.action=@selector(swingChanged:);swingControl.patternView=self;[swingControl setAccessibilityLabel:@"Swing percent (50 is straight)"];[self addSubview:swingControl];
     patternMenu=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(24,144,145,28) pullsDown:NO];patternMenu.target=self;patternMenu.action=@selector(choosePattern:);[self addSubview:patternMenu];
     [self button:@"+ Pattern" x:174 y:143 width:95 action:@selector(newPattern:)];
     [self button:@"Copy… ⇧⌘C" x:274 y:143 width:95 action:@selector(showCopy:)];
@@ -271,6 +272,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     [self button:@"Keys ?" x:880 y:620 width:95 action:@selector(keyboardHelp:)];
     cursorLabel=[NSTextField labelWithString:@""];cursorLabel.frame=NSMakeRect(24,784,950,45);cursorLabel.maximumNumberOfLines=2;cursorLabel.font=[NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightRegular];cursorLabel.textColor=ink();[self addSubview:cursorLabel];
     statusLabel=[NSTextField labelWithString:@"Ready. Play your keyboard, or click Audition C4."];statusLabel.frame=NSMakeRect(24,750,950,35);statusLabel.textColor=accent();statusLabel.font=[NSFont systemFontOfSize:12];[self addSubview:statusLabel];
+    for(NSView* v in self.subviews)if(v.frame.origin.y>=140&&v.frame.origin.y<745)[v setFrameOrigin:NSMakePoint(v.frame.origin.x,v.frame.origin.y-HeaderLift)];
     [self buildTabs];
     if(!testMode){
     AudioComponentDescription desc{kAudioUnitType_Output,kAudioUnitSubType_DefaultOutput,kAudioUnitManufacturer_Apple,0,0};
@@ -312,6 +314,16 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     [midiMenu selectItemAtIndex:pick];[self selectMidi:nil];
 }
 -(void)refreshClicked:(id)sender{[self refreshMidi];}
+// Settings (⌘,): what you set once, out of the top bar. For now, the MIDI input.
+-(void)buildSettingsWindow {
+    settingsWindow=[[EffectsWindow alloc]initWithContentRect:NSMakeRect(0,0,480,110) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:YES];
+    settingsWindow.title=@"Settings";settingsWindow.releasedWhenClosed=NO;settingsWindow.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];NSView* content=settingsWindow.contentView;
+    NSTextField* label=[NSTextField labelWithString:@"MIDI input"];label.frame=NSMakeRect(20,64,100,22);[content addSubview:label];
+    midiMenu=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(120,60,340,28) pullsDown:NO];midiMenu.target=self;midiMenu.action=@selector(selectMidi:);[midiMenu setAccessibilityLabel:@"MIDI input"];[content addSubview:midiMenu];
+    NSButton* refresh=[NSButton buttonWithTitle:@"Refresh MIDI" target:self action:@selector(refreshClicked:)];refresh.bezelStyle=NSBezelStyleRounded;refresh.frame=NSMakeRect(334,18,126,32);[content addSubview:refresh];
+    settingsWindow.effectControls=@[midiMenu,refresh];settingsWindow.trackerWindow=self.window;
+}
+-(void)showSettings:(id)sender {settingsWindow.trackerWindow=self.window;if(!settingsWindow.isVisible)[settingsWindow center];[settingsWindow makeKeyAndOrderFront:nil];[settingsWindow makeFirstResponder:midiMenu];}
 -(void)selectMidi:(id)sender {
     MIDIEndpointRef desired=[midiMenu.selectedItem.representedObject unsignedIntValue];
     if(sender){midiDisabled=!desired;preferredMidiID=0;if(desired)MIDIObjectGetIntegerProperty(desired,kMIDIPropertyUniqueID,&preferredMidiID);[NSUserDefaults.standardUserDefaults setInteger:preferredMidiID forKey:@"preferredMidiID"];[NSUserDefaults.standardUserDefaults setBool:midiDisabled forKey:@"midiDisabled"];}
@@ -622,10 +634,10 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
 // ---- The six areas ----
 -(void)buildTabs {
     tabViews=[NSMutableDictionary dictionary];currentTab=TabPattern;jamQuantise=2;liveTracks=0xFFFF;motionSlot=-1;
-    NSMutableArray* area=[NSMutableArray array];for(NSView* v in self.subviews)if(v.frame.origin.y>=140&&v.frame.origin.y<745)[area addObject:v];patternTabViews=area;
+    NSMutableArray* area=[NSMutableArray array];for(NSView* v in self.subviews)if(v.frame.origin.y>=140-HeaderLift&&v.frame.origin.y<745)[area addObject:v];patternTabViews=area;
     tabBar=[NSSegmentedControl segmentedControlWithLabels:@[@"Project ⌘1",@"Pattern ⌘2",@"Instrument ⌘3",@"Mixer ⌘4",@"Jam ⌘5",@"Song ⌘6"] trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(tabClicked:)];
     tabBar.frame=NSMakeRect(190,20,785,28);tabBar.segmentDistribution=NSSegmentDistributionFillEqually;tabBar.selectedSegment=TabPattern;[tabBar setAccessibilityLabel:@"Area"];[self addSubview:tabBar];
-    tabHost=[[NSView alloc]initWithFrame:NSMakeRect(0,140,std::max(1000.,self.bounds.size.width),605)];tabHost.wantsLayer=YES;tabHost.layer.backgroundColor=color(.045,.06,.075).CGColor;tabHost.hidden=YES;tabHost.autoresizingMask=NSViewWidthSizable;[self addSubview:tabHost];
+    tabHost=[[NSView alloc]initWithFrame:NSMakeRect(0,140-HeaderLift,std::max(1000.,self.bounds.size.width),605+HeaderLift)];tabHost.wantsLayer=YES;tabHost.layer.backgroundColor=color(.045,.06,.075).CGColor;tabHost.hidden=YES;tabHost.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;[self addSubview:tabHost];
 }
 // A panel's contents, moved out of its old window into its tab (top left of the area).
 -(void)adoptTab:(int)tab from:(NSWindow*)window {
@@ -732,7 +744,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     if(currentTab==TabJam&&tab!=TabJam&&liveHeld)[self setLive:0];   // live effects let go with the area
     if(currentTab==TabPattern&&tab!=TabPattern){NSMutableSet* hidden=[NSMutableSet set];for(NSView* v in patternTabViews){if(v.hidden)[hidden addObject:v];v.hidden=YES;}patternHidden=hidden;}
     else if(currentTab!=TabPattern&&tab==TabPattern)for(NSView* v in patternTabViews)v.hidden=[patternHidden containsObject:v];
-    currentTab=tab;tabBar.selectedSegment=tab;tabHost.hidden=tab==TabPattern;
+    currentTab=tab;tabBar.selectedSegment=tab;tabHost.hidden=tab==TabPattern;cursorLabel.hidden=tab!=TabPattern;
     if(tab!=TabPattern){NSView* shown=[self tabView:tab];for(NSView* v in tabHost.subviews)v.hidden=v!=shown;}
     if(tab==TabProject)[self syncProjectTab];
     if(tab==TabJam)[self refreshJam];
@@ -761,9 +773,9 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     [color(.045,.06,.075) setFill];NSRectFill(self.bounds);
     text(@"OCKM TRKR",24,20,24,ink());
     NSString* transport=engine.playing?[NSString stringWithFormat:@"%@ · P%02d · ROW %02d",engine.songPosition>=0?[NSString stringWithFormat:@"SONG %02d",engine.songPosition.load()+1]:@"PATTERN",engine.playingPattern.load()+1,engine.row.load()+1]:@"STOPPED";text(transport,26,50,10,accent(),true);
-    text(@"LEVEL",590,79,11,ink(),true);text(@"MIDI INPUT",24,119,11,ink(),true);
+    text(@"LEVEL",590,79,11,ink(),true);
     if(bankHidden||currentTab!=TabPattern)return;
-    [NSGraphicsContext saveGraphicsState];NSAffineTransform* shift=[NSAffineTransform transform];[shift translateXBy:self.bounds.size.width-1000 yBy:0];[shift concat];
+    [NSGraphicsContext saveGraphicsState];NSAffineTransform* shift=[NSAffineTransform transform];[shift translateXBy:self.bounds.size.width-1000 yBy:-HeaderLift];[shift concat];
     text(@"INSTRUMENT BANK / 48 SLOTS",720,157,11,accent(),true);
     text(engine.samples[selectedInstrument].synth?@"Played pitch":@"Root note",720,309,12,ink());
     int uses=[self usesOfInstrument:selectedInstrument];text([NSString stringWithFormat:@"USED IN %d STEPS",uses],720,534,10,color(.45,.53,.61),true);
@@ -786,7 +798,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     text(@"Shift-arrows: select · ⌥ arrows: edit",720,705,11,ink());
     [color(.14,.2,.22)setFill];NSRectFill(NSMakeRect(720,730,255,6));[accent()setFill];NSRectFill(NSMakeRect(720,730,255*engine.peak.load(),6));[NSGraphicsContext restoreGraphicsState];
 }
--(void)shutdown{if(fillWindow.sheetParent)[fillWindow.sheetParent endSheet:fillWindow];if(copyWindow.sheetParent)[copyWindow.sheetParent endSheet:copyWindow];[copyWindow close];[fillWindow close];[effectsWindow close];[synthWindow close];[mixerWindow close];[songWindow close];[sampleEditor close];[libraryBrowser stopPreview:nil];[libraryBrowser close];[timer invalidate];if(midiPort)MIDIPortDispose(midiPort);if(midiClient)MIDIClientDispose(midiClient);if(unit){AudioOutputUnitStop(unit);AudioUnitUninitialize(unit);AudioComponentInstanceDispose(unit);unit=nullptr;}}
+-(void)shutdown{if(fillWindow.sheetParent)[fillWindow.sheetParent endSheet:fillWindow];if(copyWindow.sheetParent)[copyWindow.sheetParent endSheet:copyWindow];[copyWindow close];[fillWindow close];[effectsWindow close];[settingsWindow close];[synthWindow close];[mixerWindow close];[songWindow close];[sampleEditor close];[libraryBrowser stopPreview:nil];[libraryBrowser close];[timer invalidate];if(midiPort)MIDIPortDispose(midiPort);if(midiClient)MIDIClientDispose(midiClient);if(unit){AudioOutputUnitStop(unit);AudioUnitUninitialize(unit);AudioComponentInstanceDispose(unit);unit=nullptr;}}
 @end
 @implementation SongTable
 -(void)keyDown:(NSEvent*)event {
@@ -879,6 +891,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
             [menu addItem:NSMenuItem.separatorItem];
             for(NSArray* spec in @[@[@"Cut",@"cut:",@"x"],@[@"Copy",@"copy:",@"c"],@[@"Paste",@"paste:",@"v"],@[@"Select Track",@"selectAll:",@"a"],@[@"Duplicate Below",@"duplicate:",@"d"]]){[menu addItemWithTitle:spec[0] action:NSSelectorFromString(spec[1]) keyEquivalent:spec[2]];}
         }}
+    NSMenu* appMenu=NSApp.mainMenu.itemArray.firstObject.submenu;NSMenuItem* settings=[[NSMenuItem alloc]initWithTitle:@"Settings…" action:@selector(showSettings:) keyEquivalent:@","];settings.target=self.view;[appMenu insertItem:settings atIndex:0];[appMenu insertItem:NSMenuItem.separatorItem atIndex:1];
     [self.view restoreSession];[self.window center];[self.window makeKeyAndOrderFront:nil];[self.window makeFirstResponder:self.view];[NSApp activateIgnoringOtherApps:YES];
 }
 -(void)windowDidResignKey:(NSNotification*)n{[self.view setLive:0];for(auto key:self.view->heldKeys)self.view->engine.push({Command::Off,0,key.second});self.view->heldKeys.clear();}
