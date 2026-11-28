@@ -17,8 +17,8 @@
 }
 -(void)setFrameSize:(NSSize)size {
     NSSize old=self.frame.size;[super setFrameSize:size];CGFloat dx=size.width-old.width,dy=size.height-old.height;
-    for(NSView* child in self.subviews){if(child==gridScroll)continue;NSRect f=child.frame;if(child==statusLabel||child==cursorLabel){f.origin.y+=dy;f.size.width+=dx;}else if(f.origin.x>=old.width-300&&f.origin.y>=175-HeaderLift)f.origin.x+=dx;child.frame=f;}
-    gridScroll.frame=NSMakeRect(24,180-HeaderLift,size.width-(bankHidden?48:328),size.height-280+HeaderLift);[self layoutGrid];
+    for(NSView* child in self.subviews){if(child==gridScroll)continue;NSRect f=child.frame;if(child==statusLabel||child==cursorLabel){f.origin.y+=dy;f.size.width+=dx;}child.frame=f;}
+    gridScroll.frame=NSMakeRect(24,180-HeaderLift,size.width-48,size.height-280+HeaderLift);[self layoutGrid];
 }
 -(void)gridClick:(NSPoint)p extending:(BOOL)extend {
     [self.window makeFirstResponder:self];if(p.x<48||p.x>=48+[self totalColumns]*156||p.y>=40+[self patternLength]*17)return;
@@ -47,8 +47,3 @@
     }
 }
 
--(void)toggleBank:(id)sender {
-    if(currentTab!=TabPattern)[self showTab:TabPattern];
-    bankHidden=!bankHidden;for(NSView* child in self.subviews)if(child!=gridScroll&&child.frame.origin.x>=self.bounds.size.width-300&&child.frame.origin.y>=175-HeaderLift)child.hidden=bankHidden;
-    gridScroll.frame=NSMakeRect(24,180-HeaderLift,self.bounds.size.width-(bankHidden?48:328),self.bounds.size.height-280+HeaderLift);[self layoutGrid];[self syncInspector];[self setNeedsDisplay:YES];[self.window makeFirstResponder:self];
-}

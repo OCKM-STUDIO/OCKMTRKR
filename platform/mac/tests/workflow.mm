@@ -34,8 +34,7 @@ int main(){@autoreleasepool {
     v->selectedRow=0;v->selectedTrack=0;v->selectedNoteColumn=2;v->selectedField=0;v->anchorRow=31;v->anchorColumn=[v column]+4;
     [v->patternUndo removeAllActions];[v->patternUndo beginUndoGrouping];[v deleteSelection:nil];[v->patternUndo endUndoGrouping];drain();[v removeColumn:nil];assert(v->columnCounts[0]==3); // other pattern still uses it
     [v->patternUndo undo];drain();assert(v->cells[0][0][2].note==70);
-    // Resizing anchors the bank and expands the grid; the bank can be hidden.
-    [v setFrameSize:NSMakeSize(1440,940)];assert(v->instrumentMenu.frame.origin.x==1160&&v->gridScroll.frame.size.width==1112&&v->statusLabel.frame.origin.y==850);
-    [v toggleBank:nil];assert(v->instrumentMenu.hidden&&v->gridScroll.frame.size.width==1392);[v toggleBank:nil];assert(!v->instrumentMenu.hidden&&v->gridScroll.frame.size.width==1112);
+    // Resizing widens the grid to the window (no side panel, as on the handheld).
+    [v setFrameSize:NSMakeSize(1440,940)];assert(v->gridScroll.frame.size.width==1392&&v->statusLabel.frame.origin.y==850);
     [v shutdown];[restored shutdown];puts("PASS: keyboard chord entry, protected column removal, independent patterns, cross-pattern undo/redo, column clipboard, v8 round-trip/transactional rejection and resizable workspace");
 }return 0;}

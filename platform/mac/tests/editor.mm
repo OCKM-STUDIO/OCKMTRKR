@@ -86,17 +86,17 @@ int main(){@autoreleasepool {
     assert(normalizeProject([v project]));[v shutdown];
     puts("PASS: field navigation, track pages, selection anchors, note spacing, decimal entry, clipped block paste, undo/redo, note-only paste, transpose, field deletion, duplication, fill ramps, one-step undo/redo, preserved notes, edge bounds, input validation, automation persistence");
     // The six areas: Mixer and Song open in their tabs; Pattern's controls hide while another
-    // shows and come back as they were (the instrument bank stays hidden if it was).
+    // shows and come back as they were (one hidden before stays hidden).
     {TrackerView* t=[[TrackerView alloc]initWithFrame:NSMakeRect(0,0,1000,840)];
      assert(t->currentTab==TabPattern&&t->tabHost.hidden&&!t->gridScroll.hidden);
-     [t toggleBank:nil];NSMutableArray* bank=[NSMutableArray array];for(NSView* c in t->patternTabViews)if(c.hidden)[bank addObject:c];assert(bank.count>0);
+     t->patternMenu.hidden=YES;NSArray* bank=@[t->patternMenu];assert([t->patternTabViews containsObject:t->patternMenu]);
      [t showMixer:nil];assert(t->currentTab==TabMixer&&!t->tabHost.hidden&&t->gridScroll.hidden&&[t->mixerLevels[0] isDescendantOf:t->tabHost]&&!t->mixerLevels[0].hidden);
      for(NSView* c in t->patternTabViews)assert(c.hidden);
      [t showSong:nil];assert(t->currentTab==TabSong&&[t->songTable isDescendantOf:t->tabHost]&&!t->mixerLevels[0].window.isVisible);
      for(NSView* c in t->tabHost.subviews)assert(c.hidden==![t->songTable isDescendantOf:c]);
      for(int a=0;a<TrackerTabs;a++){[t chooseTab:a];assert(t->currentTab==a&&t->tabBar.selectedSegment==a);}
      [t showTab:TabPattern];assert(!t->gridScroll.hidden);for(NSView* c in t->patternTabViews)assert(c.hidden==[bank containsObject:c]);
-     [t showTab:TabJam];[t toggleBank:nil];assert(t->currentTab==TabPattern);for(NSView* c in t->patternTabViews)if([bank containsObject:c]&&![t->inspectorSliders containsObject:c]&&![t->inspectorLabels containsObject:c])assert(!c.hidden);   // the inspector shows only the controls its instrument has
+     t->patternMenu.hidden=NO;
      [t mixerKey:@"m" track:2];assert(t->trackMix[2].mute);
      // The Instrument area: Effects, Table and the synth are its sections; the list picks the instrument.
      [t showEffects:nil];assert(t->currentTab==TabInstrument&&t->currentSection==SectionEffects&&[t->effectsInstrument isDescendantOf:t->tabHost]&&!t->effectsWindow.isVisible);

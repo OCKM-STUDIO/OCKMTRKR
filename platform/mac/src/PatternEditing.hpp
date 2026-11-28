@@ -112,7 +112,6 @@
         if([k isEqual:@"k"]&&!shift){[self choosePitch:nil];return;}
         if([k isEqual:@"l"]&&shift){[self focusPatternLength:nil];return;}
         if([k isEqual:@"e"]&&shift){[self showSampleEditor:nil];return;}
-        if([k isEqual:@"b"]&&shift){[self toggleBank:nil];return;}
         if([k isEqual:@"p"]){[self showSong:nil];return;}
         if([k isEqual:@"m"]&&shift)[self showMixer:nil];else if([k isEqual:@"s"]&&shift)[self showSynth:nil];else if([k isEqual:@"s"])[self save:nil];else if([k isEqual:@"o"])[self open:nil];else if([k isEqual:@"b"])[self browse:nil];else if([k isEqual:@"e"])[self showEffects:nil];else if([k isEqual:@"f"])[self showFill:nil];else if([k isEqual:@"g"])[self focusSwing:nil];
         else if([k isEqual:@"z"]){if(shift)[patternUndo redo];else [patternUndo undo];}

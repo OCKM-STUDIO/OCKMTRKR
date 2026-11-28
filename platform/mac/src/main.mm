@@ -116,7 +116,7 @@ enum InstrumentSection { SectionSound, SectionEffects, SectionTable, SectionMoti
     NSMutableArray<NSString*>* patternNames;NSMutableArray<NSString*>* trackNames;   // "" for none (project format 20)
     std::array<Motion,Motions> motionData;std::array<std::string,Motions> motionNameData;NSArray* patternMotionList;   // the project's motions (format 24) and each pattern's track settings
     std::array<TrackFx,Tracks> trackEffects;   // two effect slots a track (project format 21)
-    bool songPlayback,bankHidden;
+    bool songPlayback;
     int selectedTrack,selectedRow,selectedInstrument,trackPage,octave; bool armed;
     int selectedField,entrySpacing,anchorRow,anchorColumn;
     NSString* numberEntry; NSTimeInterval numberTime;
@@ -147,8 +147,7 @@ enum InstrumentSection { SectionSound, SectionEffects, SectionTable, SectionMoti
     NSMutableArray<NSDictionary*>* synthPresets;NSMutableArray<NSDictionary*>* plaitsPresets;NSMutableArray<NSDictionary*>* ringsPresets;NSMutableDictionary<NSNumber*,NSString*>* synthPresetOrigins;NSPopUpButton* synthPresetMenu;NSButton* synthSavePreset;NSPopUpButton* synthEnginePage;
     NSMutableIndexSet* synthFavourites;NSMutableIndexSet* plaitsFavourites;NSMutableIndexSet* ringsFavourites;NSUserDefaults* synthPreferences;int synthCategoryIndex,synthBrowserInstrument,synthBrowserModel,synthPage;
     NSButton* synthFavourite;NSButton* synthAuditionButton;NSTextField* synthTimbreHelp;NSTextField* synthColourHelp;NSTextField* synthModelHelp;
-    NSArray<NSSlider*>* synthSliders;NSArray<NSTextField*>* synthLabels;NSButton* synthCreate;NSTextField* synthPresetLabel;
-    NSTextField* inspectorStepHead;NSTextField* inspectorStep;NSTextField* inspectorEffect;NSTextField* inspectorInstrumentHead;NSTextField* inspectorKind;NSTextField* inspectorEntry;NSButton* inspectorEdit;NSArray<KeyboardSlider*>* inspectorSliders;NSArray<NSTextField*>* inspectorLabels;NSView* sampleSettingsView;NSTextField* sampleInfo;NSArray<NSView*>* sourceViews;NSArray<NSView*>* sampleModeHidden;BOOL soundShort;NSTextField* synthDescription;
+    NSArray<NSSlider*>* synthSliders;NSArray<NSTextField*>* synthLabels;NSButton* synthCreate;NSTextField* synthPresetLabel;NSView* sampleSettingsView;NSTextField* sampleInfo;NSArray<NSView*>* sourceViews;NSArray<NSView*>* sampleModeHidden;BOOL soundShort;NSTextField* synthDescription;
     // BSS and 03: a slider for every control, shown on their pages instead of the model browser.
     NSArray<NSSlider*>* bassSliders;NSArray<NSTextField*>* bassLabels;NSArray<NSView*>* browserViews;
     std::array<TrackMix,Tracks> trackMix;
@@ -251,23 +250,21 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     patternMenu=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(24,144,145,28) pullsDown:NO];patternMenu.target=self;patternMenu.action=@selector(choosePattern:);[self addSubview:patternMenu];
     [self button:@"+ Pattern" x:174 y:143 width:95 action:@selector(newPattern:)];
     [self button:@"Copy… ⇧⌘C" x:274 y:143 width:95 action:@selector(showCopy:)];
-    patternLengthMenu=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(704,144,270,28) pullsDown:NO];for(int i=1;i<=Rows;i++)[patternLengthMenu addItemWithTitle:[NSString stringWithFormat:@"Length: %d %@ · ⇧⌘L",i,i==1?@"row":@"rows"]];patternLengthMenu.target=self;patternLengthMenu.action=@selector(patternLengthChanged:);[patternLengthMenu setAccessibilityLabel:@"Pattern length in rows"];patternLengthMenu.toolTip=@"1–32 rows. Shortening keeps later notes for when you extend the pattern again.";[self addSubview:patternLengthMenu];
-    [self button:@"Song… ⌘P" x:374 y:143 width:105 action:@selector(showSong:)];
-    [self button:@"+ Column" x:484 y:143 width:100 action:@selector(addColumn:)];
-    [self button:@"− Column" x:589 y:143 width:100 action:@selector(removeColumn:)];
+    patternLengthMenu=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(754,144,220,28) pullsDown:NO];for(int i=1;i<=Rows;i++)[patternLengthMenu addItemWithTitle:[NSString stringWithFormat:@"Length: %d %@ · ⇧⌘L",i,i==1?@"row":@"rows"]];patternLengthMenu.target=self;patternLengthMenu.action=@selector(patternLengthChanged:);[patternLengthMenu setAccessibilityLabel:@"Pattern length in rows"];patternLengthMenu.toolTip=@"1–32 rows. Shortening keeps later notes for when you extend the pattern again.";[self addSubview:patternLengthMenu];
+    [self button:@"+ Column" x:374 y:143 width:100 action:@selector(addColumn:)];
+    [self button:@"− Column" x:479 y:143 width:100 action:@selector(removeColumn:)];
     gridScroll=[[NSScrollView alloc]initWithFrame:NSMakeRect(24,180,672,560)];gridScroll.hasHorizontalScroller=YES;gridScroll.hasVerticalScroller=YES;gridScroll.autohidesScrollers=NO;gridScroll.borderType=NSNoBorder;
     grid=[[PatternGrid alloc]initWithFrame:NSMakeRect(0,0,2544,584)];grid.tracker=self;gridScroll.documentView=grid;[self addSubview:gridScroll];
-    instrumentMenu=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(720,180,255,28) pullsDown:NO];instrumentMenu.target=self;instrumentMenu.action=@selector(instrument:);[self addSubview:instrumentMenu];
+    instrumentMenu=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(720,180,255,28) pullsDown:NO];instrumentMenu.target=self;instrumentMenu.action=@selector(instrument:);   // not shown: Instrument's list and the INS column choose
     rootMenu=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(845,302,130,28) pullsDown:NO];for(int n=0;n<128;n++)[rootMenu addItemWithTitle:[NSString stringWithFormat:@"%@ (%d)",noteName(n),n]];[rootMenu selectItemAtIndex:60];rootMenu.target=self;rootMenu.action=@selector(root:);
     oneShot=[NSButton checkboxWithTitle:@"One-shot" target:self action:@selector(oneShot:)];oneShot.frame=NSMakeRect(720,344,100,26);oneShot.toolTip=@"Plays to the end, ignoring key release.";
     sliceKeys=[NSButton checkboxWithTitle:@"Slices on keys" target:self action:@selector(sliceKeys:)];sliceKeys.frame=NSMakeRect(825,344,150,26);sliceKeys.toolTip=@"Notes choose the sample's slices instead of its pitch: C-4 plays slice 1 (#01), C#4 slice 2.";[sliceKeys setAccessibilityLabel:@"Slices on keys"];
-    spacingMenu=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(850,586,125,26) pullsDown:NO];
-    for(int n=0;n<=16;n++)[spacingMenu addItemWithTitle:n==0?@"Stay on the row (chords)":[NSString stringWithFormat:@"Move down %d %@",n,n==1?@"row":@"rows"]];
-    [spacingMenu selectItemAtIndex:entrySpacing];spacingMenu.target=self;spacingMenu.action=@selector(spacing:);
+    spacingMenu=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(584,144,165,28) pullsDown:NO];[spacingMenu setAccessibilityLabel:@"Entry spacing"];spacingMenu.toolTip=@"How far the cursor moves down after each note. 0 stays on the row, for chords.";
+    for(int n=0;n<=16;n++)[spacingMenu addItemWithTitle:n==0?@"Spacing 0 · chords":[NSString stringWithFormat:@"Spacing %d",n]];
+    [spacingMenu selectItemAtIndex:entrySpacing];spacingMenu.target=self;spacingMenu.action=@selector(spacing:);[self addSubview:spacingMenu];
     cursorLabel=[NSTextField labelWithString:@""];cursorLabel.frame=NSMakeRect(24,784,950,45);cursorLabel.maximumNumberOfLines=2;cursorLabel.font=[NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightRegular];cursorLabel.textColor=ink();[self addSubview:cursorLabel];
     statusLabel=[NSTextField labelWithString:@"Ready. Play your keyboard to hear the instrument."];statusLabel.frame=NSMakeRect(24,750,950,35);statusLabel.textColor=accent();statusLabel.font=[NSFont systemFontOfSize:12];[self addSubview:statusLabel];
     for(NSView* v in self.subviews)if(v.frame.origin.y>=140&&v.frame.origin.y<745)[v setFrameOrigin:NSMakePoint(v.frame.origin.x,v.frame.origin.y-HeaderLift)];
-    [self buildInspector];
     [self buildTabs];
     if(!testMode){
     AudioComponentDescription desc{kAudioUnitType_Output,kAudioUnitSubType_DefaultOutput,kAudioUnitManufacturer_Apple,0,0};
@@ -608,7 +605,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     NSString* field=@[@"NOTE",@"INSTRUMENT",@"VELOCITY",@"EFFECT",@"FX VALUE"][selectedField];
     NSString* hint=@[@"A W S E D F… notes · . note off · Return toggles writing · ⌘K pitches this step (K)",@"Type 01–48 · Option-arrows change slot",@"Type 001–127 · Option-arrows adjust loudness",@"P PAN · O OFFSET · C CHANCE · L LOW-PASS · H HIGH-PASS · D DELAY · T TIMBRE · B COLOUR · K PITCH",@"000–100: pan / chance / filter / delay / synth · OFF 000–099% · PIT: semitones 00–24, minus for down"][selectedField];
     cursorLabel.stringValue=[NSString stringWithFormat:@"P%02d%@ / ROW %02d / TRACK %02d.%d / %@%@ · %@\n%@",selectedPattern+1,[[self patternNameList][selectedPattern] length]?[@" " stringByAppendingString:[self patternNameList][selectedPattern]]:@"",selectedRow+1,selectedTrack+1,selectedNoteColumn+1,field,anchorRow>=0?@" · BLOCK SELECTED":@"",armed?@"WRITING NOTES":@"AUDITION ONLY",hint];
-    [self syncEffectsControls];[self syncTableControls];[self syncSynthControls];[self syncMixerControls];[self syncInstrumentList];[self syncProjectTab];if(currentTab==TabInstrument&&motionGrid)[self syncMotionSection];[self syncInspector];[grid setNeedsDisplay:YES];[self setNeedsDisplay:YES];
+    [self syncEffectsControls];[self syncTableControls];[self syncSynthControls];[self syncMixerControls];[self syncInstrumentList];[self syncProjectTab];if(currentTab==TabInstrument&&motionGrid)[self syncMotionSection];[grid setNeedsDisplay:YES];[self setNeedsDisplay:YES];
 }
 -(void)followStepInstrument {int i=cells[selectedRow][selectedTrack][selectedNoteColumn].instrument;if(i>=0)selectedInstrument=i;[self syncControls];}
 -(void)mouseDown:(NSEvent*)event {[self.window makeFirstResponder:self];}
@@ -621,7 +618,6 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
 #include "TablePanel.hpp"
 #include "TrackFxPanel.hpp"
 #include "SynthPanel.hpp"
-#include "Inspector.hpp"
 #include "MixerPanel.hpp"
 #include "ProjectPanel.hpp"
 #include "JamPanel.hpp"
@@ -788,7 +784,6 @@ static BOOL folded(TrackerView* v,int section){return [v->foldedSections contain
     if(currentTab==TabJam&&tab!=TabJam&&liveHeld)[self setLive:0];   // live effects let go with the area
     if(currentTab==TabPattern&&tab!=TabPattern){NSMutableSet* hidden=[NSMutableSet set];for(NSView* v in patternTabViews){if(v.hidden)[hidden addObject:v];v.hidden=YES;}patternHidden=hidden;}
     else if(currentTab!=TabPattern&&tab==TabPattern)for(NSView* v in patternTabViews)v.hidden=[patternHidden containsObject:v];
-    if(tab==TabPattern){currentTab=tab;[self syncInspector];}
     currentTab=tab;tabBar.selectedSegment=tab;tabHost.hidden=tab==TabPattern;cursorLabel.hidden=tab!=TabPattern;
     if(tab!=TabPattern){NSView* shown=[self tabView:tab];for(NSView* v in tabHost.subviews)v.hidden=v!=shown;}
     if(tab==TabProject)[self syncProjectTab];
@@ -819,9 +814,7 @@ static BOOL folded(TrackerView* v,int section){return [v->foldedSections contain
     text(@"OCKM TRKR",24,20,24,ink());
     NSString* transport=engine.playing?[NSString stringWithFormat:@"%@ · P%02d · ROW %02d",engine.songPosition>=0?[NSString stringWithFormat:@"SONG %02d",engine.songPosition.load()+1]:@"PATTERN",engine.playingPattern.load()+1,engine.row.load()+1]:@"STOPPED";text(transport,26,50,10,accent(),true);
     text(@"LEVEL",590,79,11,ink(),true);
-    if(bankHidden||currentTab!=TabPattern)return;
-    [NSGraphicsContext saveGraphicsState];NSAffineTransform* shift=[NSAffineTransform transform];[shift translateXBy:self.bounds.size.width-1000 yBy:self.bounds.size.height-840];[shift concat];
-    [color(.14,.2,.22)setFill];NSRectFill(NSMakeRect(720,736,255,4));[accent()setFill];NSRectFill(NSMakeRect(720,736,255*engine.peak.load(),4));[NSGraphicsContext restoreGraphicsState];
+
 }
 -(void)shutdown{if(fillWindow.sheetParent)[fillWindow.sheetParent endSheet:fillWindow];if(copyWindow.sheetParent)[copyWindow.sheetParent endSheet:copyWindow];[copyWindow close];[fillWindow close];[effectsWindow close];[settingsWindow close];[synthWindow close];[mixerWindow close];[songWindow close];[sampleEditor close];[libraryBrowser stopPreview:nil];[libraryBrowser close];[timer invalidate];if(midiPort)MIDIPortDispose(midiPort);if(midiClient)MIDIClientDispose(midiClient);if(unit){AudioOutputUnitStop(unit);AudioUnitUninitialize(unit);AudioComponentInstanceDispose(unit);unit=nullptr;}}
 @end
@@ -909,8 +902,7 @@ static BOOL folded(TrackerView* v,int section){return [v->foldedSections contain
         else if([title isEqual:@"View"]){
             NSArray* areas=@[@"Project",@"Pattern",@"Instrument",@"Mixer",@"Jam",@"Song"];
             for(NSUInteger a=0;a<areas.count;a++){NSMenuItem* area=[menu addItemWithTitle:areas[a] action:@selector(showTabFromMenu:) keyEquivalent:[NSString stringWithFormat:@"%lu",(unsigned long)a+1]];area.tag=(NSInteger)a;area.target=self.view;}
-            [menu addItem:NSMenuItem.separatorItem];
-            NSMenuItem* bank=[menu addItemWithTitle:@"Show / Hide Inspector" action:@selector(toggleBank:) keyEquivalent:@"b"];bank.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;bank.target=self.view;}
+            }
         else{NSMenuItem* undo=[menu addItemWithTitle:@"Undo Pattern Edit" action:@selector(undoPattern:) keyEquivalent:@"z"];undo.target=self.view;NSMenuItem* redo=[menu addItemWithTitle:@"Redo Pattern Edit" action:@selector(redoPattern:) keyEquivalent:@"z"];redo.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;redo.target=self.view;
             NSMenuItem* fill=[menu addItemWithTitle:@"Fill From/To…" action:@selector(showFill:) keyEquivalent:@"f"];fill.target=self.view;
             NSMenuItem* copyTo=[menu addItemWithTitle:@"Copy Track or Pattern…" action:@selector(showCopy:) keyEquivalent:@"c"];copyTo.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;copyTo.target=self.view;
