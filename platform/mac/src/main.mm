@@ -147,7 +147,7 @@ enum InstrumentSection { SectionSound, SectionEffects, SectionTable, SectionMoti
     NSMutableArray<NSDictionary*>* synthPresets;NSMutableArray<NSDictionary*>* plaitsPresets;NSMutableArray<NSDictionary*>* ringsPresets;NSMutableDictionary<NSNumber*,NSString*>* synthPresetOrigins;NSPopUpButton* synthPresetMenu;NSButton* synthSavePreset;NSPopUpButton* synthEnginePage;
     NSMutableIndexSet* synthFavourites;NSMutableIndexSet* plaitsFavourites;NSMutableIndexSet* ringsFavourites;NSUserDefaults* synthPreferences;int synthCategoryIndex,synthBrowserInstrument,synthBrowserModel,synthPage;
     NSButton* synthFavourite;NSButton* synthAuditionButton;NSTextField* synthTimbreHelp;NSTextField* synthColourHelp;NSTextField* synthModelHelp;
-    NSArray<NSSlider*>* synthSliders;NSArray<NSTextField*>* synthLabels;NSButton* synthCreate;NSTextField* synthDescription;
+    NSArray<NSSlider*>* synthSliders;NSArray<NSTextField*>* synthLabels;NSButton* synthCreate;NSTextField* synthPresetLabel;NSView* sampleSettingsView;NSTextField* sampleInfo;NSArray<NSView*>* sourceViews;NSArray<NSView*>* sampleModeHidden;BOOL soundShort;NSTextField* synthDescription;
     // BSS and 03: a slider for every control, shown on their pages instead of the model browser.
     NSArray<NSSlider*>* bassSliders;NSArray<NSTextField*>* bassLabels;NSArray<NSView*>* browserViews;
     std::array<TrackMix,Tracks> trackMix;
@@ -694,7 +694,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
         sectionHeads[@(s)]=head;[instrumentPage addSubview:head];[instrumentPage addSubview:[self sectionView:s]];
     }
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(instrumentPageScrolled:) name:NSViewBoundsDidChangeNotification object:sectionScroll.contentView];sectionScroll.contentView.postsBoundsChangedNotifications=YES;
-    [self layoutInstrumentPage];
+    [self layoutInstrumentPage];[self syncEffectsControls];[self syncTableControls];   // every section shows at once now
     tabViews[@(TabInstrument)]=v;[tabHost addSubview:v];
     [instrumentTable reloadData];[instrumentTable selectRowIndexes:[NSIndexSet indexSetWithIndex:selectedInstrument] byExtendingSelection:NO];
     [self showSection:SectionSound];
@@ -708,7 +708,12 @@ static CGFloat sectionTrim(int section){return section==SectionMotion?0:52;}
         NSView* head=sectionHeads[@(s)];NSView* body=sectionViews[@(s)];const BOOL folded=[foldedSections containsIndex:s];
         for(NSView* c in head.subviews)if([c isKindOfClass:NSButton.class])[(NSButton*)c setState:folded?NSControlStateValueOff:NSControlStateValueOn];
         [head setFrameOrigin:NSMakePoint(8,y)];y+=30;body.hidden=folded;
-        if(!folded){const CGFloat h=body.frame.size.height-sectionTrim(s);[body setFrameOrigin:NSMakePoint(0,y)];/* the trimmed strip is the panel's bottom: the next heading covers it */y+=h+16;widest=std::max(widest,body.frame.size.width);}
+        if(s==SectionSound){
+            // A sample's Sound is short: show the panel's top part only (it's drawn from the bottom up).
+            const CGFloat full=900,shown=sampleModeHidden?300:full;
+            [body setFrameSize:NSMakeSize(body.frame.size.width,shown)];[body setBoundsOrigin:NSMakePoint(0,full-shown)];
+        }
+        if(!folded){const CGFloat h=body.frame.size.height-(s==SectionSound&&sampleModeHidden?0:sectionTrim(s));[body setFrameOrigin:NSMakePoint(0,y)];/* the trimmed strip is the panel's bottom: the next heading covers it */y+=h+16;widest=std::max(widest,body.frame.size.width);}
         else y+=6;
     }
     // Room to bring the last section to the top, so the jump bar can land on it.
@@ -768,18 +773,17 @@ static BOOL folded(TrackerView* v,int section){return [v->foldedSections contain
     NSString* kind=engine.samples[i].synth?@(synthEngineName(synthPatches[i].engine)):engine.samples[i].empty()?@"":@"Sample";
     return [NSString stringWithFormat:@"%02d  %@%@",i+1,names[i],kind.length&&![names[i] containsString:kind]?[NSString stringWithFormat:@"  · %@",kind]:@""];
 }
-// The synth's own keys, when its section shows: Option-Command-1, 2, 3 focus Category, Model and
-// Presets (Command-1 to 6 are the areas now); Option-Command-4 to 9 show a page, with Shift use
-// that engine; Shift-Command-F stars the model, Shift-Command-P saves a preset, Command-P auditions.
+// The synth's own keys, in the Instrument area: Option-Command-1, 2, 3 focus Category, Model and
+// Preset (Command-1 to 6 are the areas now); Option-Command-4 to 9 put that engine in the slot, as
+// Source does; Shift-Command-F stars the model, Shift-Command-P saves a preset, Command-P auditions.
 -(BOOL)synthKeyEquivalent:(NSEvent*)event inWindow:(NSWindow*)w {
     const NSEventModifierFlags flags=event.modifierFlags;if(!(flags&NSEventModifierFlagCommand))return NO;
     const BOOL shift=(flags&NSEventModifierFlagShift)!=0,option=(flags&NSEventModifierFlagOption)!=0;NSString* key=event.charactersIgnoringModifiers.lowercaseString;
     if(option){
         const unsigned short codes[]={18,19,20,21,23,22,26,28,25};int digit=0;for(int d=0;d<9;d++)if(event.keyCode==codes[d])digit=d+1;
         if(digit>=1&&digit<=3){NSView* control=digit==1?synthCategory:digit==2?synthModel:synthPresetMenu;if(![control isKindOfClass:NSControl.class]||[(NSControl*)control isEnabled])[w makeFirstResponder:control];return YES;}
-        static const SEL pages[]={@selector(showBraidsPage:),@selector(showPlaitsPage:),@selector(showRingsPage:),@selector(showBssPage:),@selector(showAcidPage:),@selector(showFmKitPage:)};
         static const SEL uses[]={@selector(useBraidsEngine:),@selector(usePlaitsEngine:),@selector(useRingsEngine:),@selector(useBssEngine:),@selector(useAcidEngine:),@selector(useFmKitEngine:)};
-        if(digit>=4){[NSApp sendAction:(shift?uses:pages)[digit-4] to:self from:self];return YES;}
+        if(digit>=4){[NSApp sendAction:uses[digit-4] to:self from:self];return YES;}   // with or without Shift: Source
         return NO;
     }
     if([key isEqual:@"f"]&&shift){[self toggleSynthFavourite:nil];return YES;}
@@ -825,7 +829,6 @@ static BOOL folded(TrackerView* v,int section){return [v->foldedSections contain
     if(bankHidden||currentTab!=TabPattern)return;
     [NSGraphicsContext saveGraphicsState];NSAffineTransform* shift=[NSAffineTransform transform];[shift translateXBy:self.bounds.size.width-1000 yBy:-HeaderLift];[shift concat];
     text(@"INSTRUMENT BANK / 48 SLOTS",720,157,11,accent(),true);
-    text(engine.samples[selectedInstrument].synth?@"Played pitch":@"Root note",720,309,12,ink());
     int uses=[self usesOfInstrument:selectedInstrument];text([NSString stringWithFormat:@"USED IN %d STEPS",uses],720,534,10,color(.45,.53,.61),true);
     const auto& pcm=engine.samples[selectedInstrument].pcm;
     if(!pcm.empty()){NSBezierPath* wave=[NSBezierPath bezierPath];for(int x=0;x<255;x++){size_t begin=(pcm.size()/2)*x/255,end=(pcm.size()/2)*(x+1)/255;float maximum=0;for(size_t i=begin;i<end;i+=std::max(size_t(1),(end-begin)/64))maximum=std::max(maximum,std::abs(pcm[i*2]));[wave moveToPoint:NSMakePoint(720+x,475-maximum*25)];[wave lineToPoint:NSMakePoint(720+x,475+maximum*25)];}[accent()setStroke];[wave stroke];}
