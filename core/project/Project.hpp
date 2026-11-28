@@ -173,6 +173,7 @@ inline bool parseProject(const std::string& text, Project& out, std::string& err
             if (!b.isObject()) return fail(error, where + " is missing its " + synthEngineName(sp.engine) + " settings.");
             for (int k = 0; k < engineControlCount(sp.engine); k++) {
                 const EngineControl& c = engineControls(sp.engine)[k];
+                if (!b.has(c.id)) { sp.controls[size_t(k)] = c.def; continue; }   // a control added since: its default
                 if (!b[c.id].isInt(c.min, c.max)) return fail(error, where + "'s " + c.name + " is missing or out of range.");
                 sp.controls[size_t(k)] = b[c.id].toInt();
             }

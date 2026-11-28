@@ -129,7 +129,7 @@ static NSDictionary* normalizeProject(id p){
             const int engine=synthEngineOf([inst[@"type"]UTF8String]);if(!usesControls(engine))continue;if(ringsOut(engine)&&version<23)return nil;
             id patch=inst[@"synth"];if(![patch isKindOfClass:NSDictionary.class]||![patch[@"engine"]isEqual:inst[@"type"]])return nil;
             id b=patch[version>=23?@"controls":@"bass"];if(![b isKindOfClass:NSDictionary.class])return nil;
-            for(int k=0;k<engineControlCount(engine);k++){const auto& c=engineControls(engine)[k];if(!projectInteger(b[@(c.id)],c.min,c.max))return nil;}
+            for(int k=0;k<engineControlCount(engine);k++){const auto& c=engineControls(engine)[k];if(b[@(c.id)]&&!projectInteger(b[@(c.id)],c.min,c.max))return nil;}
             NSMutableDictionary* kept=[patch mutableCopy];[kept removeObjectForKey:@"bass"];kept[@"controls"]=b;basses[@(i)]=@[inst[@"type"],kept];
             NSMutableDictionary* plain=[inst mutableCopy];NSMutableDictionary* plainPatch=[patch mutableCopy];[plainPatch removeObjectForKey:@"bass"];[plainPatch removeObjectForKey:@"controls"];plainPatch[@"engine"]=@"braids";plainPatch[@"model"]=@0;
             plain[@"type"]=@"braids";plain[@"synth"]=plainPatch;bank[i]=plain;}

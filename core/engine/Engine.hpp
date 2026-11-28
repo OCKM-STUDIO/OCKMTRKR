@@ -73,7 +73,9 @@ class Engine {
         // FM Kit or keys: a note on its own envelope (the voice's only fades it out when cut).
         bool hit=false;
         // Given up for room: it fades out over StealFade frames, no longer counted in the budget.
-        bool stolen=false; float stealGain=1; };
+        bool stolen=false; float stealGain=1;
+        int gateRows=-1;   // BSS or 03 from a pattern: steps left before it lets go (-1: hold)
+    };
     std::array<Voice,Voices> voices{};
     std::unique_ptr<BraidsVoice[]> synthVoices{new BraidsVoice[Voices]};
     std::unique_ptr<PlaitsVoice[]> plaitsVoices{new PlaitsVoice[Voices]};
@@ -147,6 +149,7 @@ class Engine {
         if(bass||hit){
             // The instrument makes its own envelope and takes the velocity itself.
             it->bass=bass;it->hit=hit;it->env=1;it->gain=levelGains[instrument];it->velocity01=velocity/127.f;
+            if(bass&&sequence){const int g=engineGateControl(patches[instrument].engine);it->gateRows=g>=0?gateSteps(patches[instrument].controls[size_t(g)]):-1;}
         }
         else if(it->synth){auto slot=it-voices.begin();const int kind=patches[instrument].engine;if(kind==PlaitsEngine)plaitsVoices[slot].start(patches[instrument].model);else if(kind==RingsEngine)ringsVoices[slot].start(patches[instrument].model);else synthVoices[slot].start(patches[instrument].model);}
         if(effect==Timbre)it->timbreOverride=value;
@@ -208,6 +211,17 @@ class Engine {
         }
     }
     static constexpr int StealFade=192;   // 4 ms
+    // Whether the next note after a voice's step, in its pattern's column, slides from it: then its
+    // Gate holds on until that note takes it over.
+    bool slidInto(const Voice& v) const {
+        if(v.stepPattern<0||v.stepPattern>=MaxPatterns)return false;
+        const int length=patternLengths[v.stepPattern];
+        for(int i=1;i<=length;i++){
+            const Cell& c=patterns[v.stepPattern][(v.stepRow+i)%length][v.track][v.column];
+            if(c.note!=-1)return c.note>=0&&acidSlide(c.effect,c.value);
+        }
+        return false;
+    }
     // The budget as it stands: lowered while real buffers run late (see reportLoad).
     float budgetLimit() const { return budget.total*squeeze; }
     // An effect on a note that's already sounding: from a step with no note, or its table.
@@ -393,6 +407,9 @@ public:
         float p=0;std::array<float,Tracks> meterPeaks{};
         for(unsigned i=0;i<frames;i++) {
             if(playing&&untilRow<=0) {
+                // A bass note's Gate runs out at a step: it lets go before that step's notes play,
+                // unless the next note in its column slides from it.
+                for(auto& v:voices)if(v.active&&v.bass&&v.sequence&&!v.releasing&&v.gateRows>0&&--v.gateRows==0&&!slidInto(v)){v.releasing=true;v.releaseStarted=false;}
                 if(jamming){jamTick();jamActive.store(jamming,std::memory_order_relaxed);}
                 else{
                 jamActive.store(false,std::memory_order_relaxed);

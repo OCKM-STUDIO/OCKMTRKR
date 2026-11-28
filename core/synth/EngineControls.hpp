@@ -8,7 +8,7 @@ namespace tracker {
 
 constexpr int BssEngine = 3, AcidEngine = 4, FmKitEngine = 5;
 constexpr int RhodesEngine = 6, OrganEngine = 7, PianoEngine = 8, StabEngine = 9, HardEngine = 10, MonoEngine = 11;
-constexpr int EngineControlCount = 15;   // the most any has
+constexpr int EngineControlCount = 16;   // the most any has
 // Mono, one voice a track, sliding from note to note: BSS, 03 and OCKM Mono.
 constexpr bool isBassEngine(int engine) { return engine == BssEngine || engine == AcidEngine || engine == MonoEngine; }
 // One drum a note, ringing out by itself.
@@ -32,16 +32,17 @@ inline constexpr EngineControl bssControls[] = {
     {"detune", "Detune", 0, 100, 10, ""}, {"glide", "Glide", 0, 100, 0, ""}, {"attack", "Attack", 0, 100, 0, ""},
     {"sustain", "Sustain", 0, 100, 25, ""}, {"release", "Release", 0, 100, 10, ""}, {"drive", "Drive", 0, 100, 0, ""},
     {"velfilt", "Vel > filter", 0, 100, 30, ""}, {"tone", "Tone", 0, 100, 30, ""}, {"swarm", "Swarm", 0, 100, 0, ""},
+    {"gate", "Gate", 0, 5, 0, "1 step|2 steps|4 steps|8 steps|16 steps|hold"},
 };
 inline constexpr EnginePage bssPages[] = {
-    {"MAIN", {0, 1, 2, 3}, 4}, {"TONE", {4, 5, 6, 13}, 4}, {"AMP", {8, 9, 10, 12}, 4}, {"MORE", {7, 11, 14, 0}, 3},
+    {"MAIN", {0, 1, 2, 3}, 4}, {"TONE", {4, 5, 6, 13}, 4}, {"AMP", {8, 9, 10, 12}, 4}, {"MORE", {7, 11, 14, 15}, 4},
 };
 inline constexpr EngineControl acidControls[] = {
     {"wave", "Wave", 0, 1, 0, "saw|square"}, {"cutoff", "Cutoff", 0, 100, 38, ""}, {"reso", "Resonance", 0, 100, 60, ""},
     {"envmod", "Env mod", 0, 100, 50, ""}, {"decay", "Decay", 0, 100, 53, ""}, {"accent", "Accent", 0, 100, 50, ""},
-    {"slide", "Slide time", 0, 100, 20, ""}, {"grit", "Grit", 0, 100, 0, ""},
+    {"slide", "Slide time", 0, 100, 20, ""}, {"grit", "Grit", 0, 100, 0, ""}, {"gate", "Gate", 0, 5, 0, "1 step|2 steps|4 steps|8 steps|16 steps|hold"},
 };
-inline constexpr EnginePage acidPages[] = {{"MAIN", {1, 2, 3, 4}, 4}, {"MORE", {5, 6, 7, 0}, 4}};
+inline constexpr EnginePage acidPages[] = {{"MAIN", {1, 2, 3, 4}, 4}, {"MORE", {5, 6, 7, 0}, 4}, {"NOTE", {8, 0, 0, 0}, 1}};
 // OCKM FM Kit: one drum, its sound picked by Drum. Tune is in semitones; a note tunes it
 // further from C-4. Its eight kits are the presets (fmKits).
 inline constexpr EngineControl fmControls[] = {
@@ -122,6 +123,11 @@ inline constexpr int bssControlCount = int(sizeof bssControls / sizeof bssContro
 inline constexpr int acidControlCount = int(sizeof acidControls / sizeof acidControls[0]);
 inline constexpr int fmControlCount = int(sizeof fmControls / sizeof fmControls[0]);
 static_assert(bssControlCount <= EngineControlCount && acidControlCount <= EngineControlCount && fmControlCount <= EngineControlCount);
+// BSS and 03: Gate, how many steps a note from a pattern lasts before it lets go (its release
+// then rings on), or -1 for Hold (until the next note or an OFF). A slide starts the count again,
+// so slid notes tie. A note played live lasts as long as it's held.
+constexpr int engineGateControl(int engine) { return engine == BssEngine ? 15 : engine == AcidEngine ? 8 : -1; }
+constexpr int gateSteps(int value) { return value >= 0 && value < 5 ? 1 << value : -1; }
 
 constexpr int KeysControlCount = 5;
 constexpr const EngineControl* engineControls(int engine) {
@@ -162,12 +168,13 @@ inline const char* engineHelp(int engine, int k) {
         "Glide - how long a slide (A: SLD) takes to reach the new note.", "Attack - how fast the note comes in.",
         "Sustain - the level held while the note is on.", "Release - how long it fades after the note ends.",
         "Drive - warm saturation.", "Vel > filter - how much harder notes open the filter.", "Tone - the high end, from dark to bright.",
-        "Swarm - six more detuned saws, spread wide."};
+        "Swarm - six more detuned saws, spread wide.", "Gate - how many steps a pattern note lasts before it lets go, or Hold. A slide ties notes."};
     static const char* acid[] = {
         "Wave - saw or square.", "Cutoff - the filter's opening. T on a step moves it.", "Resonance - the squelch.",
         "Env mod - how far each note opens the filter. B on a step moves it.", "Decay - how long the filter takes to close.",
         "Accent - how much an accented step (A: ACC) punches.", "Slide time - how long a slide (A: SLD) takes.",
-        "Grit - drive, then overdrive, then a muffler; the level stays level."};
+        "Grit - drive, then overdrive, then a muffler; the level stays level.",
+        "Gate - how many steps a pattern note lasts before it lets go, or Hold. A slide ties notes."};
     static const char* fm[] = {
         "Drum - which of the kit's eight this plays.", "Tune - in semitones. The note tunes it further: C-4 as set.",
         "Decay - how long it rings.", "Tone - dark to bright. T on a step moves it.", "Level - the drum's own loudness.",

@@ -53,18 +53,19 @@ Rings, Mutable Instruments' resonator, is the third engine. **Command-6** shows 
 
 **BSS** (OCKM BSS's soft bass) and **03** (OCKM-03's acid bass) come from OCKM's ockm-dsp, the same sound as the apps. Unlike the other synths they are **mono, one note at a time on each track**. A new note takes over the one sounding, which is what lets it slide, and each makes its own envelope (TRKR's attack, decay, sustain and release don't apply). Chords (Q) play just their root.
 
-- **BSS** has fifteen controls in four pages, as the plugin: MAIN (cutoff, decay, resonance, env amount), TONE (sub, saw, detune, tone), AMP (attack, sustain, release, vel > filter) and MORE (glide, drive, swarm). The sub sounds an octave below the note. 19 presets: the plugin's nine and the app's ten.
-- **03** has the app's eight: MAIN (cutoff, resonance, env mod, decay) and MORE (accent, slide time, grit, wave). Grit is drive, then overdrive, then a muffler, with the level kept even, as in OCKM-03. 17 presets: the app's own, without its echo (send to TRKR's delay instead).
+- **BSS** has sixteen controls in four pages, as the plugin: MAIN (cutoff, decay, resonance, env amount), TONE (sub, saw, detune, tone), AMP (attack, sustain, release, vel > filter) and MORE (glide, drive, swarm, gate). The sub sounds an octave below the note. 19 presets: the plugin's nine and the app's ten.
+- **03** has the app's eight and a gate: MAIN (cutoff, resonance, env mod, decay), MORE (accent, slide time, grit, wave) and NOTE (gate). Grit is drive, then overdrive, then a muffler, with the level kept even, as in OCKM-03. 17 presets: the app's own, without its echo (send to TRKR's delay instead).
 - **A** on a step (shown ACD on the Mac): **ACC** an accent, **SLD** a slide from the note before (it glides there without a new attack; BSS's glide time is its Glide control, 03's its Slide time) and **BTH** both. A slide after an OFF glides in from where the last note was.
+- **Gate**: how long a note from a pattern lasts, in steps (1, 2, 4, 8 or 16), before it lets go and its release rings on; **Hold** keeps it until the next note or an OFF. Both start at 1 step, like a 303, so a lone note doesn't drone. If the next note in the column slides (SLD or BTH), the note holds on until it, so slid notes tie however far apart. A note played live lasts as long as it's held.
 - **T** moves the cutoff and **B** the envelope depth (BSS's env amount, 03's env mod), on a note's step, on blank steps under a held or sliding note, and in tables, so a table sweeps the filter within a step.
 
-On the handheld they're **Bass… → BSS…** and **Bass… → 03…** in an instrument's menu. The Synth editor shows one page at a time; **◀▶** turns the page. In the instrument list they're marked **b** and **3**. On the Mac, the Synth window has a **BSS page (⌘7)** and an **03 page (⌘8)**; Shift with the number uses that engine in the current slot. Each shows a slider for every control, in page order, in place of the model browser, and the Presets menu holds the built-in sounds (saving your own BSS and 03 presets isn't there yet). Patterns show and type **A** as ACD. On the handheld a BSS costs about 4.5% of the processor (3% without Swarm) and an 03 about 6.8%, measured with `voice_bench --bass`; the voice budget counts them.
+On the handheld they're **Bass… → BSS…** and **Bass… → 03…** in an instrument's menu. The Synth editor shows one page at a time; **◀▶** turns the page. In the instrument list they're marked **b** and **3**. On the Mac, the Synth window has a **BSS page (⌘7)** and an **03 page (⌘8)**; Shift with the number uses that engine in the current slot. Each shows a slider for every control, in page order, in place of the model browser, and the Presets menu holds the built-in sounds (saving your own BSS and 03 presets isn't there yet). Patterns show and type **A** as ACD. On the handheld a BSS costs about 4.5% of the processor (3% without Swarm) and an 03 about 6.8%, measured with `voice_bench --bass`; the voice budget counts them. Projects saved before Gate existed open with it at 1 step.
 
 ## OCKM Mono: basses and leads
 
 **Mono** is OCKM GENERATOR's ten mono engines, from ockm-dsp, the same sound, in one instrument: **Engine** picks FM bass, wide bass (a reese), donk, raw bass, pulse bass, DX lead, sync lead, analogue lead, supersaw or raw lead. Each engine has its own three knobs, named for it on screen (the DX lead's are brightness, character and detune; the supersaw's spread, cutoff and drift), then a decay and a level in dB. Choosing another engine starts it from its own knobs. 30 presets: v1's sounds for each engine.
 
-Like BSS and 03 it's **mono, one note at a time on each track**, and takes **A** on a step: **ACC** accent, **SLD** slide, **BTH** both. A note lets go by itself shortly after it starts, so its Decay is how long it sounds. **T** and **B** move the first two knobs. On the handheld it's **Bass… → Mono…**, marked **M** in the instrument list; on the Mac, the **Mono page** in the Synth window's page menu. Its cost on the handheld is a guess until measured with `voice_bench --mono`; the filtered engines (wide, raw, pulse, analogue, supersaw) cost several times the FM ones.
+Like BSS and 03 it's **mono, one note at a time on each track**, and takes **A** on a step: **ACC** accent, **SLD** slide, **BTH** both. A note lets go by itself shortly after it starts, so its Decay is how long it sounds. **T** and **B** move the first two knobs. On the handheld it's **Bass… → Mono…**, marked **M** in the instrument list; on the Mac, the **Mono page** in the Synth window's page menu. On the handheld, measured with `voice_bench --mono`, FM bass costs about 2.2% of the processor a track, DX and sync lead 3.3–3.8%, donk 4.3%, and the filtered engines (wide, raw, pulse, analogue, supersaw, raw lead) 10–12.6%, so four or five of those fill the budget.
 
 ## FM Kit drums
 
@@ -75,7 +76,7 @@ Like BSS and 03 it's **mono, one note at a time on each track**, and takes **A**
 - Nine controls in three pages: MAIN (drum, tune, decay, tone), MORE (morph, drive, level) and FEEL (variation, vel > morph). Choosing another drum starts it from the Init kit's settings for that drum, as on the plugin.
 - **T** moves Tone and **B** moves Morph on the hit's step (a drum takes them as it starts).
 
-On the handheld, an instrument's menu is grouped so it stays short: **Sample…**, **Synth…** (Plaits, Braids, Rings), **Bass…** (BSS, 03, Mono) and **Drums…** (FM Kit) and **Keys…** (Rhodes, organ, piano, stab, hard stab). A family with one engine goes straight to its presets; **B** goes back up. In the instrument list FM Kit is marked **F**. On the Mac it's the **FM Kit page (⌘9)** in the Synth window; ⇧⌘9 uses it in the current slot. An FM Kit hit is costed at 1.5% of the handheld's processor until it's measured there with `voice_bench --drums` (about 0.13% a hit on an M-series Mac).
+On the handheld, an instrument's menu is grouped so it stays short: **Sample…**, **Synth…** (Plaits, Braids, Rings), **Bass…** (BSS, 03, Mono) and **Drums…** (FM Kit) and **Keys…** (Rhodes, organ, piano, stab, hard stab). A family with one engine goes straight to its presets; **B** goes back up. In the instrument list FM Kit is marked **F**. On the Mac it's the **FM Kit page (⌘9)** in the Synth window; ⇧⌘9 uses it in the current slot. An FM Kit hit costs about 2% of the handheld's processor, measured with `voice_bench --drums`.
 
 ## Keys: Rhodes, organ, piano, stab and hard stab
 
@@ -85,7 +86,7 @@ Five keys from OCKM GENERATOR, from ockm-dsp, the same sound: **Rhodes** (FM bod
 - A chord goes across a track's note columns, a note in each, or with **Q**.
 - **T** and **B** move the first two knobs (Rhodes: tone and bark; organ: drawbars and click; piano: brightness and octave; stab: brightness and detune; hard stab: cutoff and resonance), and follow a table as the note plays.
 
-On the handheld they're under **Keys…** in an instrument's menu, marked **K** in the instrument list. On the Mac each has a page in the Synth window's page menu. Their costs on the handheld are guesses until measured with `voice_bench --keys`; the hard stab is the dearest by far (about six times a Rhodes note on the Mac).
+On the handheld they're under **Keys…** in an instrument's menu, marked **K** in the instrument list. On the Mac each has a page in the Synth window's page menu. On the handheld, measured with `voice_bench --keys`, a note costs about 1.9% of the processor (stab), 2% (organ), 2.9% (Rhodes), 4.7% (piano) or 10% (hard stab, whose seven layers make it the dearest by far).
 
 The built-in presets (Plaits, Braids, Rings, BSS, 03, Mono, FM Kit and the keys) are listed in each page's Presets menu under your own saved ones.
 
@@ -240,6 +241,8 @@ Every track has two effect slots, **FX 1** and **FX 2**. They act on everything 
 On the handheld, go into a track on the PROJECT screen (A on a pattern, A on a track). On an **FX** row, ◀▶ moves between the effect and its three settings, A+◀▶ changes the chosen one (A+▲▼ by ten), and B+A turns the slot off. A new effect starts at sensible settings. On the Mac, **File → Track Effects…** (Shift-Command-T) shows the selected track's two slots.
 
 On the handheld each slot in use counts towards the voice budget, as measured on the RG40XXV with `voice_bench --track-fx`: from 0.5% (a filter) to 1.7% (a phaser) of the CPU per slot, about the cost of a sample voice or half a synth voice.
+
+When a new note won't fit in the budget, TRKR makes room first: notes already fading, then the oldest, and a chord's notes last. A note given up for room fades out over 4 ms rather than stopping dead. Under that, the handheld times every audio buffer: one that takes over 85% of its time lowers the budget by a tenth (down to half) and frees notes to fit at once, and buffers under 70% let it back up over a second or so. So if something costs more than the table says, you lose notes rather than hear crackles. The meter in the title bar shows the load against the budget as it stands.
 
 ### Tables
 

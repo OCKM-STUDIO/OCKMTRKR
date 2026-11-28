@@ -307,7 +307,7 @@ int main() {
         assert(back.instruments[11].synth.engine == AcidEngine && back.instruments[11].synth.controls[7] == 28 && back.patterns[0][1][2][0].effect == Acid && back.patterns[0][1][2][0].value == AcidBoth);
         assert(writeProject(back) == writeProject(q));
         {std::string text = writeProject(q); const auto at = text.find("\"grit\": 28"); text.replace(at, 11, "\"grit\": 101"); assert(!parseProject(text, back, why));}
-        {std::string text = writeProject(q); const auto at = text.find("\"swarm\": "); text.replace(at, 9, "\"swarn\": "); assert(!parseProject(text, back, why));}
+        {std::string text = writeProject(q); const auto at = text.find("\"grit\": 28"); text.replace(at, 6, "\"grip\""); assert(parseProject(text, back, why) && back.instruments[11].synth.controls[7] == 0);}   // a control missing (added since): its default
         printf("PASS: version 22: BSS and 03 instruments and the A effect\n");
         // Version 23: FM Kit drums; the engines' controls saved as "controls" (version 22: "bass").
         q.instruments[12].type = "fmkit"; q.instruments[12].synth = builtInPresets(FmKitEngine)[8 * 2 + 3].patch;   // Warehouse Closed Hat

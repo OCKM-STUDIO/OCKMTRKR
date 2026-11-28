@@ -233,7 +233,7 @@ public:
     enum SynthField { SPreset, SModel, SHarmonics, STimbre, SColour, SPosition, SAttack, SDecay, SSustain, SRelease, SControl = 100, SControlLast = SControl + EngineControlCount };
     int controlPage = 0;
     int synthRow = 0;
-    bool synthHeld = false;   // X started a note that keeps sounding until X again
+    bool synthHeld = false;   // X is held on a synth: its note sounds until X is let go
     int heldTrack = 0, heldNote = 60;
     // The built-in preset each instrument was last set from (-1: none). Shown as
     // "edited" once the sound no longer matches it.
@@ -1029,9 +1029,7 @@ public:
             if (presetOf[size_t(inst)] != presetRow) loadPreset(presetRow, false);
             closePresets(false);
             say("Instrument " + two(inst + 1) + ": " + (presetRow < 0 ? std::string("Init") : builtInPresets(spec().synth.engine)[presetRow].name));
-        } else if (b == X) {
-            if (synthHeld) stopHeld(); else startHeld();
-        }
+        } else if (b == X) startHeld();   // held: it sounds while you step through presets
     }
     void synthButton(Btn b, Input& in) {
         if (presetOpen) { presetButton(b, in); return; }
@@ -1065,10 +1063,7 @@ public:
         case B:
             if (in.held(Y)) { bUsed = true; pasteInstrument(); }
             break;
-        case X:
-            if (synthHeld) stopHeld();
-            else startHeld();
-            break;
+        case X: startHeld(); break;   // sounds while X is held
         default: break;
         }
     }
@@ -2541,6 +2536,7 @@ public:
             screenButton(b, in);
         }
         for (Btn b : in.released()) {
+            if (b == X) stopHeld();
             if (b == Select) { if (!selectUsed && !menuOpen && !keyboardOpen) helpOpen = !helpOpen; selectUsed = false; }
             if (b == B) { if (!bUsed && !in.held(Select) && !keyboardOpen && !openListOpen) back(); bUsed = false; }
             // A tapped on its own on PRESET opens the list (held, A + D-pad steps presets).
@@ -3355,8 +3351,8 @@ public:
         if (modelLine) ty += 6;
         for (const auto& l : wrap(plain(synthHelp(f)), 51)) { if (ty > 392) break; d.textAt(16, ty, l, pal::soft); ty += 22; }
         drawInfo(d, "Y+A copies this instrument \x06 Y+B pastes one here");
-        if (f == SPreset) drawHints(d, {{"A", "list"}, {"A+\x03\x01", "next"}, {"X", synthHeld ? "stop" : "play"}, {"B", "back"}, {"L1/R1", "instr"}});
-        else drawHints(d, {{"A+\x03\x01/\x04\x05", "1/10"}, {"X", synthHeld ? "stop" : "play"}, {"B+A", "reset"}, {"B", "back"}});
+        if (f == SPreset) drawHints(d, {{"A", "list"}, {"A+\x03\x01", "next"}, {"X", "play"}, {"B", "back"}, {"L1/R1", "instr"}});
+        else drawHints(d, {{"A+\x03\x01/\x04\x05", "1/10"}, {"X", "play"}, {"B+A", "reset"}, {"B", "back"}});
     }
 
     static std::string seconds(int frames) { char b[16]; snprintf(b, sizeof b, "%.3f s", frames / Rate); return b; }
@@ -3519,7 +3515,7 @@ public:
         }
         const std::string on = presetRow >= 0 ? "Plays on " + noteName(list[presetRow].note) : "Plays on C-4";
         drawInfo(d, on + (presetsFromChooser ? " \x06 A keeps it \x06 B goes back" : " \x06 A keeps it \x06 B puts yours back"));
-        drawHints(d, {{"\x04\x05", "hear"}, {"B+\x04\x05", "group"}, {"A", "keep"}, {"B", "cancel"}, {"X", synthHeld ? "stop" : "hold"}});
+        drawHints(d, {{"\x04\x05", "hear"}, {"B+\x04\x05", "group"}, {"A", "keep"}, {"B", "cancel"}, {"X", "play"}});
     }
 
     void drawChooser(Draw& d) {

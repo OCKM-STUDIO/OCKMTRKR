@@ -1,10 +1,11 @@
 // BSS, 03 and OCKM Mono: one voice per track, slides that don't start again, accents, T and B on the
-// cutoff, and the instrument's own release.
+// cutoff, the instrument's own release, and (BSS and 03) the Gate on pattern notes.
 #include "engine/Engine.hpp"
 #include "synth/BuiltInPresets.hpp"
 #include <cassert>
 #include <cmath>
 #include <cstdio>
+#include <memory>
 #include <vector>
 using namespace tracker;
 
@@ -109,6 +110,24 @@ int main() {
         printf("%s: peak %.3f, accented %.3f; T05 %.2e, T95 %.2e\n", name, plain, accent, dark, bright);
         assert(accent > plain * 1.05);
         assert(std::abs(bright - dark) > dark * .1);
+        // Gate: a lone note from a pattern lets go after its steps; Hold keeps it until an OFF.
+        if (engineGateControl(engine) >= 0) {
+            auto after = [&](int gate) {
+                std::unique_ptr<Engine> e(make(engine));
+                SynthPatch p = newSynthPatch(engine); p.controls[size_t(engineGateControl(engine))] = gate; patch(*e, p);
+                cell(*e, 0, 0, 36, 90, 0);
+                e->push({Command::PatternLength, 0, 64});
+                e->push({Command::Play, 0, 0});
+                renderFrames(*e, 6000 * 3 + 100);   // three steps at 120 BPM
+                return e->notesOn(0);
+            };
+            assert(after(0) == 0 && after(1) == 0 && after(2) == 1 && after(5) == 1);   // 1 and 2 steps over; 4 and Hold still on
+            // Played live, a note lasts as long as it's held, whatever the Gate.
+            std::unique_ptr<Engine> e(make(engine));
+            e->push({Command::On, 0, 36, 100, 0});
+            renderFrames(*e, 48000);
+            assert(e->notesOn(0) == 1);
+        }
         // Every preset makes sound.
         for (int i = 0; i < builtInPresetCount(engine); i++) {
             std::unique_ptr<Engine> e(make(engine));
