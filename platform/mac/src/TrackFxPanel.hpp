@@ -29,8 +29,8 @@
     }
     [self markChanged];[self syncTrackFxControls];
 }
--(void)trackFxDone:(id)sender {[trackFxWindow orderOut:nil];[self.window makeKeyAndOrderFront:nil];[self.window makeFirstResponder:self];}
--(void)showTrackFx:(id)sender {
+-(void)trackFxDone:(id)sender {[self showTab:TabPattern];[self.window makeFirstResponder:self];}
+-(void)buildTrackFxWindow {
     if(!trackFxWindow){
         trackFxWindow=[[EffectsWindow alloc]initWithContentRect:NSMakeRect(0,0,640,330) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
         trackFxWindow.trackerWindow=self.window;trackFxWindow.title=@"Track Effects";trackFxWindow.releasedWhenClosed=NO;trackFxWindow.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
@@ -62,5 +62,6 @@
         for(NSUInteger i=0;i<order.count;i++)order[i].nextKeyView=order[(i+1)%order.count];
         trackFxWindow.effectControls=order;trackFxWindow.initialFirstResponder=trackFxTrack;[trackFxWindow center];
     }
-    [self syncTrackFxControls];[trackFxWindow makeKeyAndOrderFront:nil];[trackFxWindow makeFirstResponder:trackFxTrack];
 }
+// Track effects are part of the Project area: the chosen track's, under its tracks.
+-(void)showTrackFx:(id)sender {[self showTab:TabProject];[self syncProjectTab];[self.window makeKeyAndOrderFront:nil];[self.window makeFirstResponder:tracksTable];}

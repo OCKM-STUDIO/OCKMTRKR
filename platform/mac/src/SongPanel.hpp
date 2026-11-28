@@ -14,11 +14,11 @@
 -(void)choosePattern:(id)sender {[self selectPattern:(int)patternMenu.indexOfSelectedItem];[self.window makeFirstResponder:self];}
 -(void)newPattern:(id)sender {
     if(patterns.size()>=MaxPatterns){[self message:@"This project already has 32 patterns."];return;}
-    patterns[selectedPattern]=cells;patterns.emplace_back();patternLengths.push_back(newPatternLength);engine.push({Command::PatternLength,(int)patterns.size()-1,newPatternLength});[self selectPattern:(int)patterns.size()-1];[self markChanged];[self.window makeFirstResponder:self];[self message:@"Empty pattern created. Add it to the song with Command-P."];
+    patterns[selectedPattern]=cells;patterns.emplace_back();patternLengths.push_back(newPatternLength);[self appendMotionRow:-1];engine.push({Command::PatternLength,(int)patterns.size()-1,newPatternLength});[self selectPattern:(int)patterns.size()-1];[self markChanged];[self.window makeFirstResponder:self];[self message:@"Empty pattern created. Add it to the song with Command-P."];
 }
 -(void)duplicatePattern:(id)sender {
     if(patterns.size()>=MaxPatterns){[self message:@"This project already has 32 patterns."];return;}
-    patterns[selectedPattern]=cells;int source=selectedPattern;PatternData copy=cells;patterns.push_back(copy);patternLengths.push_back(patternLengths[source]);engine.push({Command::CopyPattern,source,(int)patterns.size()-1});[self selectPattern:(int)patterns.size()-1];[self markChanged];[self.window makeFirstResponder:self];[self message:@"Independent pattern copy created. Add it to the song with Command-P."];
+    patterns[selectedPattern]=cells;int source=selectedPattern;PatternData copy=cells;patterns.push_back(copy);patternLengths.push_back(patternLengths[source]);[self appendMotionRow:source];engine.push({Command::CopyPattern,source,(int)patterns.size()-1});[self selectPattern:(int)patterns.size()-1];[self markChanged];[self.window makeFirstResponder:self];[self message:@"Independent pattern copy created. Add it to the song with Command-P."];
 }
 -(void)addColumn:(id)sender {
     if(columnCounts[selectedTrack]==NoteColumns){[self message:@"Each track supports up to four note columns."];return;}
@@ -40,9 +40,10 @@
     [patternMenu selectItemAtIndex:selectedPattern];[songPatternMenu selectItemAtIndex:selectedPattern];
     NSInteger selected=songTable.selectedRow;[songTable reloadData];if(selected>=0&&selected<(NSInteger)songOrder.count)[songTable selectRowIndexes:[NSIndexSet indexSetWithIndex:selected] byExtendingSelection:NO];[self refreshSongStatus];
 }
--(NSInteger)numberOfRowsInTableView:(NSTableView*)table{return table==instrumentTable?Instruments:(NSInteger)songOrder.count;}
+-(NSInteger)numberOfRowsInTableView:(NSTableView*)table{return table==instrumentTable?Instruments:table==patternsTable||table==tracksTable?[self projectRows:table]:(NSInteger)songOrder.count;}
 -(id)tableView:(NSTableView*)table objectValueForTableColumn:(NSTableColumn*)column row:(NSInteger)row {
     if(table==instrumentTable)return [self instrumentListTitle:(int)row];
+    if(table==patternsTable||table==tracksTable)return [self projectValue:table column:column.identifier row:(int)row];
     if([column.identifier isEqual:@"length"])return @(patternLengths[[songOrder[row]intValue]]);
     return [column.identifier isEqual:@"position"]?[NSString stringWithFormat:@"%02ld",row+1]:[self patternTitle:[songOrder[row]intValue]];
 }
@@ -62,7 +63,7 @@
     if(!songWindow)return;
     songStatus.stringValue=engine.playing&&engine.songPosition>=0?[NSString stringWithFormat:@"Playing entry %02d · Pattern %02d · row %02d",engine.songPosition.load()+1,engine.playingPattern.load()+1,engine.row.load()+1]:[NSString stringWithFormat:@"%lu %@ · repeats share their pattern · loops at end",songOrder.count,songOrder.count==1?@"entry":@"entries"];
 }
--(void)newLengthChanged:(id)sender {newPatternLength=(int)newLengthMenu.indexOfSelectedItem+1;[self markChanged];[self message:[NSString stringWithFormat:@"New patterns start at %d rows.",newPatternLength]];}
+-(void)newLengthChanged:(id)sender {newPatternLength=(int)newLengthMenu.indexOfSelectedItem+1;[projectNewLength selectItemAtIndex:newPatternLength-1];[self markChanged];[self message:[NSString stringWithFormat:@"New patterns start at %d rows.",newPatternLength]];}
 -(void)showSong:(id)sender {
     if(!songWindow){
         songWindow=[[EffectsWindow alloc]initWithContentRect:NSMakeRect(0,0,540,550) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];songWindow.title=@"Patterns & Song";songWindow.releasedWhenClosed=NO;songWindow.trackerWindow=self.window;songWindow.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];

@@ -1,6 +1,10 @@
 #define TRACKER_TEST_MAIN
 #include "../src/main.mm"
 #include <cassert>
+#include <fstream>
+#include <sstream>
+#include "project/Project.hpp"
+#include "project/ProjectWriter.hpp"
 int main(){@autoreleasepool {
     [NSApplication sharedApplication];testMode=true;
     TrackerView* v=[[TrackerView alloc]initWithFrame:NSMakeRect(0,0,1000,840)];
@@ -106,6 +110,24 @@ int main(){@autoreleasepool {
       assert([w performKeyEquivalent:model]&&w.firstResponder==t->synthModel);
       [t showTab:TabPattern];assert(![w performKeyEquivalent:model]);   // only while the synth shows
       w.contentView=[NSView new];}
+     // The Project area: patterns and tracks chosen there are the pattern's; names, length, a track's
+     // motion in this pattern, and the track's effects underneath.
+     {Project core;std::string why;std::ifstream in("tests/fixtures/demo-v18.trkr");std::stringstream text;text<<in.rdbuf();assert(parseProject(text.str(),core,why));
+      core.motions[2]=newMotion(AcidEngine);core.motionNames[2]="SWEEP";core.motions[5]=newMotion(MotionSamples);
+      const std::string written=writeProject(core);NSDictionary* d=[NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:written.data() length:written.size()] options:0 error:nil];assert([t restoreProject:d]);}
+     [t chooseTab:TabProject];assert(t->currentTab==TabProject&&t->patternsTable&&[t->tracksTable isDescendantOf:t->tabHost]&&[t->trackFxRows[0][0] isDescendantOf:t->tabHost]);
+     assert(t->patternsTable.numberOfRows==(NSInteger)t->patterns.size()&&t->tracksTable.numberOfRows==Tracks);
+     [t newPattern:nil];const int fresh=(int)t->patterns.size()-1;[t chooseTab:TabProject];assert(t->selectedPattern==fresh&&t->patternsTable.selectedRow==fresh);
+     [t->patternsTable selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];assert(t->selectedPattern==0);
+     [t->tracksTable selectRowIndexes:[NSIndexSet indexSetWithIndex:5] byExtendingSelection:NO];assert(t->selectedTrack==5&&[t->projectTrackLabel.stringValue isEqual:@"TRACK 06"]);
+     t->projectTrackName.stringValue=@"Acid";[t projectNameChanged:t->projectTrackName];assert([t->trackNames[5] isEqual:@"Acid"]);
+     t->projectPatternName.stringValue=@"Verse";[t projectNameChanged:t->projectPatternName];assert([[t patternNameList][0] isEqual:@"Verse"]);
+     [t->projectPatternLength selectItemAtIndex:15];[t projectLengthChanged:nil];assert(t->patternLengths[0]==16);
+     assert(t->projectTrackMotion.numberOfItems==3);[t->projectTrackMotion selectItemWithTag:2];[t projectMotionChanged:nil];
+     assert([t motionOfPattern:0 track:5]==2&&[[t project][@"patternMotions"][0][5]intValue]==2);
+     [t duplicatePattern:nil];assert([t motionOfPattern:(int)t->patterns.size()-1 track:5]==2&&[[t project][@"patternMotions"]count]==t->patterns.size());
+     {Project back;std::string why;NSData* saved=[NSJSONSerialization dataWithJSONObject:[t project] options:0 error:nil];assert(parseProject(std::string((const char*)saved.bytes,saved.length),back,why));assert(back.patternMotions[0][5]==2&&back.motionNames[2]=="SWEEP");}
+     [t showTab:TabPattern];[t showTrackFx:nil];assert(t->currentTab==TabProject);
      // A look at each area, when asked for (OCKM_SNAPSHOTS=folder).
      if(const char* dir=getenv("OCKM_SNAPSHOTS"))for(int a=0;a<TrackerTabs;a++){[t chooseTab:a];[t layoutSubtreeIfNeeded];NSBitmapImageRep* rep=[t bitmapImageRepForCachingDisplayInRect:t.bounds];[t cacheDisplayInRect:t.bounds toBitmapImageRep:rep];
          [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:[NSString stringWithFormat:@"%s/area%d.png",dir,a] atomically:YES];}
