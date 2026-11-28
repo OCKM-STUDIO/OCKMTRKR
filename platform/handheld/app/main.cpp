@@ -223,7 +223,7 @@ public:
     std::string samplesRoot, projectDir;   // the browser's top folder; the open project's folder
 
     // Instrument screen
-    enum InstField { IType, ISound, ILevel, ITable, IKeys, IRoot, ITune, IFine, IOneShot, IFilter, ICutoff, IDrive, IDriveType, IEqLow, IEqMid, IEqFreq, IEqHigh, ISend, IReverb };
+    enum InstField { IType, ISound, ILevel, ITable, IKeys, IRoot, ITune, IFine, IOneShot, IFilter, ICutoff, IDrive, IDriveType, IEqLow, IEqMid, IEqFreq, IEqHigh, ISend, IReverb, IEq };
     int inst = 0, instTop = 0, instRow = 0, instFieldTop = 0;
     static constexpr int VisibleFields = 11;
     bool instList = false;   // cursor on the slot list (left) or the settings (right)
@@ -251,6 +251,7 @@ public:
     // (straight to the presets when it has only one), B goes back up.
     enum Choice { CEdit, CSample, CSynth, CBass, CDrums, CKeys, CEmpty, CPlaits, CBraids, CRings, CBss, CAcid, CFmKit, CRhodes, COrgan, CPiano, CStab, CHard, CMono };
     bool chooserOpen = false;
+    bool eqOpen = false; int eqRow = 0;   // the EQ box, from the Instrument screen's EQ row
     int chooserItem = 0;
     int chooserFamily = -1;   // the family whose engines are listed, -1 for the top
     // While a sample or preset is being chosen from that menu, B returns to it,
@@ -562,7 +563,7 @@ public:
     // ---- instrument screen ----
     InstrumentSpec& spec() { return project.instruments[size_t(inst)]; }
     std::vector<InstField> instFields() const {
-        static const std::vector<InstField> effects = {IFilter, ICutoff, IDrive, IDriveType, IEqLow, IEqMid, IEqFreq, IEqHigh, ISend, IReverb};
+        static const std::vector<InstField> effects = {IFilter, ICutoff, IDrive, IDriveType, IEq, ISend, IReverb};
         std::vector<InstField> f = project.instruments[size_t(inst)].isSynth() ? std::vector<InstField>{IType, ISound, ILevel, ITable}
                                                                                 : std::vector<InstField>{IType, ISound, ILevel, ITable, IKeys, IRoot, ITune, IFine, IOneShot};
         f.insert(f.end(), effects.begin(), effects.end());
@@ -664,12 +665,32 @@ public:
         case IEqMid: s.fx.eqMid = std::clamp(s.fx.eqMid + (dx ? dx : -dy * 6), -MaxEqGain, MaxEqGain); sendEffects(inst); break;
         case IEqFreq: s.fx.eqFreq = std::clamp(s.fx.eqFreq + (dx ? dx : -dy * 10), 0, 100); sendEffects(inst); break;
         case IEqHigh: s.fx.eqHigh = std::clamp(s.fx.eqHigh + (dx ? dx : -dy * 6), -MaxEqGain, MaxEqGain); sendEffects(inst); break;
+        case IEq: break;   // edited in its box
         }
     }
 
     void hearInstrument() { engine->push({Command::Audition, lanes[size_t(lane)].track, hearNote(), 100, inst}); }
 
+    // The EQ box: ▲▼ picks a band, A+◀▶ changes it (A+▲▼ by 6 dB, or 10 for MID AT), B+A makes it
+    // flat, X plays, B closes.
+    static constexpr InstField eqFields[] = {IEqLow, IEqMid, IEqFreq, IEqHigh};
+    void eqButton(Btn b, Input& in) {
+        const int dx = b == Left ? -1 : b == Right ? 1 : 0, dy = b == Up ? -1 : b == Down ? 1 : 0;
+        if (dx || dy) {
+            if (in.held(A)) { aUsed = true; editInstrument(eqFields[eqRow], dx, dy); }
+            else if (dy) eqRow = std::clamp(eqRow + dy, 0, 3);
+            return;
+        }
+        if (b == A && in.held(B)) { bUsed = true; auto& fx = spec().fx; fx.eqLow = fx.eqMid = fx.eqHigh = 0; fx.eqFreq = InstrumentFX{}.eqFreq; sendEffects(inst); say("EQ flat"); }
+        else if (b == X) hearInstrument();
+    }
+    std::string eqSummary(const InstrumentFX& fx) const {
+        if (!fx.eqLow && !fx.eqMid && !fx.eqHigh) return "FLAT";
+        auto band = [](const char* n, int dB) { return std::string(n) + (dB > 0 ? "+" : dB < 0 ? "" : "") + std::to_string(dB); };
+        return band("L", fx.eqLow) + " " + band("M", fx.eqMid) + " " + band("H", fx.eqHigh);
+    }
     void instrumentButton(Btn b, Input& in) {
+        if (eqOpen) { eqButton(b, in); return; }
         if (chooserOpen) { chooserButton(b); return; }
         if (browsing) { browserButton(b, in); return; }
         int dx = b == Left ? -1 : b == Right ? 1 : 0, dy = b == Up ? -1 : b == Down ? 1 : 0;
@@ -693,6 +714,7 @@ public:
                 else if (!spec().path.empty() || spec().demo >= 0) { screen = ScrSound; sampleRow = RChops; }   // the sample editor
                 else openBrowser();
             }
+            else if (fields[size_t(instRow)] == IEq) { eqOpen = true; aUsed = true; }
             else if (fields[size_t(instRow)] == ITable) { screen = ScrTable; aUsed = true; if (!spec().table.on) { tableRow = -1; tableCol = 0; } }   // off: start on its switch
             else if (fields[size_t(instRow)] == IOneShot || fields[size_t(instRow)] == IKeys) editInstrument(fields[size_t(instRow)], 1, 0);
             else if (fields[size_t(instRow)] == ILevel) { matchLevel(inst); say("Level matched: " + std::string(spec().fx.level > 0 ? "+" : "") + std::to_string(spec().fx.level) + " dB"); }
@@ -2472,6 +2494,7 @@ public:
         Screen before = screen;
         navigateTo(b);
         if (before != screen && browsing) { stopPreview(); browsing = false; }
+        if (before == ScrInstrument && screen != ScrInstrument) eqOpen = false;
         if (before == ScrSound && screen != ScrSound) { stopHeld(); stopPlaying(); if (editPending) applyEdit(); presetOpen = false; presetsFromChooser = false; }
         // Back on the Pattern screen, A writes the instrument you were just working on.
         if ((before == ScrInstrument || before == ScrSound) && screen == ScrPattern) lastInstrument = inst;
@@ -2583,7 +2606,8 @@ public:
         if (screen == ScrProject) { if (onStrip) onStrip = false; else if (projLevel > 0) { projLevel--; if (projLevel == 1) patRow = PRTracks + projTrack; else listRow = projPattern; } return; }
         if (screen == ScrPattern) { selecting = false; return; }
         if (screen == ScrInstrument) {
-            if (chooserOpen) chooserBack();
+            if (eqOpen) eqOpen = false;
+            else if (chooserOpen) chooserBack();
             else if (browsing) browseUp();
             else if (!instList) instList = true;
             return;
@@ -3193,6 +3217,7 @@ public:
                 value = b; help = "Where the middle band works, 200 Hz to 8 kHz"; break;
             }
             case IEqHigh: label = "EQ HIGH"; value = gainText(s.fx.eqHigh); help = "Above 8 kHz \x06 A+\x04\x05 6 dB"; break;
+            case IEq: label = "EQ"; value = eqSummary(s.fx); help = "Low, mid and high bands \x06 A opens them"; break;
             }
             if (fields[i] == IFilter) y += 8;
             d.textAt(x, y, label, pal::dim);
@@ -3210,7 +3235,7 @@ public:
 
         drawInfo(d, instList ? "INSTRUMENT " + two(inst + 1) + " \x06 " + instrumentName(inst) : helpText);
         if (instList) drawHints(d, {{"\x04\x05", "choose"}, {"A", "sound"}, {"\x01", "settings"}, {"X", "hear"}, {"B+A", "empty"}});
-        else drawHints(d, {{"A+\x03\x01", "change"}, {"A", fields[size_t(instRow)] == ISound ? (s.isSynth() || !s.path.empty() || s.demo >= 0 ? "edit" : "browse") : fields[size_t(instRow)] == ITable ? "edit" : fields[size_t(instRow)] == IRoot ? "detect" : fields[size_t(instRow)] == ILevel ? "match" : "toggle"}, {"X", "hear"}, {"L1/R1", "instrument"}, {"\x03", "list"}});
+        else drawHints(d, {{"A+\x03\x01", "change"}, {"A", fields[size_t(instRow)] == ISound ? (s.isSynth() || !s.path.empty() || s.demo >= 0 ? "edit" : "browse") : fields[size_t(instRow)] == ITable || fields[size_t(instRow)] == IEq ? "edit" : fields[size_t(instRow)] == IRoot ? "detect" : fields[size_t(instRow)] == ILevel ? "match" : "toggle"}, {"X", "hear"}, {"L1/R1", "instrument"}, {"\x03", "list"}});
     }
     std::string helpText;
 
@@ -3518,6 +3543,28 @@ public:
         drawHints(d, {{"\x04\x05", "hear"}, {"B+\x04\x05", "group"}, {"A", "keep"}, {"B", "cancel"}, {"X", "play"}});
     }
 
+    void drawEq(Draw& d) {
+        const InstrumentFX& fx = spec().fx;
+        const int w = 460, rowH = 34, h = 66 + 4 * rowH + 20, x = (ScreenW - w) / 2, y = 110;
+        drawOverlayBox(d, x, y, w, h);
+        d.textAt(x + 16, y + 12, fit(two(inst + 1) + " \x06 " + instrumentName(inst), 26), pal::amber);
+        d.textAt(x + 16, y + 36, "EQ", pal::dim);
+        const double hz = eqMidHz(fx.eqFreq); char at[32];
+        if (hz >= 1000) snprintf(at, sizeof at, "%.1f kHz", hz / 1000); else snprintf(at, sizeof at, "%d Hz", int(hz));
+        const std::string labels[] = {"LOW", "MID", "MID AT", "HIGH"}, values[] = {gainText(fx.eqLow), gainText(fx.eqMid), at, gainText(fx.eqHigh)};
+        const char* where[] = {"below 120 Hz", "around MID AT", "200 Hz to 8 kHz", "above 8 kHz"};
+        for (int i = 0; i < 4; i++) {
+            const int ry = y + 66 + i * rowH;
+            const bool cur = i == eqRow;
+            if (cur) d.fill(x + 8, ry - 4, w - 16, CellH + 8, pal::amber);
+            d.textAt(x + 16, ry, labels[i], cur ? pal::bg : pal::dim);
+            d.textAt(x + 16 + 9 * CellW, ry, values[i], cur ? pal::bg : pal::text);
+            d.textAt(x + 16 + 18 * CellW, ry, where[i], cur ? pal::bg : pal::faint);
+        }
+        drawInfo(d, "EQ \x06 A+\x04\x05 by " + std::string(eqRow == 2 ? "10" : "6 dB") + " \x06 B+A flat");
+        drawHints(d, {{"\x04\x05", "band"}, {"A+\x03\x01", "change"}, {"B+A", "flat"}, {"X", "hear"}, {"B", "close"}});
+    }
+
     void drawChooser(Draw& d) {
         auto items = choices();
         const int w = 440, rowH = 34, h = 70 + int(items.size()) * rowH + 30, x = (ScreenW - w) / 2, y = 88;
@@ -3685,7 +3732,7 @@ public:
         switch (screen) {
         case ScrPattern: drawPattern(d); break;
         case ScrSong: drawSong(d); break;
-        case ScrInstrument: drawInstrument(d); if (chooserOpen) drawChooser(d); break;
+        case ScrInstrument: drawInstrument(d); if (chooserOpen) drawChooser(d); if (eqOpen) drawEq(d); break;
         case ScrSound: if (presetOpen) drawPresets(d); else if (spec().isSynth()) drawSynth(d); else drawSampleEditor(d); break;
         case ScrMixer: drawMixer(d); break;
         case ScrJam: drawJam(d); break;
