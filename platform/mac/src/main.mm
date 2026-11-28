@@ -173,6 +173,7 @@ enum InstrumentSection { SectionSound, SectionEffects, SectionTable, SectionMoti
     NSArray<NSPopUpButton*>* motionTargets;NSArray<NSButton*>* motionGlides;NSArray<NSView*>* motionControls;
     NSTableView* instrumentTable;NSSegmentedControl* sectionBar;int currentSection;NSScrollView* sectionScroll;NSMutableDictionary<NSNumber*,NSView*>* sectionViews;
     BottomBar* bottomBar;NSString* barInfo;NSArray<NSString*>* barHints;NSString* barMessage;NSTimeInterval barMessageUntil;
+    InstrumentScreen* songScreen;int songRow,songTop;
     InstrumentScreen* mixerScreen;int mixStrip,returnParam;std::array<float,Tracks+3> meterShown;
     int shapeRow,shapeCol,motionEditing,mRow,mCol,mTop,motionListItem,motionDeleteArmed;BOOL motionListOpen;
     int screenPage,synthRow,controlPage,presetRow,presetTop,heldNote;BOOL presetOpen,presetsFromChooser,synthHeld;SynthPatch presetBefore,backupPatch;id presetBeforeOrigin,backupOrigin;std::shared_ptr<Sample> backupSample;NSString* backupName;NSString* backupPath;NSNumber* backupDemo;
@@ -302,7 +303,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
         }
     });
     [self refreshMidi];if(me)[self message:@"MIDI could not start. You can still use the computer keys."];
-    timer=[NSTimer scheduledTimerWithTimeInterval:1./30 repeats:YES block:^(NSTimer*){TrackerView* v=weak;if(v){[v setNeedsDisplay:YES];if(v->barMessage&&NSDate.timeIntervalSinceReferenceDate>v->barMessageUntil){v->barMessage=nil;[v->bottomBar setNeedsDisplay:YES];}[v->grid setNeedsDisplay:YES];[v refreshSongStatus];[v refreshMixerMeters];if(v->currentTab==TabMixer)[v->mixerScreen setNeedsDisplay:YES];[v refreshJam];if(v->currentTab==TabInstrument&&!folded(v,SectionMotion)&&v->engine.playing)[v->motionGrid setNeedsDisplay:YES];if(v->recoveryPending&&NSDate.timeIntervalSinceReferenceDate-v->lastRecovery>2)[v writeRecovery];}}];
+    timer=[NSTimer scheduledTimerWithTimeInterval:1./30 repeats:YES block:^(NSTimer*){TrackerView* v=weak;if(v){[v setNeedsDisplay:YES];if(v->barMessage&&NSDate.timeIntervalSinceReferenceDate>v->barMessageUntil){v->barMessage=nil;[v->bottomBar setNeedsDisplay:YES];}[v->grid setNeedsDisplay:YES];[v refreshSongStatus];[v refreshMixerMeters];if(v->currentTab==TabMixer)[v->mixerScreen setNeedsDisplay:YES];if(v->currentTab==TabSong&&v->engine.playing)[v->songScreen setNeedsDisplay:YES];[v refreshJam];if(v->currentTab==TabInstrument&&!folded(v,SectionMotion)&&v->engine.playing)[v->motionGrid setNeedsDisplay:YES];if(v->recoveryPending&&NSDate.timeIntervalSinceReferenceDate-v->lastRecovery>2)[v writeRecovery];}}];
     }
     // Snapshot the launch state before any session is restored; New Project returns to it.
     [self syncControls];freshProject=[self project];return self;
@@ -639,6 +640,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
 #include "InstrumentScreen.hpp"
 #include "BottomBar.hpp"
 #include "MixerScreen.hpp"
+#include "SongScreen.hpp"
 #include "MixerPanel.hpp"
 #include "ProjectPanel.hpp"
 #include "JamPanel.hpp"
@@ -827,7 +829,7 @@ static BOOL folded(TrackerView* v,int section){return [v->foldedSections contain
 // The controls Tab moves through in the area showing (the pattern's own keys handle Pattern).
 -(NSArray<NSView*>*)tabControls {
     if(currentTab==TabMixer)return mixerScreen?@[mixerScreen]:@[];
-    if(currentTab==TabSong)return songWindow.effectControls;
+    if(currentTab==TabSong)return songScreen?@[songScreen]:@[];
     if(currentTab==TabProject)return projectControls;
     if(currentTab==TabJam)return jamControls;
     if(currentTab==TabInstrument&&!screenSubpage)return instrumentScreen?@[instrumentScreen]:@[];
@@ -874,8 +876,8 @@ static BOOL folded(TrackerView* v,int section){return [v->foldedSections contain
 @implementation InstrumentScreen
 -(BOOL)isFlipped{return YES;}
 -(BOOL)acceptsFirstResponder{return YES;}
--(void)drawRect:(NSRect)rect{if(self.area==TabMixer)[(TrackerView*)self.tracker drawMixerScreen:self.bounds];else [(TrackerView*)self.tracker drawInstrumentScreen:self.bounds];}
--(void)mouseDown:(NSEvent*)event{[self.window makeFirstResponder:self];NSPoint p=[self convertPoint:event.locationInWindow fromView:nil];if(self.area==TabMixer)[(TrackerView*)self.tracker mixerScreenClick:p count:event.clickCount];else [(TrackerView*)self.tracker instrumentScreenClick:p count:event.clickCount];}
+-(void)drawRect:(NSRect)rect{if(self.area==TabSong)[(TrackerView*)self.tracker drawSongScreen:self.bounds];else if(self.area==TabMixer)[(TrackerView*)self.tracker drawMixerScreen:self.bounds];else [(TrackerView*)self.tracker drawInstrumentScreen:self.bounds];}
+-(void)mouseDown:(NSEvent*)event{[self.window makeFirstResponder:self];NSPoint p=[self convertPoint:event.locationInWindow fromView:nil];if(self.area==TabSong)[(TrackerView*)self.tracker songScreenClick:p count:event.clickCount];else if(self.area==TabMixer)[(TrackerView*)self.tracker mixerScreenClick:p count:event.clickCount];else [(TrackerView*)self.tracker instrumentScreenClick:p count:event.clickCount];}
 -(void)keyDown:(NSEvent*)event{if(![(TrackerView*)self.tracker instrumentScreenKey:event])[super keyDown:event];}
 -(void)keyUp:(NSEvent*)event{if(![(TrackerView*)self.tracker instrumentScreenKeyUp:event])[super keyUp:event];}
 -(void)mouseDragged:(NSEvent*)event{NSPoint p=[self convertPoint:event.locationInWindow fromView:nil];if(self.area==TabMixer)[(TrackerView*)self.tracker mixerScreenClick:p count:1];else [(TrackerView*)self.tracker synthBarDrag:p];}

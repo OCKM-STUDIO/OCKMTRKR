@@ -92,8 +92,12 @@ int main(){@autoreleasepool {
      t->patternMenu.hidden=YES;NSArray* bank=@[t->patternMenu];assert([t->patternTabViews containsObject:t->patternMenu]);
      [t showMixer:nil];assert(t->currentTab==TabMixer&&!t->tabHost.hidden&&t->gridScroll.hidden&&[t->mixerScreen isDescendantOf:t->tabHost]&&!t->mixerScreen.hidden);   // the handheld's mixer, drawn
      for(NSView* c in t->patternTabViews)assert(c.hidden);
-     [t showSong:nil];assert(t->currentTab==TabSong&&[t->songTable isDescendantOf:t->tabHost]&&!t->mixerLevels[0].window.isVisible);
-     for(NSView* c in t->tabHost.subviews)assert(c.hidden==![t->songTable isDescendantOf:c]);
+     [t showSong:nil];assert(t->currentTab==TabSong&&[t->songScreen isDescendantOf:t->tabHost]&&!t->mixerLevels[0].window.isVisible);
+     for(NSView* c in t->tabHost.subviews)assert(c.hidden==![t->songScreen isDescendantOf:c]);
+     {auto k=[&](unsigned short code,NSString* chars,NSEventModifierFlags flags){return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:flags timestamp:0 windowNumber:0 context:nil characters:chars charactersIgnoringModifiers:chars isARepeat:NO keyCode:code];};
+      const NSUInteger entries=t->songOrder.count;t->songRow=0;[t songScreenKey:k(7,@"x",0)];assert(t->songOrder.count==entries+1&&t->songRow==1&&[t->songOrder[1] isEqual:t->songOrder[0]]);   // X: another below
+      const NSUInteger patternsBefore=t->patterns.size();for(NSUInteger n=0;n<patternsBefore;n++)[t songScreenKey:k(124,@"",NSEventModifierFlagOption)];assert(t->patterns.size()==patternsBefore+1&&[t->songOrder[1]intValue]==(int)patternsBefore);   // past the last: a new pattern
+      [t songScreenKey:k(51,@"",0)];assert(t->songOrder.count==entries);}
      for(int a=0;a<TrackerTabs;a++){[t chooseTab:a];assert(t->currentTab==a&&t->tabBar.selectedSegment==a);}
      [t showTab:TabPattern];assert(!t->gridScroll.hidden);for(NSView* c in t->patternTabViews)assert(c.hidden==[bank containsObject:c]);
      t->patternMenu.hidden=NO;

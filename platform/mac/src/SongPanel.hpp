@@ -95,5 +95,8 @@
         keys.frame=NSMakeRect(500,74,480,34);keys.textColor=NSColor.secondaryLabelColor;keys.font=[NSFont systemFontOfSize:11];[v addSubview:keys];
         songWindow.effectControls=@[songTable,songPatternMenu,add,remove,up,down,play,stop,edit];
     }
-    [newLengthMenu selectItemAtIndex:newPatternLength-1];[self syncSong];if(songTable.selectedRow<0)[songTable selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];[self adoptTab:TabSong from:songWindow];[self showTab:TabSong];[self.window makeKeyAndOrderFront:nil];[self.window makeFirstResponder:songTable];
+    [newLengthMenu selectItemAtIndex:newPatternLength-1];[self syncSong];if(songTable.selectedRow<0)[songTable selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];[self adoptTab:TabSong from:songWindow];
+    // The handheld's Song screen, drawn, in front of the old panel (which goes in the last step).
+    if(!songScreen){songScreen=[[InstrumentScreen alloc]initWithFrame:tabHost.bounds];songScreen.tracker=self;songScreen.area=TabSong;songScreen.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;[songScreen setAccessibilityLabel:@"Song"];[tabHost addSubview:songScreen];tabViews[@(TabSong)]=songScreen;}
+    songRow=std::max(0,(int)songTable.selectedRow);[self showTab:TabSong];[self.window makeKeyAndOrderFront:nil];[self.window makeFirstResponder:songScreen];
 }
