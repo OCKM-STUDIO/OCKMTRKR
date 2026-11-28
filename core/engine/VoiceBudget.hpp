@@ -62,8 +62,9 @@ inline VoiceBudget rg40xxvBudget() {
     // November 2026. BSS is costed with Swarm at full (3.01 without it).
     b.bss = 4.49f;
     b.acid = 6.77f;
-    // An FM Kit hit: a guess until measured on the handheld with `voice_bench --drums`.
-    b.fmDrum = 1.5f;
+    // An FM Kit hit, measured with `voice_bench --drums` on 28 November 2026: the dearest drum
+    // (snare 2.01; kick, toms and perc about 1.8; clap 1.69).
+    b.fmDrum = 2.01f;
     // A keys note, each (Rhodes, organ, piano, stab, hard stab), measured with
     // `voice_bench --keys` on 28 November 2026. Hard stab's seven layers cost five Rhodes notes.
     b.keys = {2.87f, 2.02f, 4.67f, 1.86f, 10.02f};
