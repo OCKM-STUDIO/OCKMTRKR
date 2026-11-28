@@ -658,7 +658,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     v.frame=NSMakeRect(0,tabHost.bounds.size.height-v.frame.size.height,v.frame.size.width,v.frame.size.height);[tabHost addSubview:v];tabViews[@(tab)]=v;return v;
 }
 // The Instrument area: the 48 instruments down the left; on the right one page that reads top
-// down: Sound, Effects, Table, Motion (they were windows of their own). The bar jumps to a section.
+// down: Sound, Effects, Shape, Motion (they were windows of their own). The bar jumps to a section.
 -(NSView*)buildInstrumentTab {
     const CGFloat width=std::max(1000.,tabHost.bounds.size.width),height=tabHost.bounds.size.height;
     NSView* v=[[NSView alloc]initWithFrame:NSMakeRect(0,0,width,height)];v.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
@@ -666,7 +666,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     instrumentTable=[[NSTableView alloc]initWithFrame:list.bounds];instrumentTable.rowHeight=20;instrumentTable.headerView=nil;instrumentTable.allowsEmptySelection=NO;
     NSTableColumn* column=[[NSTableColumn alloc]initWithIdentifier:@"instrument"];column.width=210;[instrumentTable addTableColumn:column];
     instrumentTable.dataSource=self;instrumentTable.delegate=self;[instrumentTable setAccessibilityLabel:@"Instruments"];list.documentView=instrumentTable;[v addSubview:list];
-    sectionBar=[NSSegmentedControl segmentedControlWithLabels:@[@"Sound",@"Effects",@"Table",@"Motion"] trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(sectionClicked:)];
+    sectionBar=[NSSegmentedControl segmentedControlWithLabels:@[@"Sound",@"Effects",@"Shape",@"Motion"] trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(sectionClicked:)];
     sectionBar.frame=NSMakeRect(266,height-37,420,28);sectionBar.segmentDistribution=NSSegmentDistributionFillEqually;[sectionBar setAccessibilityLabel:@"Jump to section"];sectionBar.autoresizingMask=NSViewMinYMargin;[v addSubview:sectionBar];
     NSButton* audition=[NSButton buttonWithTitle:@"▶ Audition C4" target:self action:@selector(audition:)];audition.bezelStyle=NSBezelStyleRounded;audition.frame=NSMakeRect(700,height-39,130,32);audition.autoresizingMask=NSViewMinYMargin;[v addSubview:audition];
     NSButton* edit=[NSButton buttonWithTitle:@"Edit Sample… ⇧⌘E" target:self action:@selector(showSampleEditor:)];edit.bezelStyle=NSBezelStyleRounded;edit.frame=NSMakeRect(835,height-39,165,32);edit.autoresizingMask=NSViewMinYMargin;[v addSubview:edit];
@@ -677,7 +677,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     if(synthPreferences)for(NSNumber* n in [synthPreferences arrayForKey:@"foldedInstrumentSections"]?:@[])if(n.intValue>SectionSound&&n.intValue<InstrumentSections)[foldedSections addIndex:n.intValue];
     for(int s=0;s<InstrumentSections;s++){
         NSView* head=[[NSView alloc]initWithFrame:NSMakeRect(0,0,700,30)];
-        NSTextField* title=[NSTextField labelWithString:@[@"SOUND",@"EFFECTS",@"TABLE",@"MOTION"][s]];title.frame=NSMakeRect(0,6,200,18);title.font=[NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightBold];title.textColor=accent();[head addSubview:title];
+        NSTextField* title=[NSTextField labelWithString:@[@"SOUND",@"EFFECTS",@"SHAPE",@"MOTION"][s]];title.frame=NSMakeRect(0,6,200,18);title.font=[NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightBold];title.textColor=accent();[head addSubview:title];
         if(s>SectionSound){NSButton* fold=[NSButton buttonWithTitle:@"" target:self action:@selector(foldSection:)];fold.bezelStyle=NSBezelStyleDisclosure;[fold setButtonType:NSButtonTypePushOnPushOff];fold.frame=NSMakeRect(80,4,22,22);fold.tag=s;[fold setAccessibilityLabel:[NSString stringWithFormat:@"Show %@",title.stringValue.capitalizedString]];[head addSubview:fold];}
         sectionHeads[@(s)]=head;[instrumentPage addSubview:head];[instrumentPage addSubview:[self sectionView:s]];
     }
