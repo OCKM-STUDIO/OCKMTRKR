@@ -27,7 +27,7 @@
     if(p.y>=40)selectedRow=std::clamp(int((p.y-40)/17),0,[self patternLength]-1);[self followStepInstrument];
 }
 -(void)drawGrid {
-    [color(.045,.06,.075)setFill];NSRectFill(grid.bounds);int lanes=[self totalColumns];NSRect visible=grid.visibleRect;int first=std::max(0,int((NSMinX(visible)-48)/156)),last=std::min(lanes,int(std::ceil((NSMaxX(visible)-48)/156)));
+    [pal(palBg)setFill];NSRectFill(grid.bounds);int lanes=[self totalColumns];NSRect visible=grid.visibleRect;int first=std::max(0,int((NSMinX(visible)-48)/156)),last=std::min(lanes,int(std::ceil((NSMaxX(visible)-48)/156)));
     for(int lane=first;lane<last;lane++){int t=[self trackForLane:lane],n=[self noteColumnForLane:lane];double x=48+lane*156;
         [color(t==selectedTrack?.13:.08,.15,.16)setFill];NSRectFill(NSMakeRect(x,0,150,grid.bounds.size.height));
         text([trackNames[t] length]?[NSString stringWithFormat:@"%02d %@ · NOTE %d",t+1,trackNames[t],n+1]:[NSString stringWithFormat:@"TRACK %02d · NOTE %d",t+1,n+1],x+4,3,10,t==selectedTrack?accent():ink(),true);
@@ -35,13 +35,13 @@
     }
     int c0=anchorRow<0?[self column]:std::min(anchorColumn,[self column]),c1=anchorRow<0?[self column]:std::max(anchorColumn,[self column]);
     int r0=anchorRow<0?selectedRow:std::min(anchorRow,selectedRow),r1=anchorRow<0?selectedRow:std::max(anchorRow,selectedRow);
-    for(int r=0;r<[self patternLength];r++){double y=40+r*17;if(r%4==0){[color(.13,.18,.2)setFill];NSRectFill(NSMakeRect(0,y,grid.bounds.size.width,17));}if(engine.playing&&engine.playingPattern==selectedPattern&&engine.row==r){[color(.12,.32,.23)setFill];NSRectFill(NSMakeRect(0,y,grid.bounds.size.width,17));}text([NSString stringWithFormat:@"%02d",r+1],10,y+1,11,color(.5,.58,.64),true);
+    for(int r=0;r<[self patternLength];r++){double y=40+r*17;if(r%4==0){[pal(palBeat)setFill];NSRectFill(NSMakeRect(0,y,grid.bounds.size.width,17));}if(engine.playing&&engine.playingPattern==selectedPattern&&engine.row==r){[pal(palSelect)setFill];NSRectFill(NSMakeRect(0,y,grid.bounds.size.width,17));}text([NSString stringWithFormat:@"%02d",r+1],10,y+1,11,pal(palDim),true);
         for(int lane=first;lane<last;lane++){double x=48+lane*156;Cell c=[self cellAtRow:r lane:lane];
             NSArray* values=[self cellTexts:c];const bool slice=c.note>=0&&c.instrument>=0&&!engine.samples[c.instrument].synth&&engine.samples[c.instrument].sliceKeys;
             const bool missing=slice&&(c.note<SliceBaseNote||c.note-SliceBaseNote>=engine.samples[c.instrument].sliceCount());
-            for(int f=0;f<5;f++){double fx=x+f*30;int col=lane*5+f;if(anchorRow>=0&&r>=r0&&r<=r1&&col>=c0&&col<=c1){[color(.17,.3,.28)setFill];NSRectFill(NSMakeRect(fx,y,30,17));}
-                if(r==selectedRow&&col==[self column]){[color(.25,.45,.32)setFill];NSRectFill(NSMakeRect(fx,y,30,17));[accent()setStroke];NSFrameRect(NSMakeRect(fx,y,30,17));}
-                text(values[f],fx+3,y+2,10,f==0&&missing?color(.85,.36,.3):f==0&&slice?color(.95,.76,.48):f>=3&&c.effect?accent():c.note<0?color(.42,.5,.55):ink(),true);
+            for(int f=0;f<5;f++){double fx=x+f*30;int col=lane*5+f;if(anchorRow>=0&&r>=r0&&r<=r1&&col>=c0&&col<=c1){[pal(palKey)setFill];NSRectFill(NSMakeRect(fx,y,30,17));}
+                if(r==selectedRow&&col==[self column]){[pal(palSelect)setFill];NSRectFill(NSMakeRect(fx,y,30,17));[accent()setStroke];NSFrameRect(NSMakeRect(fx,y,30,17));}
+                text(values[f],fx+3,y+2,10,f==0&&missing?pal(palRed):f==0&&slice?pal(palGold):f>=3&&c.effect?accent():c.note<0?pal(palFaint):ink(),true);
             }
         }
     }

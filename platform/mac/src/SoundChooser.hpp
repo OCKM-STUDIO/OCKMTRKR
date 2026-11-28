@@ -105,7 +105,7 @@ static NSArray<NSString*>* chooserEngineTitles(){return @[@"Braids",@"Plaits",@"
     }
     sampleModeHidden=hide;
     if(!sampleSide){
-        for(NSButton* b in engineButtons){const BOOL on=synth&&b.tag==synthPatches[selectedInstrument].engine;b.state=on?NSControlStateValueOn:NSControlStateValueOff;b.bezelColor=on?color(.16,.5,.3):nil;}
+        for(NSButton* b in engineButtons){const BOOL on=synth&&b.tag==synthPatches[selectedInstrument].engine;b.state=on?NSControlStateValueOn:NSControlStateValueOff;b.bezelColor=on?pal(palSelect):nil;}
         soundSettingsHead.hidden=!synth;
         [self rebuildSoundRows];syncingSoundList=YES;[soundList reloadData];
         NSInteger pick=-1;if(synth){id origin=synthPresetOrigins[@(selectedInstrument)];NSDictionary* preset=origin?[self synthPresetWithID:origin engine:synthPatches[selectedInstrument].engine]:nil;

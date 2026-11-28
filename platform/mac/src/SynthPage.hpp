@@ -156,7 +156,7 @@ static NSString* synthFieldLabel(int f,const SynthPatch& p){
 // ---- drawing ----
 static NSString* envelopeText(int v){const double s=envelopeSeconds(v);return s<1?[NSString stringWithFormat:@"%d ms",int(s*1000+.5)]:[NSString stringWithFormat:@"%.1f s",s];}
 -(void)drawSynthPage:(NSRect)b {
-    [color(.045,.06,.075) setFill];NSRectFill(b);
+    [pal(palBg) setFill];NSRectFill(b);
     if(presetOpen){[self drawPresetsPage:b];return;}
     const SynthPatch& p=synthPatches[selectedInstrument];
     text([NSString stringWithFormat:@"%02d · %@",selectedInstrument+1,[engineName(p.engine) uppercaseString]],16,ScreenTop+3,14,accent(),true);
@@ -168,29 +168,29 @@ static NSString* envelopeText(int v){const double s=envelopeSeconds(v);return s<
         const int f=fields[k];const BOOL cur=int(k)==synthRow;const NSRect row=[self synthRowRect:(int)k bounds:b];const CGFloat y=row.origin.y;
         if(pages&&k==1){CGFloat x=16;const CGFloat py=y-ScreenRow-14;
             for(int g=0;g<enginePageCount(p.engine);g++){NSString* n=[NSString stringWithFormat:@" %s ",enginePages(p.engine)[g].name];const CGFloat w=n.length*8.2;
-                if(g==controlPage){[color(.95,.76,.48) setFill];NSRectFill(NSMakeRect(x,py,w,ScreenRow-2));}text(n,x,py+3,13,g==controlPage?color(.05,.08,.08):dimInk(),true);x+=w+8;}
+                if(g==controlPage){[pal(palGold) setFill];NSRectFill(NSMakeRect(x,py,w,ScreenRow-2));}text(n,x,py+3,13,g==controlPage?pal(palBg):dimInk(),true);x+=w+8;}
             text(@"← → page",x+8,py+3,11,faintInk(),true);}
         if(cur){[accent() setFill];NSRectFill(NSMakeRect(12,y,140,ScreenRow));}
-        text(synthFieldLabel(f,p),16,y+3,13,cur?color(.05,.08,.08):dimInk(),true);
+        text(synthFieldLabel(f,p),16,y+3,13,cur?pal(palBg):dimInk(),true);
         const NSRect bar=[self synthBarRect:row];
         if(f==SPreset){const int at=[self presetOf];
             if(at<0)text(synthPresetOrigins[@(selectedInstrument)]?@"one of yours":@"none",bar.origin.x,y+3,13,faintInk(),true);
-            else{const BuiltInPreset& bp=builtInPresets(p.engine)[at];text(@(bp.name),bar.origin.x,y+3,13,ink(),true);text(samePatch(p,bp.patch)?@(presetGroupNames[bp.group]):@"edited",bar.origin.x+(strlen(bp.name)+1)*8.2,y+3,13,samePatch(p,bp.patch)?faintInk():color(.95,.64,.23),true);}
+            else{const BuiltInPreset& bp=builtInPresets(p.engine)[at];text(@(bp.name),bar.origin.x,y+3,13,ink(),true);text(samePatch(p,bp.patch)?@(presetGroupNames[bp.group]):@"edited",bar.origin.x+(strlen(bp.name)+1)*8.2,y+3,13,samePatch(p,bp.patch)?faintInk():pal(palAmber),true);}
         }else if(f==SModel)text([NSString stringWithFormat:@"%d %s",p.model+1,engineModelName(p.engine,p.model)],bar.origin.x,y+3,13,ink(),true);
         else if(f>=SControl&&engineControls(p.engine)[f-SControl].options[0]){
             const EngineControl& c=engineControls(p.engine)[f-SControl];NSArray* opts=[@(c.options) componentsSeparatedByString:@"|"];const int v=synthValue(synthPatches[selectedInstrument],f)-c.min;
-            if(c.max-c.min>2){NSString* o=[NSString stringWithFormat:@" %@ ",[opts[(NSUInteger)std::clamp(v,0,(int)opts.count-1)] uppercaseString]];[(cur?accent():color(.56,.72,1)) setFill];NSRectFill(NSMakeRect(bar.origin.x,y,o.length*8.2,ScreenRow-2));text(o,bar.origin.x,y+3,13,color(.05,.08,.08),true);text([NSString stringWithFormat:@"%d/%d",v+1,c.max-c.min+1],bar.origin.x+o.length*8.2+10,y+3,12,faintInk(),true);}
-            else{CGFloat x=bar.origin.x;for(NSUInteger o=0;o<opts.count;o++){NSString* s=[NSString stringWithFormat:@" %@ ",[opts[o] uppercaseString]];if((int)o==v){[(cur?accent():color(.56,.72,1)) setFill];NSRectFill(NSMakeRect(x,y,s.length*8.2,ScreenRow-2));}text(s,x,y+3,13,(int)o==v?color(.05,.08,.08):faintInk(),true);x+=s.length*8.2+8;}}
+            if(c.max-c.min>2){NSString* o=[NSString stringWithFormat:@" %@ ",[opts[(NSUInteger)std::clamp(v,0,(int)opts.count-1)] uppercaseString]];[(cur?accent():pal(palBlue)) setFill];NSRectFill(NSMakeRect(bar.origin.x,y,o.length*8.2,ScreenRow-2));text(o,bar.origin.x,y+3,13,pal(palBg),true);text([NSString stringWithFormat:@"%d/%d",v+1,c.max-c.min+1],bar.origin.x+o.length*8.2+10,y+3,12,faintInk(),true);}
+            else{CGFloat x=bar.origin.x;for(NSUInteger o=0;o<opts.count;o++){NSString* s=[NSString stringWithFormat:@" %@ ",[opts[o] uppercaseString]];if((int)o==v){[(cur?accent():pal(palBlue)) setFill];NSRectFill(NSMakeRect(x,y,s.length*8.2,ScreenRow-2));}text(s,x,y+3,13,(int)o==v?pal(palBg):faintInk(),true);x+=s.length*8.2+8;}}
         }else{
             const int v=synthValue(synthPatches[selectedInstrument],f),low=f>=SControl?engineControls(p.engine)[f-SControl].min:0,high=f>=SControl?engineControls(p.engine)[f-SControl].max:100;
-            [color(.16,.2,.24) setFill];NSRectFill(bar);[(cur?accent():color(.56,.72,1)) setFill];NSRectFill(NSMakeRect(bar.origin.x,bar.origin.y,bar.size.width*(v-low)/std::max(1,high-low),bar.size.height));
+            [pal(palKey) setFill];NSRectFill(bar);[(cur?accent():pal(palBlue)) setFill];NSRectFill(NSMakeRect(bar.origin.x,bar.origin.y,bar.size.width*(v-low)/std::max(1,high-low),bar.size.height));
             NSString* value=low<0&&v>0?[NSString stringWithFormat:@"+%d",v]:@(v).stringValue;if(f==SAttack||f==SDecay||f==SRelease)value=[NSString stringWithFormat:@"%-5@%@",value,envelopeText(v)];
-            text(value,NSMaxX(bar)+14,y+3,13,cur?ink():color(.75,.78,.82),true);
+            text(value,NSMaxX(bar)+14,y+3,13,cur?ink():pal(palSoft),true);
         }
     }
     // What the model is, and what this row does on it.
     const int f=fields[size_t(synthRow)];CGFloat ty=NSMaxY([self synthRowRect:(int)fields.size()-1 bounds:b])+18;
-    NSDictionary* soft=@{NSFontAttributeName:[NSFont systemFontOfSize:12],NSForegroundColorAttributeName:faintInk()};NSDictionary* main=@{NSFontAttributeName:[NSFont systemFontOfSize:13],NSForegroundColorAttributeName:color(.75,.78,.82)};
+    NSDictionary* soft=@{NSFontAttributeName:[NSFont systemFontOfSize:12],NSForegroundColorAttributeName:faintInk()};NSDictionary* main=@{NSFontAttributeName:[NSFont systemFontOfSize:13],NSForegroundColorAttributeName:pal(palSoft)};
     const CGFloat w=std::min(640.,b.size.width-32);
     if(f!=SModel&&f!=SPreset){NSString* m=[self synthFieldHelp:SModel];if(m.length){NSRect r=[m boundingRectWithSize:NSMakeSize(w,200) options:NSStringDrawingUsesLineFragmentOrigin attributes:soft];[m drawWithRect:NSMakeRect(16,ty,w,r.size.height) options:NSStringDrawingUsesLineFragmentOrigin attributes:soft];ty+=r.size.height+8;}}
     NSString* h=[self synthFieldHelp:f];[h drawWithRect:NSMakeRect(16,ty,w,120) options:NSStringDrawingUsesLineFragmentOrigin attributes:main];
@@ -199,17 +199,17 @@ static NSString* envelopeText(int v){const double s=envelopeSeconds(v);return s<
 -(void)drawPresetsPage:(NSRect)b {
     const SynthPatch& p=synthPatches[selectedInstrument];const BuiltInPreset* list=builtInPresets(p.engine);const int count=builtInPresetCount(p.engine);
     presetRow=std::clamp(presetRow,-1,count-1);
-    [color(.09,.12,.14) setFill];NSRectFill(NSMakeRect(0,ScreenTop,b.size.width,ScreenRow+4));
+    [pal(palPanel) setFill];NSRectFill(NSMakeRect(0,ScreenTop,b.size.width,ScreenRow+4));
     text([NSString stringWithFormat:@"%02d · %@ PRESETS",selectedInstrument+1,[engineName(p.engine) uppercaseString]],8,ScreenTop+4,13,ink(),true);
     NSString* pos=presetRow<0?@"INIT":[NSString stringWithFormat:@"%d / %d",presetRow+1,count];text(pos,b.size.width-8-pos.length*8.2,ScreenTop+4,13,dimInk(),true);
     const CGFloat listY=ScreenTop+ScreenRow*2+6;const int rows=std::max(1,int((b.size.height-listY-ScreenRow*2)/ScreenRow)),shown=presetRow+1;
     presetTop=std::clamp(presetTop,std::max(0,shown-rows+1),shown);
     for(int r=0;r<rows&&presetTop+r<=count;r++){
-        const int n=presetTop+r-1;const CGFloat y=listY+r*ScreenRow;const BOOL cur=n==presetRow;NSColor* on=cur?color(.05,.08,.08):nil;
+        const int n=presetTop+r-1;const CGFloat y=listY+r*ScreenRow;const BOOL cur=n==presetRow;NSColor* on=cur?pal(palBg):nil;
         if(cur){[accent() setFill];NSRectFill(NSMakeRect(0,y,b.size.width,ScreenRow));}
         if(n<0){text(@"Init",8+7*8.2,y+3,13,on?:ink(),true);text(@"a blank sound to start from",8+25*8.2,y+3,13,on?:faintInk(),true);continue;}
         const BuiltInPreset& bp=list[n];const BOOL first=n==0||list[n-1].group!=bp.group;
-        if(first&&!cur){[color(.14,.18,.2) setFill];NSRectFill(NSMakeRect(8,y,b.size.width-16,1));}
+        if(first&&!cur){[pal(palLine) setFill];NSRectFill(NSMakeRect(8,y,b.size.width-16,1));}
         if(first||cur)text(@(presetGroupNames[bp.group]),8,y+3,13,on?:dimInk(),true);
         text(@(bp.name),8+7*8.2,y+3,13,on?:ink(),true);text(@(engineModelName(p.engine,bp.patch.model)),8+25*8.2,y+3,13,on?:faintInk(),true);
     }

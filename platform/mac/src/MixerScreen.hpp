@@ -70,31 +70,31 @@ static NSString* panWords(int pan){return pan==50?@"CENTRE":pan<50?[NSString str
     [mixerScreen setNeedsDisplay:YES];
 }
 -(void)drawMixerScreen:(NSRect)b {
-    [color(.045,.06,.075) setFill];NSRectFill(b);
+    [pal(palBg) setFill];NSRectFill(b);
     const CGFloat stripW=std::min(52.,(b.size.width-40)/(MasterStrip+1)),faderTop=ScreenTop+ScreenRow+10,faderH=std::max(160.,b.size.height-faderTop-140);
-    NSColor* blue=color(.56,.72,1);NSColor* gold=color(.95,.76,.48);NSColor* red=color(.79,.34,.29);
+    NSColor* blue=pal(palBlue);NSColor* gold=pal(palGold);NSColor* red=pal(palRed);
     BOOL anySolo=NO;for(const auto& m:trackMix)anySolo=anySolo||m.solo;
     for(int i=0;i<=MasterStrip;i++){
         const BOOL master=i==MasterStrip,isReturn=i==DelayStrip||i==ReverbStrip,cur=i==mixStrip;const CGFloat sx=[self stripX:i width:b.size.width];
         if(cur){[selectFill() setFill];NSRectFill(NSMakeRect(sx,ScreenTop-2,stripW-4,faderH+ScreenRow*6));}
-        if(i==DelayStrip||master){[color(.14,.18,.2) setFill];NSRectFill(NSMakeRect(sx-7,ScreenTop,1,faderH+ScreenRow*5));}
+        if(i==DelayStrip||master){[pal(palLine) setFill];NSRectFill(NSMakeRect(sx-7,ScreenTop,1,faderH+ScreenRow*5));}
         NSString* label=master?@"MS":i==DelayStrip?@"DL":i==ReverbStrip?@"RV":[NSString stringWithFormat:@"%02d",i+1];
         text(label,sx+(stripW-4)/2-CellWidth,ScreenTop+3,13,cur?accent():isReturn?gold:dimInk(),true);
         const int level=master?(int)volume.integerValue:i==DelayStrip?delaySettings.mix:i==ReverbStrip?reverbSettings.mix:trackMix[i].level;
         const BOOL silent=!master&&!isReturn&&(trackMix[i].mute||(anySolo&&!trackMix[i].solo));
         const CGFloat fx=sx+(stripW-4)/2-10;const int y=faderY(level,faderTop,faderH);
-        [color(.16,.2,.24) setFill];NSRectFill(NSMakeRect(fx,faderTop,10,faderH));
+        [pal(palKey) setFill];NSRectFill(NSMakeRect(fx,faderTop,10,faderH));
         if(!master&&!isReturn){[dimInk() setFill];NSRectFill(NSMakeRect(fx-3,faderY(100,faderTop,faderH),16,1));}
         const BOOL levelPicked=!isReturn||returnParam==0;
         [(silent?faintInk():cur&&levelPicked?accent():isReturn?gold:blue) setFill];NSRectFill(NSMakeRect(fx,y,10,faderTop+faderH-y));
         if(!isReturn){const float now=master?engine.peak.load():engine.trackPeaks[size_t(i)].load();meterShown[size_t(i)]=std::max(now,meterShown[size_t(i)]*.92f);const float l=meterShown[size_t(i)];
             const double mdb=l>1e-5f?std::clamp(20*std::log10(double(l)),-48.0,0.0):-48;const CGFloat mh=(mdb+48)/48*faderH;
-            [color(.09,.12,.14) setFill];NSRectFill(NSMakeRect(fx+14,faderTop,7,faderH));if(mh>0){[(l>.98f?red:l>.5f?color(.95,.64,.23):accent()) setFill];NSRectFill(NSMakeRect(fx+14,faderTop+faderH-mh,7,mh));}}
+            [pal(palPanel) setFill];NSRectFill(NSMakeRect(fx+14,faderTop,7,faderH));if(mh>0){[(l>.98f?red:l>.5f?pal(palAmber):accent()) setFill];NSRectFill(NSMakeRect(fx+14,faderTop+faderH-mh,7,mh));}}
         const CGFloat py=faderTop+faderH+8;
-        if(isReturn){NSString* letters=i==DelayStrip?@"TF":@"ST";for(int k=0;k<2;k++)text([letters substringWithRange:NSMakeRange(k,1)],fx+2,py+14+k*ScreenRow,13,cur&&returnParam==k+1?accent():color(.75,.78,.82),true);}
+        if(isReturn){NSString* letters=i==DelayStrip?@"TF":@"ST";for(int k=0;k<2;k++)text([letters substringWithRange:NSMakeRange(k,1)],fx+2,py+14+k*ScreenRow,13,cur&&returnParam==k+1?accent():pal(palSoft),true);}
         else if(!master){const TrackMix& m=trackMix[i];const CGFloat cx=sx+(stripW-4)/2,w=stripW-12,px=sx+4+m.pan*w/100;
-            [color(.14,.18,.2) setFill];NSRectFill(NSMakeRect(sx+4,py+4,w,1));[dimInk() setFill];NSRectFill(NSMakeRect(cx,py,1,9));
-            if(std::abs(px-cx)>=1){[(cur?accent():color(.75,.78,.82)) setFill];NSRectFill(NSMakeRect(std::min(cx,px),py+2,std::abs(px-cx)+1,5));}
+            [pal(palLine) setFill];NSRectFill(NSMakeRect(sx+4,py+4,w,1));[dimInk() setFill];NSRectFill(NSMakeRect(cx,py,1,9));
+            if(std::abs(px-cx)>=1){[(cur?accent():pal(palSoft)) setFill];NSRectFill(NSMakeRect(std::min(cx,px),py+2,std::abs(px-cx)+1,5));}
             text(@"M",fx+2,py+14,13,m.mute?red:faintInk(),true);text(@"S",fx+2,py+14+ScreenRow,13,m.solo?accent():faintInk(),true);}
     }
     NSString* info;NSArray* hints=@[@"← →",@"strip",@"⌥↑↓",@"level",@"⌥← →",@"pan",@"M",@"mute",@"S",@"solo",@"⌫",@"reset",@"Space",@"play"];

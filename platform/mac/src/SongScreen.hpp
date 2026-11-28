@@ -33,7 +33,7 @@
     if(r>=0&&r<(int)songOrder.count){songRow=r;[self songRowChanged];if(count>1)[self editSongPattern:nil];}
 }
 -(void)drawSongScreen:(NSRect)b {
-    [color(.045,.06,.075) setFill];NSRectFill(b);NSColor* gold=color(.95,.76,.48);NSColor* blue=color(.56,.72,1);
+    [pal(palBg) setFill];NSRectFill(b);NSColor* gold=pal(palGold);NSColor* blue=pal(palBlue);
     const CGFloat listY=ScreenTop+ScreenRow+4,mapX=8+28*CellWidth;const int rows=std::max(1,int((b.size.height-listY)/ScreenRow));
     text([NSString stringWithFormat:@"SONG · %lu %@",(unsigned long)songOrder.count,songOrder.count==1?@"ENTRY":@"ENTRIES"],8,ScreenTop+3,14,accent(),true);
     text(@"TRACKS 1-16",mapX,ScreenTop+3,13,faintInk(),true);
@@ -46,9 +46,9 @@
         text([NSString stringWithFormat:@"%03d",e+1],8+CellWidth,y+3,13,cur?ink():faintInk(),true);
         text([NSString stringWithFormat:@"P%02d",p+1],8+5*CellWidth,y+3,13,cur?accent():gold,true);
         NSString* name=p<(int)patternNames.count?patternNames[(NSUInteger)p]:@"";
-        text(name.length?name:[NSString stringWithFormat:@"%02d STEPS",patternLengths[size_t(p)]],8+9*CellWidth,y+3,13,cur?color(.75,.78,.82):name.length?gold:dimInk(),true);
+        text(name.length?name:[NSString stringWithFormat:@"%02d STEPS",patternLengths[size_t(p)]],8+9*CellWidth,y+3,13,cur?pal(palSoft):name.length?gold:dimInk(),true);
         const auto used=[self tracksUsed:p];
-        for(int t=0;t<Tracks;t++){[(used[size_t(t)]?(cur?accent():blue):color(.16,.2,.24)) setFill];NSRectFill(NSMakeRect(mapX+t*16,y+6,12,10));}
+        for(int t=0;t<Tracks;t++){[(used[size_t(t)]?(cur?accent():blue):pal(palKey)) setFill];NSRectFill(NSMakeRect(mapX+t*16,y+6,12,10));}
     }
     const int p=[songOrder[(NSUInteger)songRow]intValue];NSString* name=p<(int)patternNames.count&&[patternNames[(NSUInteger)p] length]?[@" " stringByAppendingString:patternNames[(NSUInteger)p]]:@"";
     [self setBarInfo:[NSString stringWithFormat:@"ENTRY %03d PLAYS P%02d%@ · %02d STEPS · Return opens · ⌥← → another",songRow+1,p+1,name,patternLengths[size_t(p)]]

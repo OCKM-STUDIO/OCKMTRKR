@@ -8,7 +8,7 @@
 enum InstField { IType, ISound, ILevel, IShape, IMotion, IKeys, IRoot, ITune, IFine, IOneShot, IFilter, ICutoff, IDrive, IDriveType, IEq, IEqLow, IEqMid, IEqFreq, IEqHigh, ISend, IReverb };
 enum Choice { CEdit, CSample, CSynth, CBass, CDrums, CKeys, CPlaits, CBraids, CRings, CBss, CAcid, CMono, CFmKit, CRhodes, COrgan, CPiano, CStab, CHard, CEmpty };
 static constexpr CGFloat ScreenRow=22,ScreenListW=280,ScreenTop=14,CellWidth=7.83;   // a character of the 13 pt mono type
-static NSColor* dimInk(){return color(.55,.6,.66);}static NSColor* faintInk(){return color(.32,.37,.42);}static NSColor* selectFill(){return color(.12,.24,.22);}
+static NSColor* dimInk(){return pal(palDim);}static NSColor* faintInk(){return pal(palFaint);}static NSColor* selectFill(){return pal(palSelect);}
 static NSString* slotBadge(BOOL synth,int kind,BOOL empty,BOOL slices){
     if(synth)return kind==PlaitsEngine?@"P":kind==BraidsEngine?@"B":kind==RingsEngine?@"R":kind==BssEngine?@"b":kind==AcidEngine?@"3":kind==FmKitEngine?@"F":kind==MonoEngine?@"M":@"K";
     return empty?@" ":slices?@"#":@"S";
@@ -253,21 +253,21 @@ static NSArray<NSString*>* choiceText(Choice c,BOOL synth,BOOL used){
     if(screenPage==1){[self drawSynthPage:b];if(chooserOpen)[self drawChooser:b];return;}
     if(screenPage==2){[self drawShapePage:b];return;}
     if(screenPage==3){[self drawMotionPage:b];return;}
-    [color(.045,.06,.075) setFill];NSRectFill(b);
+    [pal(palBg) setFill];NSRectFill(b);
     // The slots.
     const int rows=std::max(1,int((b.size.height-ScreenTop-ScreenRow*2)/ScreenRow));
     screenListTop=std::clamp(screenListTop,std::max(0,selectedInstrument-rows+1),selectedInstrument);
     for(int r=0;r<rows&&screenListTop+r<Instruments;r++){
         const int n=screenListTop+r;const CGFloat y=ScreenTop+r*ScreenRow;const Sample& s=engine.samples[n];const BOOL cur=n==selectedInstrument;
         if(cur){[(screenListFocus?accent():selectFill()) setFill];NSRectFill(NSMakeRect(0,y,ScreenListW,ScreenRow));}
-        NSColor* on=cur&&screenListFocus?color(.05,.08,.08):nil;
+        NSColor* on=cur&&screenListFocus?pal(palBg):nil;
         text([NSString stringWithFormat:@"%02d",n+1],12,y+3,13,on?:faintInk(),true);
         NSString* badge=slotBadge(s.synth,synthPatches[n].engine,s.empty(),s.sliceKeys);
-        text(badge,44,y+3,13,on?:[badge isEqual:@"P"]?color(.79,.7,1):[badge isEqual:@"B"]||[badge isEqual:@"#"]?color(.95,.76,.48):accent(),true);
+        text(badge,44,y+3,13,on?:[badge isEqual:@"P"]?pal(palBlue):[badge isEqual:@"B"]||[badge isEqual:@"#"]?pal(palGold):accent(),true);
         NSString* nm=!s.synth&&s.empty()?@"Empty":names[n];if(nm.length>24)nm=[[nm substringToIndex:23] stringByAppendingString:@"…"];
         text(nm,66,y+3,13,on?:!s.synth&&s.empty()?faintInk():ink(),true);
     }
-    [color(.14,.18,.2) setFill];NSRectFill(NSMakeRect(ScreenListW+10,ScreenTop,1,rows*ScreenRow));
+    [pal(palLine) setFill];NSRectFill(NSMakeRect(ScreenListW+10,ScreenTop,1,rows*ScreenRow));
     // The chosen slot's rows.
     const CGFloat x=ScreenListW+30,valX=x+150;
     text([NSString stringWithFormat:@"%02d · %@",selectedInstrument+1,!engine.samples[selectedInstrument].synth&&engine.samples[selectedInstrument].empty()?@"Empty":names[selectedInstrument]],x,ScreenTop+3,14,accent(),true);
@@ -281,14 +281,14 @@ static NSArray<NSString*>* choiceText(Choice c,BOOL synth,BOOL used){
         NSString* v=r[1];if(v.length>30)v=[[v substringToIndex:29] stringByAppendingString:@"…"];
         if(cur){[accent() setFill];NSRectFill(NSMakeRect(valX-4,y,[self valueWidth],ScreenRow));text(@"‹",valX-20,y+2,15,accent(),true);text(@"›",valX+[self valueWidth]+2,y+2,15,accent(),true);}
         else if(k==screenRow){[selectFill() setFill];NSRectFill(NSMakeRect(valX-4,y,[self valueWidth],ScreenRow));}
-        text(v,valX,y+3,13,cur?color(.05,.08,.08):ink(),true);
+        text(v,valX,y+3,13,cur?pal(palBg):ink(),true);
         if(k==screenRow)help=r[2];
         y+=ScreenRow+2;
     }
     if(screenFieldTop+visible<(int)fields.size())text(@"▼",valX+[self valueWidth]+30,y-ScreenRow,11,faintInk(),true);
     const int used=[self usesOfInstrument:selectedInstrument];
     const CGFloat foot=b.size.height-ScreenRow;
-    if([self slotUsed])text([NSString stringWithFormat:@"A W S E D… PLAY IT · %@",engine.samples[selectedInstrument].sliceKeys&&!engine.samples[selectedInstrument].synth?@"C-4 IS #01":@"C-4 IS C-4"],x,foot-ScreenRow,11,color(.7,.74,.78),true);
+    if([self slotUsed])text([NSString stringWithFormat:@"A W S E D… PLAY IT · %@",engine.samples[selectedInstrument].sliceKeys&&!engine.samples[selectedInstrument].synth?@"C-4 IS #01":@"C-4 IS C-4"],x,foot-ScreenRow,11,pal(palSoft),true);
     text(used?[NSString stringWithFormat:@"Used on %d %@",used,used==1?@"step":@"steps"]:@"Not used in any pattern",x,foot,11,faintInk(),true);
     // The help line and the keys, as the handheld's bottom bar.
     [self setBarInfo:screenListFocus?[NSString stringWithFormat:@"INSTRUMENT %02d · %@",selectedInstrument+1,names[selectedInstrument]]:help
@@ -298,7 +298,7 @@ static NSArray<NSString*>* choiceText(Choice c,BOOL synth,BOOL used){
 }
 -(void)drawChooser:(NSRect)b {
     auto items=[self choices];const NSRect box=[self chooserBox:b];
-    [color(.03,.04,.05) setFill];NSRectFill(NSInsetRect(box,-2,-2));[color(.09,.12,.14) setFill];NSRectFill(box);[accent() setStroke];NSFrameRect(box);
+    [pal(palBar) setFill];NSRectFill(NSInsetRect(box,-2,-2));[pal(palPanel) setFill];NSRectFill(box);[accent() setStroke];NSFrameRect(box);
     const CGFloat x=box.origin.x,y=box.origin.y;
     text([NSString stringWithFormat:@"%02d · %@",selectedInstrument+1,[self slotUsed]?names[selectedInstrument]:@"Empty"],x+16,y+12,13,accent(),true);
     static NSString* const families[]={@"",@"",@"Synths",@"Basses",@"Drums",@"Keys"};
@@ -308,7 +308,7 @@ static NSArray<NSString*>* choiceText(Choice c,BOOL synth,BOOL used){
         const CGFloat ry=y+64+k*32;const BOOL cur=int(k)==chooserItem;
         if(cur){[accent() setFill];NSRectFill(NSMakeRect(x+8,ry,box.size.width-16,28));}
         NSArray* t=choiceText(items[k],engine.samples[selectedInstrument].synth,[self slotUsed]);
-        text(t[0],x+20,ry+6,13,cur?color(.05,.08,.08):ink(),true);text(t[1],x+150,ry+6,12,cur?color(.05,.08,.08):dimInk(),false);
+        text(t[0],x+20,ry+6,13,cur?pal(palBg):ink(),true);text(t[1],x+150,ry+6,12,cur?pal(palBg):dimInk(),false);
     }
     text(chooserFamily>=0?@"Return choose · Escape back":@"Return choose · Escape close",x+16,y+box.size.height-24,11,dimInk(),true);
 }

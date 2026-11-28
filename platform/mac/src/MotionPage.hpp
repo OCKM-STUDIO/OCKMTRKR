@@ -87,13 +87,13 @@ static CGFloat motionLaneX(int l){return 16+4*CellWidth+l*14*CellWidth;}
     const auto list=[self motionsHere];const int items=(int)list.size()+1,shown=std::min(items,12);motionListItem=std::clamp(motionListItem,0,items-1);
     const int topItem=std::clamp(motionListItem-shown+1,0,std::max(0,items-shown));
     const NSRect box=NSMakeRect(ScreenListW+30,ScreenTop+ScreenRow,560,70+shown*30+10);
-    [color(.03,.04,.05) setFill];NSRectFill(NSInsetRect(box,-2,-2));[color(.09,.12,.14) setFill];NSRectFill(box);[accent() setStroke];NSFrameRect(box);
-    const CGFloat x=box.origin.x,y=box.origin.y;NSColor* dark=color(.05,.08,.08);
+    [pal(palBar) setFill];NSRectFill(NSInsetRect(box,-2,-2));[pal(palPanel) setFill];NSRectFill(box);[accent() setStroke];NSFrameRect(box);
+    const CGFloat x=box.origin.x,y=box.origin.y;NSColor* dark=pal(palBg);
     text([NSString stringWithFormat:@"%02d · %@",selectedInstrument+1,names[selectedInstrument]],x+16,y+12,13,accent(),true);
     NSString* kind=motionEngineTitle([self motionEngineHere]);text([NSString stringWithFormat:@"%@ MOTIONS: ANY %@ CAN USE THEM",kind,kind],x+16,y+36,12,dimInk(),true);
     for(int i=0;i<shown;i++){
         const int item=topItem+i;const CGFloat ry=y+64+i*30;const BOOL cur=item==motionListItem;
-        if(cur){[(motionDeleteArmed>=0&&item<(int)list.size()&&list[size_t(item)]==motionDeleteArmed?color(.79,.34,.29):accent()) setFill];NSRectFill(NSMakeRect(x+8,ry-2,box.size.width-16,26));}
+        if(cur){[(motionDeleteArmed>=0&&item<(int)list.size()&&list[size_t(item)]==motionDeleteArmed?pal(palRed):accent()) setFill];NSRectFill(NSMakeRect(x+8,ry-2,box.size.width-16,26));}
         if(item==(int)list.size()){text(@"+ New motion",x+16,ry+3,13,cur?dark:accent(),true);continue;}
         const int m=list[size_t(item)];const Motion& mo=motionData[size_t(m)];NSMutableArray* lanes=[NSMutableArray array];
         for(const auto& lane:mo.lanes)if(lane.target>=0)[lanes addObject:@(motionTargetName(mo.engine,lane.target))];
@@ -103,8 +103,8 @@ static CGFloat motionLaneX(int l){return 16+4*CellWidth+l*14*CellWidth;}
     [self setBarInfo:@"Return opens one · ⌫ twice deletes it" hints:@[@"↑↓",@"choose",@"Return",@"open",@"⌫ ⌫",@"delete",@"X",@"hear",@"Escape",@"close"]];
 }
 -(void)drawMotionPage:(NSRect)b {
-    [color(.045,.06,.075) setFill];NSRectFill(b);
-    const Motion& mo=motionData[size_t(motionEditing)];mRow=std::min(mRow,mo.length-1);NSColor* dark=color(.05,.08,.08);NSColor* gold=color(.95,.76,.48);
+    [pal(palBg) setFill];NSRectFill(b);
+    const Motion& mo=motionData[size_t(motionEditing)];mRow=std::min(mRow,mo.length-1);NSColor* dark=pal(palBg);NSColor* gold=pal(palGold);
     text([NSString stringWithFormat:@"%@ · %@ MOTION",[self motionLabel:motionEditing],motionEngineTitle(mo.engine)],16,ScreenTop+3,14,accent(),true);
     const std::string& nm=motionNameData[size_t(motionEditing)];
     NSString* settings[]={[NSString stringWithFormat:@"NAME %@",nm.empty()?@"-":@(nm.c_str())],[NSString stringWithFormat:@"LENGTH %02d",mo.length]};
@@ -118,7 +118,7 @@ static CGFloat motionLaneX(int l){return 16+4*CellWidth+l*14*CellWidth;}
     const int playing=engine.playing?engine.row.load()%mo.length:-1;
     for(int i=0;i<rows&&mTop+i<mo.length;i++){
         const int st=mTop+i;const CGFloat y=gy+ScreenRow+4+i*(ScreenRow-1);
-        text([NSString stringWithFormat:@"%@%02d",st==playing?@"▸":@" ",st+1],16,y+3,13,st==playing?accent():st%4==0?color(.75,.78,.82):dimInk(),true);
+        text([NSString stringWithFormat:@"%@%02d",st==playing?@"▸":@" ",st+1],16,y+3,13,st==playing?accent():st%4==0?pal(palSoft):dimInk(),true);
         for(int l=0;l<MotionLanes;l++){const MotionLane& lane=mo.lanes[size_t(l)];const int v=lane.values[size_t(st)];NSString* t=lane.target<0?@"":v==MotionBlank?@"---":motionValueText(mo,l,v);
             const BOOL cur=st==mRow&&l==mCol;if(cur){[accent() setFill];NSRectFill(NSMakeRect(motionLaneX(l)-3,y,std::max<NSUInteger>(t.length,1)*CellWidth+6,ScreenRow-2));}
             text(t,motionLaneX(l),y+3,13,cur?dark:v==MotionBlank?faintInk():ink(),true);}

@@ -68,11 +68,11 @@ static CGFloat shapeColX(int c){static const int cells[]={6,11,16,19,25,28};retu
     case 3:return t.loop<0?@"LOOP OFF":[NSString stringWithFormat:@"LOOP FROM %02d",t.loop+1];default:return [NSString stringWithFormat:@"PRESET %@",preset>=0?[@(shapePresets()[size_t(preset)].name) uppercaseString]:@"-"];}
 }
 -(void)drawShapePage:(NSRect)b {
-    [color(.045,.06,.075) setFill];NSRectFill(b);
+    [pal(palBg) setFill];NSRectFill(b);
     const InstrumentTable& t=instrumentTables[selectedInstrument];shapeRow=std::min(shapeRow,t.length-1);
     const CGFloat top=ScreenTop;
     text([NSString stringWithFormat:@"SHAPE · %02d %@",selectedInstrument+1,names[selectedInstrument]],16,top+3,14,accent(),true);
-    NSColor* dark=color(.05,.08,.08);NSColor* red=color(.79,.34,.29);NSColor* gold=color(.95,.76,.48);
+    NSColor* dark=pal(palBg);NSColor* red=pal(palRed);NSColor* gold=pal(palGold);
     // The settings line, and PRESET at the top right.
     CGFloat x=16;const CGFloat y0=top+ScreenRow+8;
     for(int c=0;c<5;c++){

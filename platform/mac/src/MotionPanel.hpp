@@ -135,13 +135,13 @@ static NSString* motionValueText(const Motion& mo,int l,int v){
     lane.values[size_t(s)]=v;engine.push({Command::MotionStepEdit,motionSlot,l,s,v});[self markChanged];[motionGrid setNeedsDisplay:YES];
 }
 -(void)drawMotionGrid:(NSRect)bounds {
-    [color(.06,.08,.1)setFill];NSRectFill(bounds);
+    [pal(palPanel)setFill];NSRectFill(bounds);
     if(![self motionShown])return;
     const Motion& mo=motionData[size_t(motionSlot)];const int playing=engine.playing?engine.row.load()%mo.length:-1;
     for(int s=0;s<mo.length;s++){
         const CGFloat y=3+s*MotionRowHeight;
-        if(s%4==0){[color(.09,.12,.14)setFill];NSRectFill(NSMakeRect(0,y,bounds.size.width,MotionRowHeight));}
-        text([NSString stringWithFormat:@"%@%02d",s==playing?@"▶":@" ",s+1],4,y+1,11,s==playing?accent():color(.5,.58,.64),true);
+        if(s%4==0){[pal(palPanel)setFill];NSRectFill(NSMakeRect(0,y,bounds.size.width,MotionRowHeight));}
+        text([NSString stringWithFormat:@"%@%02d",s==playing?@"▶":@" ",s+1],4,y+1,11,s==playing?accent():pal(palDim),true);
         for(int l=0;l<MotionLanes;l++){
             const MotionLane& lane=mo.lanes[size_t(l)];const CGFloat x=MotionGridLeft+l*MotionLaneWidth,w=MotionLaneWidth-8;
             if(lane.target<0)continue;

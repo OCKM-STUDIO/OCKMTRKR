@@ -15,17 +15,17 @@
     }
 }
 -(void)drawBottomBar:(NSRect)b {
-    [color(.07,.09,.11) setFill];NSRectFill(b);
+    [pal(palPanel) setFill];NSRectFill(b);
     const BOOL fresh=barMessage.length&&NSDate.timeIntervalSinceReferenceDate<barMessageUntil;
     NSString* line=fresh?barMessage:barInfo?:@"";
     text(line,12,5,12,fresh?accent():ink(),false);
-    [color(.04,.05,.06) setFill];NSRectFill(NSMakeRect(0,26,b.size.width,b.size.height-26));
+    [pal(palBar) setFill];NSRectFill(NSMakeRect(0,26,b.size.width,b.size.height-26));
     CGFloat x=8;NSDictionary* capFont=@{NSFontAttributeName:[NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightSemibold]};NSDictionary* wordFont=@{NSFontAttributeName:[NSFont systemFontOfSize:11]};
     for(NSUInteger k=0;k+1<barHints.count;k+=2){
         const CGFloat kw=[barHints[k] sizeWithAttributes:capFont].width+10,ww=[barHints[k+1] sizeWithAttributes:wordFont].width;
         if(x+kw+ww>b.size.width-8)break;
-        [color(.17,.2,.24) setFill];[[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(x,30,kw,17) xRadius:3 yRadius:3] fill];
+        [pal(palKey) setFill];[[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(x,30,kw,17) xRadius:3 yRadius:3] fill];
         text(barHints[k],x+5,31,11,ink(),true);x+=kw+5;
-        text(barHints[k+1],x,31,11,color(.55,.6,.66),false);x+=ww+16;
+        text(barHints[k+1],x,31,11,pal(palDim),false);x+=ww+16;
     }
 }

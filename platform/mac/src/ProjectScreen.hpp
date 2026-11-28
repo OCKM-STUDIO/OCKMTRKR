@@ -110,13 +110,13 @@ enum TrackRow { TRName, TRColumns, TRMotion, TRFx1, TRFx2, TRCopy, TRClear, Trac
     case SMaster:return [NSString stringWithFormat:@"MASTER %ld%%",(long)volume.integerValue];default:return [NSString stringWithFormat:@"NEW %d STEPS",newPatternLength];}
 }
 -(void)drawProjectScreen:(NSRect)b {
-    [color(.045,.06,.075) setFill];NSRectFill(b);NSColor* dark=color(.05,.08,.08);NSColor* gold=color(.95,.76,.48);NSColor* blue=color(.56,.72,1);NSColor* soft=color(.75,.78,.82);
+    [pal(palBg) setFill];NSRectFill(b);NSColor* dark=pal(palBg);NSColor* gold=pal(palGold);NSColor* blue=pal(palBlue);NSColor* soft=pal(palSoft);
     text(projectURL?projectURL.lastPathComponent.stringByDeletingPathExtension:@"New project",8,ScreenTop+3,14,accent(),true);
     text(@"File menu: save, open, export",8+30*CellWidth,ScreenTop+3,13,faintInk(),true);
     CGFloat x=8;const CGFloat sy=ScreenTop+ScreenRow+6;
     for(int i=0;i<StripItems;i++){NSString* s=[self stripText:i];const BOOL cur=projOnStrip&&projStripItem==i;
         if(cur){[accent() setFill];NSRectFill(NSMakeRect(x,sy,(s.length+2)*CellWidth,ScreenRow));}text(s,x+CellWidth,sy+3,13,cur?dark:ink(),true);x+=(s.length+3)*CellWidth;}
-    [color(.14,.18,.2) setFill];NSRectFill(NSMakeRect(0,sy+ScreenRow+4,b.size.width,1));
+    [pal(palLine) setFill];NSRectFill(NSMakeRect(0,sy+ScreenRow+4,b.size.width,1));
     const CGFloat ty=sy+ScreenRow+10;
     NSString* crumb=@"PATTERNS";
     if(projLevel>=1)crumb=[crumb stringByAppendingFormat:@" › %02d%@",selectedPattern+1,[self patternTag:selectedPattern].length?[@" " stringByAppendingString:[self patternTag:selectedPattern]]:@""];
@@ -134,7 +134,7 @@ enum TrackRow { TRName, TRColumns, TRMotion, TRFx1, TRFx2, TRCopy, TRClear, Trac
             text([NSString stringWithFormat:@"%02d",r+1],8,y+3,13,r==selectedPattern?accent():cur?ink():faintInk(),true);
             text(nm.length?nm:@"-",8+3*CellWidth,y+3,13,!nm.length?faintInk():cur?accent():gold,true);
             text([NSString stringWithFormat:@"%02d%@",len,len%16==0?[NSString stringWithFormat:@" · %dB",len/16]:@""],8+20*CellWidth,y+3,13,cur?soft:dimInk(),true);
-            const auto used=[self tracksUsed:r];for(int t=0;t<Tracks;t++){[(used[size_t(t)]?(cur?accent():blue):color(.16,.2,.24)) setFill];NSRectFill(NSMakeRect(8+29*CellWidth+t*14,y+6,11,10));}
+            const auto used=[self tracksUsed:r];for(int t=0;t<Tracks;t++){[(used[size_t(t)]?(cur?accent():blue):pal(palKey)) setFill];NSRectFill(NSMakeRect(8+29*CellWidth+t*14,y+6,11,10));}
             text(uses?[NSString stringWithFormat:@"x%d",uses]:@"--",8+29*CellWidth+Tracks*14+12,y+3,13,uses?soft:faintInk(),true);
             if(cur)help=@"Return goes in · ⌥← → length (⌥↑↓ a bar) · C copies · X edits";
         }
@@ -168,7 +168,7 @@ enum TrackRow { TRName, TRColumns, TRMotion, TRFx1, TRFx2, TRCopy, TRClear, Trac
                     px+=(part.length+2)*CellWidth;}}}
             else{const int tm=[self motionOfPattern:selectedPattern track:t];
                 NSString* value=r==TRName?(tn.length?tn:@"-"):r==TRColumns?@(columnCounts[size_t(t)]).stringValue:r==TRMotion?(tm<0?@"NONE":[self motionTitle:tm]):r==TRCopy?@"…":projClearArmed?@"RETURN AGAIN":@"…";
-                text(value,vx,y+3,13,r==TRClear&&projClearArmed?color(.79,.34,.29):r==TRName&&tn.length?gold:cur?ink():soft,true);}
+                text(value,vx,y+3,13,r==TRClear&&projClearArmed?pal(palRed):r==TRName&&tn.length?gold:cur?ink():soft,true);}
             y+=h;
         }
         text([NSString stringWithFormat:@"IN PATTERN %02d: %@%@",selectedPattern+1,notes?[NSString stringWithFormat:@"%d %@",notes,notes==1?@"note":@"notes"]:@"no notes",mi>=0?[NSString stringWithFormat:@", mostly %02d %@",mi+1,names[(NSUInteger)mi]]:@""],8,y+9,13,soft,false);

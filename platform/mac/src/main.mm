@@ -18,7 +18,10 @@
 using namespace tracker;
 static NSString* noteName(int n){if(n==-2)return @"OFF";if(n<0)return @"···";return [NSString stringWithFormat:@"%s%d",std::array<const char*,12>{"C-","C#","D-","D#","E-","F-","F#","G-","G#","A-","A#","B-"}[n%12],n/12-1];}
 static NSColor* color(double r,double g,double b){return [NSColor colorWithCalibratedRed:r green:g blue:b alpha:1];}
-static NSColor* ink(){return color(.86,.9,.94);}static NSColor* accent(){return color(.55,.97,.64);}
+#include "Palette.hpp"
+// The palette, from the colour scheme: text, and the highlight.
+static NSColor* ink(){ensureScheme();return palText;}static NSColor* accent(){ensureScheme();return palAmber;}
+static NSColor* pal(NSColor* __strong& c){ensureScheme();return c;}
 static void text(NSString* s,CGFloat x,CGFloat y,CGFloat size,NSColor* c,bool mono=false){
     // AppKit can return a nil font during background/display transitions. Never put nil in a dictionary literal.
     NSFont* font=mono?[NSFont monospacedSystemFontOfSize:size weight:NSFontWeightMedium]:[NSFont systemFontOfSize:size weight:NSFontWeightMedium];
@@ -131,7 +134,7 @@ enum InstrumentSection { SectionSound, SectionEffects, SectionTable, SectionMoti
     NSString* numberEntry; NSTimeInterval numberTime;
     NSPopUpButton* spacingMenu; NSTextField* cursorLabel;
     NSArray* blockClipboard; int clipboardColumn;
-    EffectsWindow* settingsWindow;
+    EffectsWindow* settingsWindow;NSPopUpButton* colourMenu;
     NSMutableArray<NSString*>* names; NSMutableArray<NSString*>* paths; NSMutableArray<NSNumber*>* demoIDs;
     PatternSlider* swingControl;NSTextField* swingLabel;
     NSPopUpButton* midiMenu; NSSlider* volume; NSStepper* tempo; NSTextField* bpmLabel;
@@ -251,7 +254,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     preferredMidiID=(MIDIUniqueID)[NSUserDefaults.standardUserDefaults integerForKey:@"preferredMidiID"];
     midiDisabled=[NSUserDefaults.standardUserDefaults boolForKey:@"midiDisabled"];
     [self registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
-    self.wantsLayer=YES;self.layer.backgroundColor=color(.045,.06,.075).CGColor;octave=4;
+    self.wantsLayer=YES;self.layer.backgroundColor=pal(palBg).CGColor;octave=4;
     names=[@[@"Glass • demo",@"Kick • demo",@"Hat • demo",@"Bass • demo"] mutableCopy];paths=[@[@"",@"",@"",@""] mutableCopy];
     demoIDs=[@[@0,@1,@2,@3] mutableCopy];for(int i=0;i<4;i++)engine.samples[i]=demo(i);
     while(names.count<Instruments){[names addObject:@"Empty"];[paths addObject:@""];[demoIDs addObject:@(-1)];}
@@ -332,7 +335,18 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     NSTextField* label=[NSTextField labelWithString:@"MIDI input"];label.frame=NSMakeRect(20,64,100,22);[content addSubview:label];
     midiMenu=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(120,60,340,28) pullsDown:NO];midiMenu.target=self;midiMenu.action=@selector(selectMidi:);[midiMenu setAccessibilityLabel:@"MIDI input"];[content addSubview:midiMenu];
     NSButton* refresh=[NSButton buttonWithTitle:@"Refresh MIDI" target:self action:@selector(refreshClicked:)];refresh.bezelStyle=NSBezelStyleRounded;refresh.frame=NSMakeRect(334,18,126,32);[content addSubview:refresh];
-    settingsWindow.effectControls=@[midiMenu,refresh];settingsWindow.trackerWindow=self.window;
+    // Colours: the handheld's schemes, by the same names.
+    [settingsWindow setContentSize:NSMakeSize(480,150)];for(NSView* c in content.subviews)[c setFrameOrigin:NSMakePoint(c.frame.origin.x,c.frame.origin.y+40)];
+    NSTextField* colours=[NSTextField labelWithString:@"Colours"];colours.frame=NSMakeRect(20,22,100,22);[content addSubview:colours];
+    colourMenu=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(120,18,200,28) pullsDown:NO];for(int i=0;i<MacSchemeCount;i++)[colourMenu addItemWithTitle:@(MacSchemes[i].name)];
+    ensureScheme();[colourMenu selectItemAtIndex:macSchemeIndex];colourMenu.target=self;colourMenu.action=@selector(colourChanged:);[colourMenu setAccessibilityLabel:@"Colours"];[content addSubview:colourMenu];
+    settingsWindow.effectControls=@[midiMenu,refresh,colourMenu];settingsWindow.trackerWindow=self.window;
+}
+-(void)colourChanged:(id)sender {
+    useMacScheme((int)colourMenu.indexOfSelectedItem);if(!testMode)[NSUserDefaults.standardUserDefaults setObject:@(MacSchemes[macSchemeIndex].name) forKey:@"colourScheme"];
+    self.layer.backgroundColor=pal(palBg).CGColor;tabHost.layer.backgroundColor=pal(palBg).CGColor;
+    void(^redraw)(NSView*)=nil;__block __weak void(^again)(NSView*)=nil;redraw=^(NSView* v){[v setNeedsDisplay:YES];for(NSView* c in v.subviews)again(c);};again=redraw;redraw(self);
+    [self message:[NSString stringWithFormat:@"Colours: %s",MacSchemes[macSchemeIndex].name]];
 }
 -(void)showSettings:(id)sender {settingsWindow.trackerWindow=self.window;if(!settingsWindow.isVisible)[settingsWindow center];[settingsWindow makeKeyAndOrderFront:nil];[settingsWindow makeFirstResponder:midiMenu];}
 -(void)selectMidi:(id)sender {
@@ -659,7 +673,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     patternTabViews=area;
     tabBar=[NSSegmentedControl segmentedControlWithLabels:@[@"Project ⌘1",@"Pattern ⌘2",@"Instrument ⌘3",@"Mixer ⌘4",@"Jam ⌘5",@"Song ⌘6"] trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(tabClicked:)];
     tabBar.frame=NSMakeRect(190,20,785,28);tabBar.segmentDistribution=NSSegmentDistributionFillEqually;tabBar.selectedSegment=TabPattern;[tabBar setAccessibilityLabel:@"Area"];[self addSubview:tabBar];
-    tabHost=[[NSView alloc]initWithFrame:NSMakeRect(0,140-HeaderLift,std::max(1000.,self.bounds.size.width),self.bounds.size.height-52-(140-HeaderLift))];tabHost.wantsLayer=YES;tabHost.layer.backgroundColor=color(.045,.06,.075).CGColor;tabHost.hidden=YES;tabHost.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;[self addSubview:tabHost];
+    tabHost=[[NSView alloc]initWithFrame:NSMakeRect(0,140-HeaderLift,std::max(1000.,self.bounds.size.width),self.bounds.size.height-52-(140-HeaderLift))];tabHost.wantsLayer=YES;tabHost.layer.backgroundColor=pal(palBg).CGColor;tabHost.hidden=YES;tabHost.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;[self addSubview:tabHost];
 }
 // A panel's contents, moved out of its old window into its tab (top left of the area).
 -(void)adoptTab:(int)tab from:(NSWindow*)window {
@@ -717,7 +731,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     [instrumentTable reloadData];[instrumentTable selectRowIndexes:[NSIndexSet indexSetWithIndex:selectedInstrument] byExtendingSelection:NO];
     [self showSection:SectionSound];
     // On top: the handheld's Instrument screen. Its SOUND, SHAPE and MOTION open the page below.
-    instrumentScreen=[[InstrumentScreen alloc]initWithFrame:v.bounds];instrumentScreen.tracker=self;instrumentScreen.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;[instrumentScreen setAccessibilityLabel:@"Instrument"];
+    instrumentScreen=[[InstrumentScreen alloc]initWithFrame:v.bounds];instrumentScreen.tracker=self;instrumentScreen.area=TabInstrument;instrumentScreen.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;[instrumentScreen setAccessibilityLabel:@"Instrument"];
     screenListFocus=YES;chooserFamily=-1;[v addSubview:instrumentScreen];
     return v;
 }
@@ -844,7 +858,7 @@ static BOOL folded(TrackerView* v,int section){return [v->foldedSections contain
     NSMutableArray* list=[NSMutableArray array];for(NSView* v in [self tabView:currentTab].subviews)if([v isKindOfClass:NSControl.class]&&[(NSControl*)v isEnabled]&&![v isKindOfClass:NSTextField.class])[list addObject:v];return list;
 }
 -(void)drawRect:(NSRect)dirty {
-    [color(.045,.06,.075) setFill];NSRectFill(self.bounds);
+    [pal(palBg) setFill];NSRectFill(self.bounds);
     text(@"OCKM TRKR",24,20,24,ink());
     NSString* transport=engine.playing?[NSString stringWithFormat:@"%@ · P%02d · ROW %02d",engine.songPosition>=0?[NSString stringWithFormat:@"SONG %02d",engine.songPosition.load()+1]:@"PATTERN",engine.playingPattern.load()+1,engine.row.load()+1]:@"STOPPED";text(transport,26,50,10,accent(),true);
     text(@"LEVEL",590,79,11,ink(),true);
