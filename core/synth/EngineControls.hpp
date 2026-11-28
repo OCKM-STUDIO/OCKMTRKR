@@ -7,10 +7,10 @@
 namespace tracker {
 
 constexpr int BssEngine = 3, AcidEngine = 4, FmKitEngine = 5;
-constexpr int RhodesEngine = 6, OrganEngine = 7, PianoEngine = 8, StabEngine = 9, HardEngine = 10;
+constexpr int RhodesEngine = 6, OrganEngine = 7, PianoEngine = 8, StabEngine = 9, HardEngine = 10, MonoEngine = 11;
 constexpr int EngineControlCount = 15;   // the most any has
-// Mono, one voice a track, sliding from note to note.
-constexpr bool isBassEngine(int engine) { return engine == BssEngine || engine == AcidEngine; }
+// Mono, one voice a track, sliding from note to note: BSS, 03 and OCKM Mono.
+constexpr bool isBassEngine(int engine) { return engine == BssEngine || engine == AcidEngine || engine == MonoEngine; }
 // One drum a note, ringing out by itself.
 constexpr bool isDrumEngine(int engine) { return engine == FmKitEngine; }
 // OCKM GENERATOR's keys: a note a voice, each on its own envelope.
@@ -94,6 +94,30 @@ inline constexpr EngineControl hardControls[] = {
     {"length", "Length", 0, 100, 30, ""}, {"level", "Level dB", -24, 12, 0, ""}};
 inline constexpr EnginePage keysPages[] = {{"MAIN", {0, 1, 2, 3}, 4}, {"MORE", {4, 0, 0, 0}, 1}};
 
+// OCKM Mono: OCKM GENERATOR v1's ten bass and lead engines (ockm-dsp's instruments/v1_mono.h,
+// MIT, OCKM), picked by Engine. Each has its own three knobs (k1 to k3, named for the engine
+// on screen), a decay and a level in dB.
+constexpr int MonoModels = 10;
+inline constexpr EngineControl monoControls[] = {
+    {"type", "Engine", 0, MonoModels - 1, 0, "fm bass|wide bass|donk|raw bass|pulse bass|dx lead|sync lead|analogue lead|supersaw|raw lead"},
+    {"k1", "Knob 1", 0, 100, 40, ""}, {"k2", "Knob 2", 0, 100, 35, ""}, {"k3", "Knob 3", 0, 100, 45, ""},
+    {"decay", "Decay", 0, 100, 40, ""}, {"level", "Level dB", -24, 12, 0, ""}};
+inline constexpr EnginePage monoPages[] = {{"MAIN", {0, 1, 2, 3}, 4}, {"MORE", {4, 5, 0, 0}, 2}};
+inline constexpr const char* monoKnobNames[MonoModels][3] = {
+    {"Brightness", "Ratio", "Env"}, {"Cutoff", "Detune", "Env amount"}, {"Brightness", "Bounce", "Hollow"},
+    {"Cutoff", "Resonance", "Wave"}, {"Cutoff", "Width", "PWM"}, {"Brightness", "Character", "Detune"},
+    {"Sync", "Tone", "Sweep"}, {"Cutoff", "Emphasis", "Contour"}, {"Spread", "Cutoff", "Drift"}, {"Cutoff", "Resonance", "Wave"}};
+// Each engine's own starting knobs and decay (v1's).
+inline constexpr int monoDefaults[MonoModels][4] = {
+    {40, 35, 45, 40}, {45, 50, 35, 50}, {50, 50, 35, 45}, {30, 75, 60, 35}, {35, 35, 30, 45},
+    {45, 10, 25, 50}, {40, 55, 50, 45}, {55, 30, 40, 45}, {55, 55, 30, 50}, {55, 82, 70, 35}};
+inline constexpr const char* monoDescriptions[MonoModels] = {
+    "FM bass: one sine bending another, punchy and metallic.", "Wide bass: three detuned saws beating, dark and wide (a reese).",
+    "Donk: a hollow tone that bounces down onto each note and rings out.", "Raw bass: a saw or square through a resonant filter.",
+    "Pulse bass: a pulse with PWM and a square sub through a 24 dB filter.", "DX lead: two-operator FM, from electric piano to reed, bell or glass.",
+    "Sync lead: a hard-synced saw sweeping with the envelope.", "Analogue lead: three oscillators driven into a ladder, big and warm.",
+    "Supersaw: seven detuned saws, from one saw to a hoover.", "Raw lead: a saw or square through a resonant filter, brighter."};
+
 inline constexpr int bssControlCount = int(sizeof bssControls / sizeof bssControls[0]);
 inline constexpr int acidControlCount = int(sizeof acidControls / sizeof acidControls[0]);
 inline constexpr int fmControlCount = int(sizeof fmControls / sizeof fmControls[0]);
@@ -103,18 +127,23 @@ constexpr int KeysControlCount = 5;
 constexpr const EngineControl* engineControls(int engine) {
     return engine == AcidEngine ? acidControls : engine == FmKitEngine ? fmControls : engine == RhodesEngine ? rhodesControls
         : engine == OrganEngine ? organControls : engine == PianoEngine ? pianoControls : engine == StabEngine ? stabControls
-        : engine == HardEngine ? hardControls : bssControls;
+        : engine == HardEngine ? hardControls : engine == MonoEngine ? monoControls : bssControls;
 }
 constexpr int engineControlCount(int engine) {
     return engine == AcidEngine ? acidControlCount : engine == BssEngine ? bssControlCount : engine == FmKitEngine ? fmControlCount
-        : isKeysEngine(engine) ? KeysControlCount : 0;
+        : isKeysEngine(engine) ? KeysControlCount : engine == MonoEngine ? 6 : 0;
 }
-constexpr const EnginePage* enginePages(int engine) { return engine == AcidEngine ? acidPages : engine == FmKitEngine ? fmPages : isKeysEngine(engine) ? keysPages : bssPages; }
-constexpr int enginePageCount(int engine) { return engine == AcidEngine || isKeysEngine(engine) ? 2 : engine == FmKitEngine ? 3 : 4; }
+constexpr const EnginePage* enginePages(int engine) { return engine == AcidEngine ? acidPages : engine == FmKitEngine ? fmPages : isKeysEngine(engine) ? keysPages : engine == MonoEngine ? monoPages : bssPages; }
+constexpr int enginePageCount(int engine) { return engine == AcidEngine || isKeysEngine(engine) || engine == MonoEngine ? 2 : engine == FmKitEngine ? 3 : 4; }
 // T and B on a step (or in a table) move these: the basses' cutoff and envelope depth; a
-// drum's Tone and Morph; the keys' first two knobs.
-constexpr int engineTimbreControl(int engine) { return engine == AcidEngine ? 1 : engine == FmKitEngine ? 3 : 0; }
-constexpr int engineColourControl(int engine) { return engine == FmKitEngine ? 5 : isKeysEngine(engine) ? 1 : 3; }
+// drum's Tone and Morph; the keys' first two knobs; OCKM Mono's first two.
+constexpr int engineTimbreControl(int engine) { return engine == AcidEngine || engine == MonoEngine ? 1 : engine == FmKitEngine ? 3 : 0; }
+constexpr int engineColourControl(int engine) { return engine == FmKitEngine ? 5 : isKeysEngine(engine) ? 1 : engine == MonoEngine ? 2 : 3; }
+// A control's name on screen: OCKM Mono's knobs are named for the engine it's set to.
+inline const char* engineControlName(int engine, const int* values, int k) {
+    if (engine == MonoEngine && k >= 1 && k <= 3) { const int t = values[0] < 0 ? 0 : values[0] >= MonoModels ? MonoModels - 1 : values[0]; return monoKnobNames[t][k - 1]; }
+    return engineControls(engine)[k].name;
+}
 constexpr int engineFind(int engine, const char* id) {
     for (int i = 0; i < engineControlCount(engine); i++) {
         const char* a = engineControls(engine)[i].id; const char* b = id;
@@ -157,6 +186,12 @@ inline const char* engineHelp(int engine, int k) {
          "Attack - from a stab (0) to a slow pad.", "Length - how long a note rings."},
         {"Cutoff - the ladder filter's opening. T on a step moves it.", "Resonance - the filter's peak. B on a step moves it.",
          "Drive - how hard it's pushed.", "Length - how long a note rings."}};
+    if (engine == MonoEngine) {
+        static const char* mono[] = {"Engine - which of OCKM GENERATOR's ten basses and leads.", "", "", "",
+            "Decay - how long a note takes to fall away.", "Level - its loudness, in dB."};
+        return k >= 1 && k <= 3 ? (k == 1 ? "The engine's first knob. T on a step moves it." : k == 2 ? "The engine's second knob. B on a step moves it." : "The engine's third knob.")
+             : k >= 0 && k < 6 ? mono[k] : "";
+    }
     if (isKeysEngine(engine)) return k == 4 ? "Level - its loudness, in dB." : k >= 0 && k < 4 ? keys[engine - RhodesEngine][k] : "";
     return k >= 0 && k < bssControlCount ? bss[k] : "";
 }

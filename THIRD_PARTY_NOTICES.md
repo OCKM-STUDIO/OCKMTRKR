@@ -1,6 +1,6 @@
 # Third-party notices
 
-OCKM TRKR includes the Braids macro oscillator, the Plaits macro oscillator and the Rings resonator by Emilie Gillet, the BSS and 03 basses, the FM Kit drums and OCKM GENERATOR's keys from OCKM's ockm-dsp with the MPC Plugin SDK's dsp helpers, and Signalsmith Stretch by Geraint Luff / Signalsmith Audio. This is an independent desktop instrument; it is not an official Mutable Instruments, Polyend or Dirtywave product, and does not claim M8 project compatibility.
+OCKM TRKR includes the Braids macro oscillator, the Plaits macro oscillator and the Rings resonator by Emilie Gillet, the BSS and 03 basses, the FM Kit drums and OCKM GENERATOR's keys and mono basses and leads from OCKM's ockm-dsp with the MPC Plugin SDK's dsp helpers, and Signalsmith Stretch by Geraint Luff / Signalsmith Audio. This is an independent desktop instrument; it is not an official Mutable Instruments, Polyend or Dirtywave product, and does not claim M8 project compatibility.
 
 ## Braids and stmlib
 
@@ -61,12 +61,13 @@ THE SOFTWARE.
 - Model numbers are Rings' own order: modal, sympathetic strings, string, then the bonus FM voice, quantised sympathetic strings and string with reverb.
 - Not an official Mutable Instruments product.
 
-## ockm-dsp (the BSS and 03 basses, the FM Kit drums, the keys)
+## ockm-dsp (the BSS and 03 basses, OCKM Mono, the FM Kit drums, the keys)
 
 - OCKM's own instrument library, the sound of the OCKM BSS and OCKM-03 apps, the OCKM FM Kit plugin and OCKM GENERATOR. Pinned revision: ockm-dsp `326b714` (v0.24.1). MIT licence, Copyright (c) 2026 OCKM; the licence is in `vendor/ockm-dsp/LICENSE`, and the library's own notices in `vendor/ockm-dsp/NOTICE.upstream.md`.
-- Only what the basses, drums and keys need is included, unchanged: `instrument.h`, `instruments/bss.h`, `instruments/acid.h`, `instruments/fm_drum.h`, `voices/bss_bass.h`, `voices/acid.h`, `voices/fm_drums.h`, `voices/rhodes.h`, `organ.h`, `piano.h`, `stab.h`, `hard.h` and `core/util.h`, `ramp.h`, `blep.h`, `ladder.h`, `pd.h`.
+- Only what the basses, drums and keys need is included, unchanged: `instrument.h`, `instruments/bss.h`, `instruments/acid.h`, `instruments/fm_drum.h`, `instruments/v1_mono.h`, `voices/v1_mono.h`, `voices/bss_bass.h`, `voices/acid.h`, `voices/fm_drums.h`, `voices/rhodes.h`, `organ.h`, `piano.h`, `stab.h`, `hard.h` and `core/util.h`, `ramp.h`, `blep.h`, `ladder.h`, `pd.h`.
 - Credited ideas, as in the library's notices: the hard stab's ladder (`core/pd.h`'s `PdBob`) follows the equations of Miller Puckette's `bob~` from Pure Data (BSD licence), written from those equations, not copied; the 03's diode-ladder filter follows public circuit notes from the GPL-3 "DW-303" project. No code from it was copied; no GPL code is included.
 - The adapter (`core/synth/BassSynth.cpp`) gives each track one BSS and one 03, rendered at 48 kHz in 16-sample blocks. 03's Grit control, and its level make-up, follow the OCKM-03 app (MIT, OCKM). The presets are the apps' own.
+- OCKM Mono's ten engines play through the bass adapter (`core/synth/BassSynth.cpp`), one of each per track; its presets are OCKM GENERATOR's, their levels rounded to the dB.
 - The adapter for the drums and keys (`core/synth/HitSynth.cpp`) gives each voice one FM Kit drum or one voice of a keys engine (with the engine's DC cut and mix level), rendered at 48 kHz in 16-sample blocks. FM Kit's kit settings are copied into `core/synth/EngineControls.hpp` as the presets; the keys' presets are OCKM GENERATOR's, their levels rounded to the dB.
 
 ## MPC Plugin SDK dsp helpers

@@ -54,6 +54,10 @@ constexpr SynthPatch fm(int k, int d) {
 constexpr SynthPatch keys(int engine, int a, int b, int c, int d, int level) {
     SynthPatch p = bass(engine, {}); p.controls[0] = a; p.controls[1] = b; p.controls[2] = c; p.controls[3] = d; p.controls[4] = level; return p;
 }
+// OCKM Mono: the engine, its three knobs and decay (v1's 0..1 values, as percentages), level dB.
+constexpr SynthPatch mono(int type, int a, int b, int c, int d, int level) {
+    SynthPatch p = bass(MonoEngine, {}); p.controls[0] = type; p.controls[1] = a; p.controls[2] = b; p.controls[3] = c; p.controls[4] = d; p.controls[5] = level; return p;
+}
 } // namespace preset_detail
 
 // Envelope values: 0 = 2 ms, 30 = 21 ms, 50 = 0.1 s, 70 = 0.48 s, 80 = 1 s, 90 = 2.3 s, 100 = 5 s.
@@ -314,6 +318,40 @@ inline constexpr BuiltInPreset hardPresets[] = {
     {"Rounded Stab",    PresetPluck, 60, preset_detail::keys(HardEngine, 30, 30, 30, 35, -2)},
 };
 
+// OCKM Mono: OCKM GENERATOR v1's sounds for each engine, their level matches rounded to the dB.
+inline constexpr BuiltInPreset monoPresets[] = {
+    {"FM Bass",         PresetBass, 36, preset_detail::mono(0, 40, 35, 45, 40, 0)},
+    {"FM Bounce",       PresetBass, 36, preset_detail::mono(0, 30, 60, 30, 60, 0)},
+    {"FM Metal",        PresetBass, 36, preset_detail::mono(0, 60, 80, 60, 35, -1)},
+    {"Reese",           PresetBass, 36, preset_detail::mono(1, 45, 50, 35, 50, 0)},
+    {"Dark Reese",      PresetBass, 36, preset_detail::mono(1, 30, 70, 25, 60, 0)},
+    {"Open Reese",      PresetBass, 36, preset_detail::mono(1, 55, 60, 50, 45, 0)},
+    {"Donk",            PresetBass, 36, preset_detail::mono(2, 50, 50, 35, 45, 0)},
+    {"Wooden Donk",     PresetBass, 36, preset_detail::mono(2, 40, 70, 70, 50, -1)},
+    {"Organ Donk",      PresetBass, 36, preset_detail::mono(2, 65, 20, 20, 40, 1)},
+    {"Raw Bass",        PresetBass, 36, preset_detail::mono(3, 30, 75, 60, 35, 0)},
+    {"Raw Triangle",    PresetBass, 36, preset_detail::mono(3, 40, 40, 10, 45, 3)},
+    {"Raw Scream",      PresetBass, 36, preset_detail::mono(3, 35, 90, 90, 30, -3)},
+    {"Pulse Bass",      PresetBass, 36, preset_detail::mono(4, 35, 35, 30, 45, 0)},
+    {"Thin Pulse",      PresetBass, 36, preset_detail::mono(4, 45, 75, 20, 40, 1)},
+    {"PWM Pulse",       PresetBass, 36, preset_detail::mono(4, 40, 50, 80, 50, 0)},
+    {"DX Tine",         PresetLead, 48, preset_detail::mono(5, 45, 10, 25, 50, 0)},
+    {"DX Reed",         PresetLead, 48, preset_detail::mono(5, 50, 37, 20, 45, -1)},
+    {"DX Bell",         PresetLead, 48, preset_detail::mono(5, 20, 62, 20, 70, 0)},
+    {"DX Glass",        PresetLead, 48, preset_detail::mono(5, 12, 88, 20, 70, 3)},
+    {"Sync Lead",       PresetLead, 48, preset_detail::mono(6, 40, 55, 50, 45, 0)},
+    {"Sync Scream",     PresetLead, 48, preset_detail::mono(6, 70, 60, 70, 40, 0)},
+    {"Soft Sync",       PresetLead, 48, preset_detail::mono(6, 25, 40, 30, 50, 1)},
+    {"Analogue Lead",   PresetLead, 48, preset_detail::mono(7, 55, 30, 40, 45, 0)},
+    {"Bright Analogue", PresetLead, 48, preset_detail::mono(7, 70, 40, 50, 40, 1)},
+    {"Soft Analogue",   PresetLead, 48, preset_detail::mono(7, 40, 15, 25, 60, -1)},
+    {"Supersaw",        PresetLead, 48, preset_detail::mono(8, 55, 55, 30, 50, 0)},
+    {"Thin Saws",       PresetLead, 48, preset_detail::mono(8, 25, 60, 20, 45, 0)},
+    {"Hoover",          PresetLead, 48, preset_detail::mono(8, 85, 50, 50, 60, -1)},
+    {"Raw Lead",        PresetLead, 48, preset_detail::mono(9, 55, 82, 70, 35, 0)},
+    {"Raw Riff",        PresetLead, 48, preset_detail::mono(9, 40, 50, 20, 40, 4)},
+};
+
 inline constexpr int plaitsPresetCount = int(sizeof plaitsPresets / sizeof plaitsPresets[0]);
 inline constexpr int braidsPresetCount = int(sizeof braidsPresets / sizeof braidsPresets[0]);
 inline constexpr int ringsPresetCount = int(sizeof ringsPresets / sizeof ringsPresets[0]);
@@ -324,12 +362,12 @@ template <class T, int N> constexpr int countOf(const T (&)[N]) { return N; }
 inline const BuiltInPreset* builtInPresets(int engine) {
     return engine == PlaitsEngine ? plaitsPresets : engine == RingsEngine ? ringsPresets : engine == BssEngine ? bssPresets : engine == AcidEngine ? acidPresets : engine == FmKitEngine ? fmPresets
         : engine == RhodesEngine ? rhodesPresets : engine == OrganEngine ? organPresets : engine == PianoEngine ? pianoPresets
-        : engine == StabEngine ? stabPresets : engine == HardEngine ? hardPresets : braidsPresets;
+        : engine == StabEngine ? stabPresets : engine == HardEngine ? hardPresets : engine == MonoEngine ? monoPresets : braidsPresets;
 }
 inline int builtInPresetCount(int engine) {
     return engine == PlaitsEngine ? plaitsPresetCount : engine == RingsEngine ? ringsPresetCount : engine == BssEngine ? bssPresetCount : engine == AcidEngine ? acidPresetCount : engine == FmKitEngine ? fmPresetCount
         : engine == RhodesEngine ? countOf(rhodesPresets) : engine == OrganEngine ? countOf(organPresets) : engine == PianoEngine ? countOf(pianoPresets)
-        : engine == StabEngine ? countOf(stabPresets) : engine == HardEngine ? countOf(hardPresets) : braidsPresetCount;
+        : engine == StabEngine ? countOf(stabPresets) : engine == HardEngine ? countOf(hardPresets) : engine == MonoEngine ? countOf(monoPresets) : braidsPresetCount;
 }
 
 // Whether a patch is exactly a preset's sound (to show "edited" once it isn't).

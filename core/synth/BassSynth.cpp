@@ -1,11 +1,14 @@
-// The BSS and 03 basses: ockm-dsp's BssInstrument and AcidInstrument (vendor/ockm-dsp), one of
-// each per track, rendered 16 frames at a time.
+// The BSS and 03 basses and OCKM Mono: ockm-dsp's BssInstrument, AcidInstrument and OCKM
+// GENERATOR's ten mono engines (vendor/ockm-dsp), one of each per track, rendered 16 frames at
+// a time.
 #include "synth/BassSynth.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include "ockm/instruments/acid.h"
 #include "ockm/instruments/bss.h"
+#include "ockm/instruments/v1_mono.h"
+#include <memory>
 
 namespace tracker {
 namespace {
@@ -29,7 +32,15 @@ struct BassUnit::Impl {
     ockm::BssInstrument bss;
     ockm::AcidInstrument acid;
     bool bssReady = false, acidReady = false;
-    int engine = -1;
+    // OCKM Mono's engines, in Engine's order: made here (not on the audio thread), readied
+    // the first time each plays.
+    std::array<std::unique_ptr<ockm::Instrument>, MonoModels> mono{
+        std::make_unique<ockm::FmBassInstrument>(), std::make_unique<ockm::ReeseInstrument>(), std::make_unique<ockm::DonkInstrument>(),
+        std::make_unique<ockm::RawBassInstrument>(), std::make_unique<ockm::PulseBassInstrument>(), std::make_unique<ockm::DxLeadInstrument>(),
+        std::make_unique<ockm::SyncLeadInstrument>(), std::make_unique<ockm::MiniLeadInstrument>(), std::make_unique<ockm::SupersawLeadInstrument>(),
+        std::make_unique<ockm::RawLeadInstrument>()};
+    std::array<bool, MonoModels> monoReady{};
+    int engine = -1;   // OCKM Mono: MonoEngine * 16 + its engine, so changing engine is a change of instrument
     std::array<int, EngineControlCount> applied{};
     bool appliedAny = false;
     float gain = 1;   // 03's Grit make-up
@@ -38,23 +49,28 @@ struct BassUnit::Impl {
     std::array<float, Block> mid{}, side{};
     int position = Block;
 
-    ockm::Instrument& instrument() { return engine == AcidEngine ? static_cast<ockm::Instrument&>(acid) : bss; }
-    void use(int e) {
-        if (e == engine) return;
-        if (engine >= 0) { ockm::Event off; off.type = ockm::Event::AllOff; push(off); }
-        engine = e; appliedAny = false; eventCount = 0;
+    static int key(int e, const int* values) { return e == MonoEngine ? MonoEngine * 16 + std::clamp(values[0], 0, MonoModels - 1) : e; }
+    void use(int e, const int* values) {
+        const int k = key(e, values);
+        if (k == engine) return;
+        engine = k; appliedAny = false; eventCount = 0;
+        if (e == MonoEngine) { const int t = k - MonoEngine * 16; if (!monoReady[size_t(t)]) { mono[size_t(t)]->prepare(SampleRate, Block); monoReady[size_t(t)] = true; } else { ockm::Event off; off.type = ockm::Event::AllOff; push(off); } }   // back to one used before: from silence
         if (e == BssEngine && !bssReady) { bss.prepare(SampleRate, Block); bssReady = true; }
         if (e == AcidEngine && !acidReady) { acid.setAccentAttack(2.0f); acid.prepare(SampleRate, Block); acidReady = true; }   // 2 ms, as OCKM-03
     }
     void push(const ockm::Event& e) { if (eventCount < int(events.size())) events[size_t(eventCount++)] = e; }
-    void apply(const int* values, int timbre, int colour) {
+    void apply(int e, const int* values, int timbre, int colour) {
         std::array<int, EngineControlCount> want{};
-        const int n = engineControlCount(engine);
+        const int n = engineControlCount(e);
         for (int i = 0; i < n; i++) want[size_t(i)] = values[i];
-        if (timbre >= 0) want[size_t(engineTimbreControl(engine))] = timbre;
-        if (colour >= 0) want[size_t(engineColourControl(engine))] = colour;
+        if (timbre >= 0) want[size_t(engineTimbreControl(e))] = timbre;
+        if (colour >= 0) want[size_t(engineColourControl(e))] = colour;
         if (appliedAny && want == applied) return;
-        if (engine == AcidEngine) {
+        if (e == MonoEngine) {   // k1-k3, decay and level, as the instrument's five
+            ockm::Instrument& m = *mono[size_t(std::clamp(want[0], 0, MonoModels - 1))];
+            for (int i = 0; i < 5; i++) m.setParam(i, float(want[size_t(1 + i)]));
+            gain = 1;
+        } else if (e == AcidEngine) {
             const char* ids[] = {"wave", "cutoff", "reso", "envmod", "decay", "accent", "slide"};
             for (int i = 0; i < 7; i++) acid.setParam(ids[i], float(want[size_t(i)]));
             const Grit g = grit(float(want[7]));
@@ -73,8 +89,8 @@ struct BassUnit::Impl {
 BassUnit::BassUnit() : impl(new Impl) {}
 BassUnit::~BassUnit() = default;
 
-void BassUnit::noteOn(int engine, int note, float velocity, bool accent, bool slide) {
-    impl->use(engine);
+void BassUnit::noteOn(int engine, const int* values, int note, float velocity, bool accent, bool slide) {
+    impl->use(engine, values);
     ockm::Event e;
     e.type = ockm::Event::NoteOn; e.note = uint8_t(std::clamp(note, 0, 127)); e.velocity = std::clamp(velocity, 0.f, 1.f);
     e.accent = accent; e.slide = slide;
@@ -85,11 +101,12 @@ void BassUnit::allOff() { noteOff(); }
 
 float BassUnit::next(int engine, const int* values, int timbre, int colour, float& side) {
     Impl& u = *impl;
-    u.use(engine);
+    u.use(engine, values);
     if (u.position == Block) {
-        u.apply(values, timbre, colour);
+        u.apply(engine, values, timbre, colour);
         u.mid.fill(0); u.side.fill(0);
-        if (engine == BssEngine) u.bss.processStereo(u.events.data(), u.eventCount, u.mid.data(), u.side.data(), Block);
+        if (engine == MonoEngine) u.mono[size_t(std::clamp(values[0], 0, MonoModels - 1))]->process(u.events.data(), u.eventCount, u.mid.data(), Block);
+        else if (engine == BssEngine) u.bss.processStereo(u.events.data(), u.eventCount, u.mid.data(), u.side.data(), Block);
         else u.acid.process(u.events.data(), u.eventCount, u.mid.data(), Block);
         u.eventCount = 0; u.position = 0;
     }

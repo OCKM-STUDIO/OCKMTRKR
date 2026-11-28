@@ -21,6 +21,7 @@ struct VoiceBudget {
     float bss = 0, acid = 0;   // a track's BSS or 03 bass (one voice each, at most, per track)
     float fmDrum = 0;          // an FM Kit hit
     std::array<float, 5> keys{};   // a note of Rhodes, organ, piano, stab, hard stab
+    std::array<float, 10> mono{};  // a track's OCKM Mono, by engine (one voice a track, at most)
     bool limited() const { return total > 0; }
 };
 
@@ -66,6 +67,9 @@ inline VoiceBudget rg40xxvBudget() {
     // A keys note, each (Rhodes, organ, piano, stab, hard stab): guesses until measured with
     // `voice_bench --keys`, from the Mac's costs (0.13, 0.12, 0.27, 0.07, 0.79%) scaled as FM Kit's.
     b.keys = {1.5f, 1.3f, 3.0f, 0.9f, 8.7f};
+    // OCKM Mono, a track, by engine: guesses until measured with `voice_bench --mono`, from the
+    // Mac's costs scaled as the 03's (about seven times).
+    b.mono = {0.8f, 5.7f, 1.5f, 5.7f, 5.6f, 1.3f, 1.0f, 5.7f, 6.4f, 5.7f};
     return b;
 }
 

@@ -19,9 +19,10 @@ public:
     ~BassUnit();
     BassUnit(const BassUnit&) = delete;
     BassUnit& operator=(const BassUnit&) = delete;
-    // A note: velocity 0..1. slide glides from the note held (or, if it has been let go, in
-    // from where it was) without a new attack.
-    void noteOn(int engine, int note, float velocity, bool accent, bool slide);
+    // A note: values are the engine's controls (OCKM Mono's first picks its engine); velocity
+    // 0..1. slide glides from the note held (or, if it has been let go, in from where it was)
+    // without a new attack.
+    void noteOn(int engine, const int* values, int note, float velocity, bool accent, bool slide);
     void noteOff();
     void allOff();
     // The next frame: values are the engine's controls in order; timbre and colour, when not

@@ -67,7 +67,7 @@ class Engine {
         bool chordNote=false;            // one of a chord's notes: given up for room last
         int stepNote=-1,stepChord=-1;    // that step's note, and its chord shape (-1 for none): a chord's notes all belong to it
         bool table=false; int tableRow=0,tableTranspose=0; double tableFrames=0,baseStep=1; float tableVolume=1,tableGain=1;
-        // BSS or 03: the track's one bass voice. bassNote is the pitch it was last sent; after a
+        // BSS, 03 or OCKM Mono: the track's one bass voice. bassNote is the pitch it was last sent; after a
         // release it plays on until the instrument's own tail has been quiet a moment.
         bool bass=false,bassOff=false; int bassNote=-1,quiet=0; float velocity01=0;
         // FM Kit or keys: a note on its own envelope (the voice's only fades it out when cut).
@@ -76,7 +76,7 @@ class Engine {
     std::unique_ptr<BraidsVoice[]> synthVoices{new BraidsVoice[Voices]};
     std::unique_ptr<PlaitsVoice[]> plaitsVoices{new PlaitsVoice[Voices]};
     std::unique_ptr<RingsVoice[]> ringsVoices{new RingsVoice[Voices]};
-    std::unique_ptr<BassUnit[]> bassUnits{new BassUnit[Tracks]};   // BSS and 03, one each per track
+    std::unique_ptr<BassUnit[]> bassUnits{new BassUnit[Tracks]};   // BSS, 03 and OCKM Mono, one each per track
     std::unique_ptr<HitVoice[]> hitVoices{new HitVoice[Voices]};   // FM Kit and the keys, one a voice
     std::array<SynthPatch,Instruments> patches{};
     std::array<float,Instruments> attackRates{},decayRates{},releaseRates{};
@@ -173,7 +173,7 @@ class Engine {
             BassUnit& unit=bassUnits[size_t(track)];
             if(!takingOver)unit.allOff();
             it->bassNote=std::clamp(note+it->transpose,0,127);
-            unit.noteOn(patches[instrument].engine,it->bassNote,it->velocity01,acidAccent(effect,value),takingOver&&acidSlide(effect,value));
+            unit.noteOn(patches[instrument].engine,patches[instrument].controls.data(),it->bassNote,it->velocity01,acidAccent(effect,value),takingOver&&acidSlide(effect,value));
         }
         lastNote.store(note);
     }
@@ -185,6 +185,7 @@ class Engine {
         if(p.engine==RingsEngine)return budget.rings[std::clamp(p.model,0,RingsModels-1)]+extra;
         if(p.engine==BssEngine)return budget.bss+extra;
         if(p.engine==AcidEngine)return budget.acid+extra;
+        if(p.engine==MonoEngine)return budget.mono[size_t(std::clamp(p.controls[0],0,MonoModels-1))]+extra;
         if(p.engine==FmKitEngine)return budget.fmDrum+extra;
         if(isKeysEngine(p.engine))return budget.keys[size_t(p.engine-RhodesEngine)]+extra;
         return extra+(p.engine==PlaitsEngine?budget.plaits[std::clamp(p.model,0,PlaitsModels-1)]:budget.braids[std::clamp(p.model,0,SynthModels-1)]);
@@ -408,7 +409,7 @@ public:
                     BassUnit& unit=bassUnits[size_t(v.track)];
                     if(v.releasing&&!v.bassOff){unit.noteOff();v.bassOff=true;}
                     const int pitch=std::clamp(v.note+v.transpose,0,127);   // K, or a table, moves it: a slide there
-                    if(!v.releasing&&pitch!=v.bassNote){unit.noteOn(patch.engine,pitch,v.velocity01,false,true);v.bassNote=pitch;}
+                    if(!v.releasing&&pitch!=v.bassNote){unit.noteOn(patch.engine,patch.controls.data(),pitch,v.velocity01,false,true);v.bassNote=pitch;}
                     float side=0;const float mid=unit.next(patch.engine,patch.controls.data(),v.timbreOverride,v.colourOverride,side);
                     vl=(mid+side)*v.gain*v.left;vr=(mid-side)*v.gain*v.right;
                     if(v.bassOff){v.quiet=std::abs(mid)+std::abs(side)<1e-5f?v.quiet+1:0;if(v.quiet>2400)v.active=false;}

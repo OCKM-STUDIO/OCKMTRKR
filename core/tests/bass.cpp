@@ -1,4 +1,4 @@
-// BSS and 03: one voice per track, slides that don't start again, accents, T and B on the
+// BSS, 03 and OCKM Mono: one voice per track, slides that don't start again, accents, T and B on the
 // cutoff, and the instrument's own release.
 #include "engine/Engine.hpp"
 #include "synth/BuiltInPresets.hpp"
@@ -43,8 +43,8 @@ static Engine* make(int engine) {
 }
 
 int main() {
-    for (int engine : {BssEngine, AcidEngine}) {
-        const char* name = engine == BssEngine ? "BSS" : "03";
+    for (int engine : {BssEngine, AcidEngine, MonoEngine}) {
+        const char* name = synthEngineName(engine);
         // A note plays; a second on the same track takes the same voice, at the new pitch.
         {
             std::unique_ptr<Engine> e(make(engine));
@@ -83,7 +83,7 @@ int main() {
         {
             auto line = [&](int effect, int value) {
                 std::unique_ptr<Engine> e(make(engine));
-                patch(*e, builtInPresets(engine)[engine == BssEngine ? 4 : 1].patch);   // Rubber Glide, Classic Squelch
+                patch(*e, builtInPresets(engine)[engine == BssEngine ? 4 : engine == AcidEngine ? 1 : 3].patch);   // Rubber Glide, Classic Squelch, Reese
                 cell(*e, 0, 0, 36, 90, 0);
                 cell(*e, 2, 0, 43, 90, 0, effect, value);
                 e->push({Command::PatternLength, 0, 64});

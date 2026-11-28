@@ -60,6 +60,12 @@ Rings, Mutable Instruments' resonator, is the third engine. **Command-6** shows 
 
 On the handheld they're **Bass… → BSS…** and **Bass… → 03…** in an instrument's menu. The Synth editor shows one page at a time; **◀▶** turns the page. In the instrument list they're marked **b** and **3**. On the Mac, the Synth window has a **BSS page (⌘7)** and an **03 page (⌘8)**; Shift with the number uses that engine in the current slot. Each shows a slider for every control, in page order, in place of the model browser, and the Presets menu holds the built-in sounds (saving your own BSS and 03 presets isn't there yet). Patterns show and type **A** as ACD. On the handheld a BSS costs about 4.5% of the processor (3% without Swarm) and an 03 about 6.8%, measured with `voice_bench --bass`; the voice budget counts them.
 
+## OCKM Mono: basses and leads
+
+**Mono** is OCKM GENERATOR's ten mono engines, from ockm-dsp, the same sound, in one instrument: **Engine** picks FM bass, wide bass (a reese), donk, raw bass, pulse bass, DX lead, sync lead, analogue lead, supersaw or raw lead. Each engine has its own three knobs, named for it on screen (the DX lead's are brightness, character and detune; the supersaw's spread, cutoff and drift), then a decay and a level in dB. Choosing another engine starts it from its own knobs. 30 presets: v1's sounds for each engine.
+
+Like BSS and 03 it's **mono, one note at a time on each track**, and takes **A** on a step: **ACC** accent, **SLD** slide, **BTH** both. A note lets go by itself shortly after it starts, so its Decay is how long it sounds. **T** and **B** move the first two knobs. On the handheld it's **Bass… → Mono…**, marked **M** in the instrument list; on the Mac, the **Mono page** in the Synth window's page menu. Its cost on the handheld is a guess until measured with `voice_bench --mono`; the filtered engines (wide, raw, pulse, analogue, supersaw) cost several times the FM ones.
+
 ## FM Kit drums
 
 **FM Kit** is OCKM FM Kit's eight FM drums, from ockm-dsp, the same sound as the plugin. An FM Kit instrument is **one drum**: the kit is the instrument type and each drum is a preset. The 64 presets are the plugin's eight kits (Init, Deep House, Warehouse, Minimal, Industrial, Rumble, Lo-Fi House, Acid Partner), one for each drum: kick, snare, clap, closed hat, open hat, low tom, high tom and perc. So a beat uses an instrument for each drum, as samples do.
@@ -69,7 +75,7 @@ On the handheld they're **Bass… → BSS…** and **Bass… → 03…** in an i
 - Nine controls in three pages: MAIN (drum, tune, decay, tone), MORE (morph, drive, level) and FEEL (variation, vel > morph). Choosing another drum starts it from the Init kit's settings for that drum, as on the plugin.
 - **T** moves Tone and **B** moves Morph on the hit's step (a drum takes them as it starts).
 
-On the handheld, an instrument's menu is grouped so it stays short: **Sample…**, **Synth…** (Plaits, Braids, Rings), **Bass…** (BSS, 03) and **Drums…** (FM Kit) and **Keys…** (Rhodes, organ, piano, stab, hard stab). A family with one engine goes straight to its presets; **B** goes back up. In the instrument list FM Kit is marked **F**. On the Mac it's the **FM Kit page (⌘9)** in the Synth window; ⇧⌘9 uses it in the current slot. An FM Kit hit is costed at 1.5% of the handheld's processor until it's measured there with `voice_bench --drums` (about 0.13% a hit on an M-series Mac).
+On the handheld, an instrument's menu is grouped so it stays short: **Sample…**, **Synth…** (Plaits, Braids, Rings), **Bass…** (BSS, 03, Mono) and **Drums…** (FM Kit) and **Keys…** (Rhodes, organ, piano, stab, hard stab). A family with one engine goes straight to its presets; **B** goes back up. In the instrument list FM Kit is marked **F**. On the Mac it's the **FM Kit page (⌘9)** in the Synth window; ⇧⌘9 uses it in the current slot. An FM Kit hit is costed at 1.5% of the handheld's processor until it's measured there with `voice_bench --drums` (about 0.13% a hit on an M-series Mac).
 
 ## Keys: Rhodes, organ, piano, stab and hard stab
 
@@ -81,7 +87,7 @@ Five keys from OCKM GENERATOR, from ockm-dsp, the same sound: **Rhodes** (FM bod
 
 On the handheld they're under **Keys…** in an instrument's menu, marked **K** in the instrument list. On the Mac each has a page in the Synth window's page menu. Their costs on the handheld are guesses until measured with `voice_bench --keys`; the hard stab is the dearest by far (about six times a Rhodes note on the Mac).
 
-The built-in presets (Plaits, Braids, Rings, BSS, 03, FM Kit and the keys) are listed in each page's Presets menu under your own saved ones.
+The built-in presets (Plaits, Braids, Rings, BSS, 03, Mono, FM Kit and the keys) are listed in each page's Presets menu under your own saved ones.
 
 **Shift-Command-P** in the synth window opens **Save preset…**. Give the sound a name and press Return to save its model, Timbre, Colour, Attack, Decay, Sustain and Release. **Command-3** focuses the Presets menu; choose a name to recall it into the current synth slot (or an empty slot). Presets are available across projects and launches, and are also listed in Favourites. Filters, delay and track mix remain separate.
 

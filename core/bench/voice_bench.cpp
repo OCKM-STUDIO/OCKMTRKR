@@ -8,6 +8,7 @@
 //   voice_bench --quick    fewer models and shorter runs (used as a smoke test)
 //   voice_bench --track-fx what each track effect costs
 //   voice_bench --bass     what a track's BSS or 03 costs
+//   voice_bench --mono     what a track's OCKM Mono costs, by engine
 //   voice_bench --drums    what an FM Kit hit costs
 //   voice_bench --keys     what a note of each keys engine costs
 //   voice_bench --note-starts  what starting one note costs, per engine
@@ -46,7 +47,7 @@ bool driveAndEq = false;
 int trackFxType = 0;       // --track-fx: this effect on every track's first slot   // --effects: every voice also through drive (soft) and all three EQ bands, sending to the reverb
 constexpr double Target = 70;   // highest sustained load we'd ship with, in %
 
-enum Kind { SampleVoice, BraidsVoiceKind, PlaitsVoiceKind, RingsVoiceKind, BssVoiceKind, AcidVoiceKind };
+enum Kind { SampleVoice, BraidsVoiceKind, PlaitsVoiceKind, RingsVoiceKind, BssVoiceKind, AcidVoiceKind, MonoVoiceKind };
 
 struct Setup {
     Kind kind = SampleVoice;
@@ -85,11 +86,12 @@ std::unique_ptr<Engine> makeEngine(const Setup& setup) {
     } else {
         e->samples[0].synth = true;
         Command c{Command::SynthParameters, 0};
-        c.patch.engine = setup.kind == PlaitsVoiceKind ? PlaitsEngine : setup.kind == RingsVoiceKind ? RingsEngine : setup.kind == BssVoiceKind ? BssEngine : setup.kind == AcidVoiceKind ? AcidEngine : BraidsEngine;
+        c.patch.engine = setup.kind == PlaitsVoiceKind ? PlaitsEngine : setup.kind == RingsVoiceKind ? RingsEngine : setup.kind == BssVoiceKind ? BssEngine : setup.kind == AcidVoiceKind ? AcidEngine : setup.kind == MonoVoiceKind ? MonoEngine : BraidsEngine;
         if (isBassEngine(c.patch.engine)) c.patch = newSynthPatch(c.patch.engine);   // (a bass's sound is its own controls)
         if (c.patch.engine == BssEngine) c.patch.controls[size_t(engineFind(BssEngine, "sustain"))] = 100;   // held, so it sounds all through
         if (c.patch.engine == BssEngine && setup.model) c.patch.controls[size_t(engineFind(BssEngine, "swarm"))] = 100;
-        c.patch.model = setup.model;
+        if (c.patch.engine == MonoEngine) { c.patch.controls[0] = setup.model; c.patch.controls[4] = 100; }   // that engine, a long decay
+        c.patch.model = usesControls(c.patch.engine) ? 0 : setup.model;
         c.patch.timbre = 50; c.patch.colour = 50; c.patch.harmonics = 50;
         c.patch.attack = 0; c.patch.sustain = 100; c.patch.release = 20;
         e->push(c);
@@ -316,6 +318,37 @@ int main(int argc, char** argv) {
             else printf("    b.keys = {%.2ff, %.2ff, %.2ff, %.2ff, %.2ff};\n", costs[0], costs[1], costs[2], costs[3], costs[4]);
             return 0;
         }
+        else if (!std::strcmp(argv[i], "--mono")) {   // what a track's OCKM Mono costs, by engine (one a track, at most)
+            measureSeconds = 2;
+            const double none = measure({SampleVoice, 0, false}, 0).average;
+            printf("Engine with nothing playing: %.2f%%\n", none);
+            double cost[MonoModels];
+            for (int k = 0; k < MonoModels; k++) {
+                // Sixteen tracks, re-struck every 50 ms (a note lets go by itself 75 ms in).
+                auto e = makeEngine({MonoVoiceKind, k, false});
+                std::vector<float> out(bufferFrames * 2);
+                const double bufferSeconds = bufferFrames / Rate;
+                double spent = 0; int buffers = 0, since = 1 << 30;
+                for (double t = 0; t < 1 + measureSeconds; t += bufferSeconds) {
+                    if (since >= 2400) { for (int tr = 0; tr < Tracks; tr++) e->push({Command::On, tr, 36 + tr, 100, 0}); since = 0; }
+                    auto start = Clock::now();
+                    e->render(out.data(), bufferFrames);
+                    const double took = std::chrono::duration<double>(Clock::now() - start).count();
+                    since += int(bufferFrames);
+                    if (t >= 1) { spent += took; buffers++; }
+                }
+                const double load = 100 * spent / (buffers * bufferSeconds);
+                cost[k] = std::max(0., (load - none) / Tracks);
+                std::string name = monoControls[0].options;
+                for (int skip = 0; skip < k; skip++) name = name.substr(name.find('|') + 1);
+                name = name.substr(0, name.find('|'));
+                printf("  %-14s %.3f%% a track (16 tracks: %.1f%%)\n", name.c_str(), cost[k], load);
+            }
+            printf("For VoiceBudget.hpp:\n    b.mono = {");
+            for (int k = 0; k < MonoModels; k++) printf("%s%.2ff", k ? ", " : "", cost[k]);
+            printf("};\n");
+            return 0;
+        }
         else if (!std::strcmp(argv[i], "--stretch")) {   // how long time-stretching 2, 8 and 30 seconds of audio takes
             for (int seconds : {2, 8, 30}) {
                 std::vector<float> audio(size_t(seconds) * 48000 * 2);
@@ -327,7 +360,7 @@ int main(int argc, char** argv) {
             }
             return 0;
         }
-        else { fprintf(stderr, "usage: %s [--quick] [--rt] [--limits] [--buffer frames] [--rings-modes 4-60] [--stretch] [--effects] [--track-fx] [--bass] [--drums] [--keys] [--note-starts]\n", argv[0]); return 2; }
+        else { fprintf(stderr, "usage: %s [--quick] [--rt] [--limits] [--buffer frames] [--rings-modes 4-60] [--stretch] [--effects] [--track-fx] [--bass] [--mono] [--drums] [--keys] [--note-starts]\n", argv[0]); return 2; }
     }
     if (quick) { measureSeconds = .1; warmSeconds = .02; }
 

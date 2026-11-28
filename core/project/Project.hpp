@@ -19,7 +19,7 @@
 namespace tracker {
 
 struct InstrumentSpec {
-    std::string type = "sample";   // "sample", "braids", "plaits", "rings", "bss" or "acid" (version 22), "fmkit", "rhodes", "organ", "piano", "stab" or "hard" (version 23)
+    std::string type = "sample";   // "sample", "braids", "plaits", "rings", "bss" or "acid" (version 22), "fmkit", "rhodes", "organ", "piano", "stab", "hard" or "mono" (version 23)
     std::string path;              // where the Mac found the sample; empty for demos and synths
     int root = 60, demo = -1;
     bool oneShot = false;
@@ -149,7 +149,7 @@ inline bool parseProject(const std::string& text, Project& out, std::string& err
         s.type = in["type"].string;
         const bool plaits = s.type == "plaits", braids = s.type == "braids", rings = s.type == "rings", bss = s.type == "bss", acid = s.type == "acid";
         const int controlled = synthEngineOf(s.type);
-        const bool hits = controlled >= 0 && ringsOut(controlled);   // FM Kit and the keys
+        const bool hits = controlled >= 0 && (ringsOut(controlled) || controlled == MonoEngine);   // FM Kit, the keys and OCKM Mono
         if (s.type != "sample" && !braids && !(plaits && version >= 12) && !(rings && version >= 13) && !((bss || acid) && version >= 22) && !(hits && version >= 23)) return fail(error, where + " has an unknown type.");
         const Json& patch = in["synth"];
         if (!patch.isObject() || !patch["model"].isInt(0, (plaits ? PlaitsModels : rings ? RingsModels : SynthModels) - 1)) return fail(error, where + " has an invalid synth model.");

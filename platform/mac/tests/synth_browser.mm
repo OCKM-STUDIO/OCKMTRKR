@@ -70,6 +70,14 @@ int main(){@autoreleasepool {
      shown=0;for(NSSlider* s in b->bassSliders)shown+=!s.hidden;assert(shown==KeysControlCount);
      assert([b recallSynthPresetID:@"builtin:8:2"]&&b->synthPatches[6].controls==builtInPresets(PianoEngine)[2].patch.controls);
      assert([[b project][@"instruments"][6][@"type"]isEqual:@"piano"]&&[[b project][@"instruments"][6][@"synth"][@"controls"][@"snap"]intValue]==60);
+     // OCKM Mono: its knobs named for the engine it's set to; a new engine starts from its own knobs.
+     [b->synthEnginePage selectItemAtIndex:11];[b synthEnginePageChanged:nil];assert(b->synthPage==MonoEngine);
+     [b useSynthEngine:MonoEngine];assert(b->synthPatches[6].engine==MonoEngine);
+     NSSlider* type=nil;for(NSSlider* s in b->bassSliders)if(!s.hidden&&s.tag==0)type=s;assert(type&&type.maxValue==MonoModels-1);
+     type.doubleValue=5;[b bassSliderChanged:type];assert(b->synthPatches[6].controls[0]==5&&b->synthPatches[6].controls[2]==monoDefaults[5][1]);
+     BOOL named=NO;for(NSTextField* l in b->bassLabels)named=named||(!l.hidden&&[l.stringValue hasPrefix:@"Character"]);assert(named);
+     assert([b recallSynthPresetID:@"builtin:11:27"]&&b->synthPatches[6].controls==builtInPresets(MonoEngine)[27].patch.controls);   // Hoover
+     assert([[b project][@"instruments"][6][@"type"]isEqual:@"mono"]);
      [b showBraidsPage:nil];assert(!b->synthCategory.hidden&&!b->synthSliders[0].hidden&&b->bassSliders[0].hidden);
      [b->synthWindow close];[b shutdown];
      puts("PASS: BSS and 03 pages: every control as a slider, presets, engine switching");}
