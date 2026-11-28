@@ -67,7 +67,6 @@ static NSArray* noMotionRow(){NSMutableArray* row=[NSMutableArray array];for(int
     // Its effects: the Track Effects window's contents.
     [self buildTrackFxWindow];
     NSView* fx=trackFxWindow.contentView;trackFxWindow.contentView=[NSView new];[self dropReturnKeys:fx];
-    for(NSView* c in fx.subviews)if([c isKindOfClass:NSButton.class]&&[[(NSButton*)c title]isEqual:@"Back to pattern"])c.hidden=YES;   // it's an area now
     trackFxTrack.hidden=YES;   // the tracks table picks the track
     fx.frame=NSMakeRect(x-20,0,640,330);[v addSubview:fx];
     NSMutableArray* order=[NSMutableArray arrayWithObjects:patternsTable,add,copy,edit,projectNewLength,projectPatternName,projectPatternLength,tracksTable,projectTrackName,fewer,more,projectTrackMotion,nil];

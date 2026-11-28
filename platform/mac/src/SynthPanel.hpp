@@ -224,7 +224,7 @@ static NSString* favouritesKey(int kind){return kind==PlaitsEngine?@"plaitsFavou
     synthTimbreHelp=label(@"",NSMakeRect(180,548,520,36));synthColourHelp=label(@"",NSMakeRect(180,466,520,36));
     browserViews=@[categoryLabel,synthCategory,modelLabel,synthModel,synthFavourite];
     synthDescription=label(@"",NSMakeRect(20,160,680,62));
-    label(@"⌥⌘4–⌥⌘9: Braids, Plaits, Rings, BSS, 03, FM Kit page · ⇧ with it: use that engine in this slot\n⌥⌘1: category · ⌥⌘2: model · ⌥⌘3: presets · ⇧⌘P: save preset\nTab / Shift-Tab: controls · Arrows: ±1 · Shift-arrows: ±10 · ⌘P: audition\n⇧⌘F: star model · Escape: back to pattern",NSMakeRect(20,68,680,88)).maximumNumberOfLines=4;
+    label(@"⌥⌘4–⌥⌘9: Braids, Plaits, Rings, BSS, 03, FM Kit page · ⇧ with it: use that engine in this slot\n⌥⌘1: category · ⌥⌘2: model · ⌥⌘3: presets · ⇧⌘P: save preset\nTab / Shift-Tab: controls · Arrows: ±1 · Shift-arrows: ±10 · ⌘P: audition\n⇧⌘F: star model · Escape: Pattern",NSMakeRect(20,68,680,88)).maximumNumberOfLines=4;
     synthAuditionButton=[NSButton buttonWithTitle:@"Audition C4 · ⌘P" target:self action:@selector(synthAudition:)];synthAuditionButton.frame=NSMakeRect(20,20,200,32);synthAuditionButton.bezelStyle=NSBezelStyleRounded;[content addSubview:synthAuditionButton];
     NSButton* silence=[NSButton buttonWithTitle:@"Silence" target:self action:@selector(panic:)];silence.frame=NSMakeRect(235,20,140,32);silence.bezelStyle=NSBezelStyleRounded;[content addSubview:silence];
     NSButton* done=[NSButton buttonWithTitle:@"Back to pattern" target:self action:@selector(synthDone:)];done.frame=NSMakeRect(390,20,310,32);done.bezelStyle=NSBezelStyleRounded;done.keyEquivalent=@"\r";[content addSubview:done];

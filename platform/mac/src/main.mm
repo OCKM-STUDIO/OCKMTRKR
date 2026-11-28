@@ -696,7 +696,8 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     else v=[self buildMotionSection];
     sectionViews[@(section)]=v;return v;
 }
--(void)dropReturnKeys:(NSView*)v {for(NSView* c in v.subviews){if([c isKindOfClass:NSButton.class]&&[[(NSButton*)c keyEquivalent]isEqual:@"\r"])[(NSButton*)c setKeyEquivalent:@""];[self dropReturnKeys:c];}}
+// A window's contents, now in an area: Return no longer sends you back, and "Back to pattern" goes (Escape and ⌘2 do that).
+-(void)dropReturnKeys:(NSView*)v {for(NSView* c in v.subviews){if([c isKindOfClass:NSButton.class]){NSButton* b=(NSButton*)c;if([b.keyEquivalent isEqual:@"\r"])b.keyEquivalent=@"";if([b.title isEqual:@"Back to pattern"])b.hidden=YES;}[self dropReturnKeys:c];}}
 -(void)showSection:(int)section {
     section=std::clamp(section,0,InstrumentSections-1);
     if(!tabViews[@(TabInstrument)]){[self tabView:TabInstrument];}
