@@ -94,6 +94,10 @@ static void text(NSString* s,CGFloat x,CGFloat y,CGFloat size,NSColor* c,bool mo
 @property(weak) id tracker;
 @end
 static constexpr CGFloat MotionGridLeft=48,MotionLaneWidth=165,MotionRowHeight=18,MotionGridTop=144;
+// The bar along the bottom of every area (BottomBar.hpp).
+@interface BottomBar : NSView
+@property(weak) id tracker;
+@end
 // The Instrument area, drawn as on the handheld (InstrumentScreen.hpp).
 @interface InstrumentScreen : NSView
 @property(weak) id tracker;
@@ -167,6 +171,7 @@ enum InstrumentSection { SectionSound, SectionEffects, SectionTable, SectionMoti
     int motionSlot,motionRow,motionLane;NSString* motionEntry;MotionView* motionView;MotionGrid* motionGrid;NSPopUpButton* motionMenu;NSButton* motionDelete;NSTextField* motionName;NSPopUpButton* motionLength;NSTextField* motionNote;
     NSArray<NSPopUpButton*>* motionTargets;NSArray<NSButton*>* motionGlides;NSArray<NSView*>* motionControls;
     NSTableView* instrumentTable;NSSegmentedControl* sectionBar;int currentSection;NSScrollView* sectionScroll;NSMutableDictionary<NSNumber*,NSView*>* sectionViews;
+    BottomBar* bottomBar;NSString* barInfo;NSArray<NSString*>* barHints;NSString* barMessage;NSTimeInterval barMessageUntil;
     int screenPage,synthRow,controlPage,presetRow,presetTop,heldNote;BOOL presetOpen,presetsFromChooser,synthHeld;SynthPatch presetBefore,backupPatch;id presetBeforeOrigin,backupOrigin;std::shared_ptr<Sample> backupSample;NSString* backupName;NSString* backupPath;NSNumber* backupDemo;
     InstrumentScreen* instrumentScreen;BOOL screenListFocus,screenEqOpen,chooserOpen,screenSubpage;int screenRow,screenListTop,screenFieldTop,chooserItem,chooserFamily;std::map<unsigned short,int> screenHeld;
     InstrumentPage* instrumentPage;NSMutableDictionary<NSNumber*,NSView*>* sectionHeads;NSMutableIndexSet* foldedSections;
@@ -229,7 +234,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
 -(NSButton*)button:(NSString*)name x:(double)x y:(double)y width:(double)w action:(SEL)action {
     NSButton* b=[NSButton buttonWithTitle:name target:self action:action];b.frame=NSMakeRect(x,y,w,30);b.bezelStyle=NSBezelStyleRounded;[self addSubview:b];return b;
 }
--(void)message:(NSString*)message{statusLabel.stringValue=message;}
+-(void)message:(NSString*)message{statusLabel.stringValue=message;barMessage=message;barMessageUntil=NSDate.timeIntervalSinceReferenceDate+2.5;[bottomBar setNeedsDisplay:YES];}
 -(id)initWithFrame:(NSRect)frame {
     if(!(self=[super initWithFrame:frame]))return nil;
     entrySpacing=1;anchorRow=-1;anchorColumn=-1;columnCounts.fill(1);newPatternLength=DefaultPatternLength;patternNames=[NSMutableArray arrayWithObject:@""];trackNames=[NSMutableArray array];for(int t=0;t<Tracks;t++)[trackNames addObject:@""];patterns.resize(1);patternLengths.push_back(DefaultPatternLength);songOrder=[NSMutableArray arrayWithObject:@0];
@@ -269,8 +274,9 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     spacingMenu=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(584,144,165,28) pullsDown:NO];[spacingMenu setAccessibilityLabel:@"Entry spacing"];spacingMenu.toolTip=@"How far the cursor moves down after each note. 0 stays on the row, for chords.";
     for(int n=0;n<=16;n++)[spacingMenu addItemWithTitle:n==0?@"Spacing 0 · chords":[NSString stringWithFormat:@"Spacing %d",n]];
     [spacingMenu selectItemAtIndex:entrySpacing];spacingMenu.target=self;spacingMenu.action=@selector(spacing:);[self addSubview:spacingMenu];
-    cursorLabel=[NSTextField labelWithString:@""];cursorLabel.frame=NSMakeRect(24,784,950,45);cursorLabel.maximumNumberOfLines=2;cursorLabel.font=[NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightRegular];cursorLabel.textColor=ink();[self addSubview:cursorLabel];
-    statusLabel=[NSTextField labelWithString:@"Ready. Play your keyboard to hear the instrument."];statusLabel.frame=NSMakeRect(24,750,950,35);statusLabel.textColor=accent();statusLabel.font=[NSFont systemFontOfSize:12];[self addSubview:statusLabel];
+    cursorLabel=[NSTextField labelWithString:@""];cursorLabel.frame=NSMakeRect(24,784,950,45);cursorLabel.maximumNumberOfLines=2;cursorLabel.font=[NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightRegular];cursorLabel.textColor=ink();cursorLabel.hidden=YES;[self addSubview:cursorLabel];   // its words go to the bottom bar
+    statusLabel=[NSTextField labelWithString:@"Ready. Play your keyboard to hear the instrument."];statusLabel.frame=NSMakeRect(24,750,950,35);statusLabel.textColor=accent();statusLabel.font=[NSFont systemFontOfSize:12];statusLabel.hidden=YES;[self addSubview:statusLabel];
+    bottomBar=[[BottomBar alloc]initWithFrame:NSMakeRect(0,frame.size.height-52,frame.size.width,52)];bottomBar.tracker=self;bottomBar.autoresizingMask=NSViewWidthSizable|NSViewMinYMargin;[self addSubview:bottomBar];
     for(NSView* v in self.subviews)if(v.frame.origin.y>=140&&v.frame.origin.y<745)[v setFrameOrigin:NSMakePoint(v.frame.origin.x,v.frame.origin.y-HeaderLift)];
     [self buildTabs];
     if(!testMode){
@@ -293,7 +299,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
         }
     });
     [self refreshMidi];if(me)[self message:@"MIDI could not start. You can still use the computer keys."];
-    timer=[NSTimer scheduledTimerWithTimeInterval:1./30 repeats:YES block:^(NSTimer*){TrackerView* v=weak;if(v){[v setNeedsDisplay:YES];[v->grid setNeedsDisplay:YES];[v refreshSongStatus];[v refreshMixerMeters];[v refreshJam];if(v->currentTab==TabInstrument&&!folded(v,SectionMotion)&&v->engine.playing)[v->motionGrid setNeedsDisplay:YES];if(v->recoveryPending&&NSDate.timeIntervalSinceReferenceDate-v->lastRecovery>2)[v writeRecovery];}}];
+    timer=[NSTimer scheduledTimerWithTimeInterval:1./30 repeats:YES block:^(NSTimer*){TrackerView* v=weak;if(v){[v setNeedsDisplay:YES];if(v->barMessage&&NSDate.timeIntervalSinceReferenceDate>v->barMessageUntil){v->barMessage=nil;[v->bottomBar setNeedsDisplay:YES];}[v->grid setNeedsDisplay:YES];[v refreshSongStatus];[v refreshMixerMeters];[v refreshJam];if(v->currentTab==TabInstrument&&!folded(v,SectionMotion)&&v->engine.playing)[v->motionGrid setNeedsDisplay:YES];if(v->recoveryPending&&NSDate.timeIntervalSinceReferenceDate-v->lastRecovery>2)[v writeRecovery];}}];
     }
     // Snapshot the launch state before any session is restored; New Project returns to it.
     [self syncControls];freshProject=[self project];return self;
@@ -612,6 +618,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     NSString* field=@[@"NOTE",@"INSTRUMENT",@"VELOCITY",@"EFFECT",@"FX VALUE"][selectedField];
     NSString* hint=@[@"A W S E D F… notes · . note off · Return toggles writing · ⌘K pitches this step (K)",@"Type 01–48 · Option-arrows change slot",@"Type 001–127 · Option-arrows adjust loudness",@"P PAN · O OFFSET · C CHANCE · L LOW-PASS · H HIGH-PASS · D DELAY · T TIMBRE · B COLOUR · K PITCH",@"000–100: pan / chance / filter / delay / synth · OFF 000–099% · PIT: semitones 00–24, minus for down"][selectedField];
     cursorLabel.stringValue=[NSString stringWithFormat:@"P%02d%@ / ROW %02d / TRACK %02d.%d / %@%@ · %@\n%@",selectedPattern+1,[[self patternNameList][selectedPattern] length]?[@" " stringByAppendingString:[self patternNameList][selectedPattern]]:@"",selectedRow+1,selectedTrack+1,selectedNoteColumn+1,field,anchorRow>=0?@" · BLOCK SELECTED":@"",armed?@"WRITING NOTES":@"AUDITION ONLY",hint];
+    if(currentTab==TabPattern)[self setBarInfo:[NSString stringWithFormat:@"P%02d · ROW %02d · TRACK %02d.%d · %@%@ · %@",selectedPattern+1,selectedRow+1,selectedTrack+1,selectedNoteColumn+1,field,anchorRow>=0?@" · BLOCK":@"",hint] hints:@[@"A W S E…",@"notes",@"Return",armed?@"stop writing":@"write notes",@"⌥ arrows",@"change",@"⇧ arrows",@"select",@"Space",@"play",@"Tab",@"column",@"?",@"all keys"]];
     [self syncEffectsControls];[self syncTableControls];[self syncSynthControls];[self syncMixerControls];[self syncInstrumentList];[self syncProjectTab];if(currentTab==TabInstrument&&motionGrid)[self syncMotionSection];[grid setNeedsDisplay:YES];[instrumentScreen setNeedsDisplay:YES];[self setNeedsDisplay:YES];
 }
 -(void)followStepInstrument {int i=cells[selectedRow][selectedTrack][selectedNoteColumn].instrument;if(i>=0)selectedInstrument=i;[self syncControls];}
@@ -627,6 +634,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
 #include "SynthPanel.hpp"
 #include "SoundChooser.hpp"
 #include "InstrumentScreen.hpp"
+#include "BottomBar.hpp"
 #include "MixerPanel.hpp"
 #include "ProjectPanel.hpp"
 #include "JamPanel.hpp"
@@ -638,7 +646,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     NSMutableArray* area=[NSMutableArray array];for(NSView* v in self.subviews)if(v.frame.origin.y>=140-HeaderLift&&v.frame.origin.y<745)[area addObject:v];patternTabViews=area;
     tabBar=[NSSegmentedControl segmentedControlWithLabels:@[@"Project ⌘1",@"Pattern ⌘2",@"Instrument ⌘3",@"Mixer ⌘4",@"Jam ⌘5",@"Song ⌘6"] trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(tabClicked:)];
     tabBar.frame=NSMakeRect(190,20,785,28);tabBar.segmentDistribution=NSSegmentDistributionFillEqually;tabBar.selectedSegment=TabPattern;[tabBar setAccessibilityLabel:@"Area"];[self addSubview:tabBar];
-    tabHost=[[NSView alloc]initWithFrame:NSMakeRect(0,140-HeaderLift,std::max(1000.,self.bounds.size.width),605+HeaderLift)];tabHost.wantsLayer=YES;tabHost.layer.backgroundColor=color(.045,.06,.075).CGColor;tabHost.hidden=YES;tabHost.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;[self addSubview:tabHost];
+    tabHost=[[NSView alloc]initWithFrame:NSMakeRect(0,140-HeaderLift,std::max(1000.,self.bounds.size.width),self.bounds.size.height-52-(140-HeaderLift))];tabHost.wantsLayer=YES;tabHost.layer.backgroundColor=color(.045,.06,.075).CGColor;tabHost.hidden=YES;tabHost.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;[self addSubview:tabHost];
 }
 // A panel's contents, moved out of its old window into its tab (top left of the area).
 -(void)adoptTab:(int)tab from:(NSWindow*)window {
@@ -796,7 +804,7 @@ static BOOL folded(TrackerView* v,int section){return [v->foldedSections contain
     if(currentTab==TabJam&&tab!=TabJam&&liveHeld)[self setLive:0];   // live effects let go with the area
     if(currentTab==TabPattern&&tab!=TabPattern){NSMutableSet* hidden=[NSMutableSet set];for(NSView* v in patternTabViews){if(v.hidden)[hidden addObject:v];v.hidden=YES;}patternHidden=hidden;}
     else if(currentTab!=TabPattern&&tab==TabPattern)for(NSView* v in patternTabViews)v.hidden=[patternHidden containsObject:v];
-    currentTab=tab;tabBar.selectedSegment=tab;tabHost.hidden=tab==TabPattern;cursorLabel.hidden=tab!=TabPattern;
+    currentTab=tab;tabBar.selectedSegment=tab;tabHost.hidden=tab==TabPattern;[self setBarForTab];
     if(tab!=TabPattern){NSView* shown=[self tabView:tab];for(NSView* v in tabHost.subviews)v.hidden=v!=shown;}
     if(tab==TabProject)[self syncProjectTab];
     if(tab==TabJam)[self refreshJam];
@@ -854,6 +862,10 @@ static BOOL folded(TrackerView* v,int section){return [v->foldedSections contain
 -(void)mouseDown:(NSEvent*)event{[self.window makeFirstResponder:self];[(TrackerView*)self.tracker motionPick:[self convertPoint:event.locationInWindow fromView:nil]];}
 -(void)mouseDragged:(NSEvent*)event{[(TrackerView*)self.tracker motionDraw:[self convertPoint:event.locationInWindow fromView:nil]];}
 -(void)keyDown:(NSEvent*)event{if(![(TrackerView*)self.tracker motionKey:event])[super keyDown:event];}
+@end
+@implementation BottomBar
+-(BOOL)isFlipped{return YES;}
+-(void)drawRect:(NSRect)rect{[(TrackerView*)self.tracker drawBottomBar:self.bounds];}
 @end
 @implementation InstrumentScreen
 -(BOOL)isFlipped{return YES;}

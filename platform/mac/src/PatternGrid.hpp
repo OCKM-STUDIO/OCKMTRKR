@@ -18,7 +18,7 @@
 -(void)setFrameSize:(NSSize)size {
     NSSize old=self.frame.size;[super setFrameSize:size];CGFloat dx=size.width-old.width,dy=size.height-old.height;
     for(NSView* child in self.subviews){if(child==gridScroll)continue;NSRect f=child.frame;if(child==statusLabel||child==cursorLabel){f.origin.y+=dy;f.size.width+=dx;}child.frame=f;}
-    gridScroll.frame=NSMakeRect(24,180-HeaderLift,size.width-48,size.height-280+HeaderLift);[self layoutGrid];
+    gridScroll.frame=NSMakeRect(24,180-HeaderLift,size.width-48,size.height-(180-HeaderLift)-60);[self layoutGrid];
 }
 -(void)gridClick:(NSPoint)p extending:(BOOL)extend {
     [self.window makeFirstResponder:self];if(p.x<48||p.x>=48+[self totalColumns]*156||p.y>=40+[self patternLength]*17)return;

@@ -270,13 +270,12 @@ static NSArray<NSString*>* choiceText(Choice c,BOOL synth,BOOL used){
     }
     if(screenFieldTop+visible<(int)fields.size())text(@"▼",valX+[self valueWidth]+30,y-ScreenRow,11,faintInk(),true);
     const int used=[self usesOfInstrument:selectedInstrument];
-    const CGFloat foot=b.size.height-ScreenRow*3;
+    const CGFloat foot=b.size.height-ScreenRow;
     if([self slotUsed])text([NSString stringWithFormat:@"A W S E D… PLAY IT · %@",engine.samples[selectedInstrument].sliceKeys&&!engine.samples[selectedInstrument].synth?@"C-4 IS #01":@"C-4 IS C-4"],x,foot-ScreenRow,11,color(.7,.74,.78),true);
     text(used?[NSString stringWithFormat:@"Used on %d %@",used,used==1?@"step":@"steps"]:@"Not used in any pattern",x,foot,11,faintInk(),true);
     // The help line and the keys, as the handheld's bottom bar.
-    [color(.07,.09,.11) setFill];NSRectFill(NSMakeRect(0,b.size.height-ScreenRow*2,b.size.width,ScreenRow*2));
-    text(screenListFocus?[NSString stringWithFormat:@"INSTRUMENT %02d · %@",selectedInstrument+1,names[selectedInstrument]]:help,12,b.size.height-ScreenRow*2+3,12,ink(),false);
-    text(screenListFocus?@"↑↓ choose · Return: what goes here? · → settings · A W S E… hear · [ ] previous / next":@"⌥← → change · ↑↓ row · Return open · ← list · A W S E… hear · Escape: Pattern",12,b.size.height-ScreenRow+2,11,dimInk(),true);
+    [self setBarInfo:screenListFocus?[NSString stringWithFormat:@"INSTRUMENT %02d · %@",selectedInstrument+1,names[selectedInstrument]]:help
+              hints:screenListFocus?@[@"↑↓",@"choose",@"Return",@"what goes here?",@"→",@"settings",@"A W S E…",@"hear",@"[ ]",@"previous / next"]:@[@"⌥← →",@"change",@"↑↓",@"row",@"Return",@"open",@"←",@"list",@"A W S E…",@"hear",@"Escape",@"Pattern"]];
     if(chooserOpen)[self drawChooser:b];
 }
 -(void)drawChooser:(NSRect)b {

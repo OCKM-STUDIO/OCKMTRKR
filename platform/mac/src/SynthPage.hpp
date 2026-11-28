@@ -194,9 +194,7 @@ static NSString* envelopeText(int v){const double s=envelopeSeconds(v);return s<
     const CGFloat w=std::min(640.,b.size.width-32);
     if(f!=SModel&&f!=SPreset){NSString* m=[self synthFieldHelp:SModel];if(m.length){NSRect r=[m boundingRectWithSize:NSMakeSize(w,200) options:NSStringDrawingUsesLineFragmentOrigin attributes:soft];[m drawWithRect:NSMakeRect(16,ty,w,r.size.height) options:NSStringDrawingUsesLineFragmentOrigin attributes:soft];ty+=r.size.height+8;}}
     NSString* h=[self synthFieldHelp:f];[h drawWithRect:NSMakeRect(16,ty,w,120) options:NSStringDrawingUsesLineFragmentOrigin attributes:main];
-    [color(.07,.09,.11) setFill];NSRectFill(NSMakeRect(0,b.size.height-ScreenRow*2,b.size.width,ScreenRow*2));
-    text(@"⇧⌘P saves this sound as one of yours",12,b.size.height-ScreenRow*2+3,12,ink(),false);
-    text(f==SPreset?@"Return list · ⌥← → next · X play · [ ] instrument · Escape back":@"⌥← → by 1 · ⌥↑↓ by 10 · click or drag a bar · ⌫ reset · X play · Escape back",12,b.size.height-ScreenRow+2,11,dimInk(),true);
+    [self setBarInfo:@"⇧⌘P saves this sound as one of yours" hints:f==SPreset?@[@"Return",@"list",@"⌥← →",@"next",@"⌥↑↓",@"group",@"X",@"play",@"[ ]",@"instrument",@"Escape",@"back"]:@[@"⌥← →",@"by 1",@"⌥↑↓",@"by 10",@"drag",@"a bar",@"⌫",@"reset",@"X",@"play",@"Escape",@"back"]];
 }
 -(void)drawPresetsPage:(NSRect)b {
     const SynthPatch& p=synthPatches[selectedInstrument];const BuiltInPreset* list=builtInPresets(p.engine);const int count=builtInPresetCount(p.engine);
@@ -215,7 +213,5 @@ static NSString* envelopeText(int v){const double s=envelopeSeconds(v);return s<
         if(first||cur)text(@(presetGroupNames[bp.group]),8,y+3,13,on?:dimInk(),true);
         text(@(bp.name),8+7*8.2,y+3,13,on?:ink(),true);text(@(engineModelName(p.engine,bp.patch.model)),8+25*8.2,y+3,13,on?:faintInk(),true);
     }
-    [color(.07,.09,.11) setFill];NSRectFill(NSMakeRect(0,b.size.height-ScreenRow*2,b.size.width,ScreenRow*2));
-    text([NSString stringWithFormat:@"Plays on %@ · Return keeps it · Escape %@",presetRow>=0?noteName(list[presetRow].note):@"C-4",presetsFromChooser?@"goes back":@"puts yours back"],12,b.size.height-ScreenRow*2+3,12,ink(),false);
-    text(@"↑↓ hear · ⇧↑↓ group · Return keep · Escape cancel · X play · click hears, double-click keeps",12,b.size.height-ScreenRow+2,11,dimInk(),true);
+    [self setBarInfo:[NSString stringWithFormat:@"Plays on %@ · Return keeps it · Escape %@",presetRow>=0?noteName(list[presetRow].note):@"C-4",presetsFromChooser?@"goes back":@"puts yours back"] hints:@[@"↑↓",@"hear",@"⇧↑↓",@"group",@"Return",@"keep",@"Escape",@"cancel",@"X",@"play",@"double-click",@"keep"]];
 }
