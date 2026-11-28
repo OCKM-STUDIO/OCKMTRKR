@@ -107,4 +107,25 @@ inline bool writeWav(const std::string& path, const std::vector<float>& stereo) 
     return fclose(f) == 0;
 }
 
+// Writes interleaved stereo float audio as a 24-bit WAV at 48 kHz, as most music software
+// expects an export. Samples are clipped to -1..1 and rounded.
+inline bool writeWav24(const std::string& path, const std::vector<float>& stereo) {
+    FILE* f = fopen(path.c_str(), "wb");
+    if (!f) return false;
+    auto put32 = [&](uint32_t v) { unsigned char b[4] = {uint8_t(v), uint8_t(v >> 8), uint8_t(v >> 16), uint8_t(v >> 24)}; fwrite(b, 1, 4, f); };
+    auto put16 = [&](uint16_t v) { unsigned char b[2] = {uint8_t(v), uint8_t(v >> 8)}; fwrite(b, 1, 2, f); };
+    const uint32_t bytes = uint32_t(stereo.size() * 3);
+    fwrite("RIFF", 1, 4, f); put32(36 + bytes + (bytes & 1)); fwrite("WAVE", 1, 4, f);
+    fwrite("fmt ", 1, 4, f); put32(16); put16(1); put16(2); put32(uint32_t(Rate)); put32(uint32_t(Rate) * 6); put16(6); put16(24);
+    fwrite("data", 1, 4, f); put32(bytes);
+    std::vector<unsigned char> out(stereo.size() * 3);
+    for (size_t i = 0; i < stereo.size(); i++) {
+        const int32_t v = int32_t(std::lround(double(std::clamp(stereo[i], -1.f, 1.f)) * 8388607.0));
+        out[i * 3] = uint8_t(v); out[i * 3 + 1] = uint8_t(v >> 8); out[i * 3 + 2] = uint8_t(v >> 16);
+    }
+    fwrite(out.data(), 1, out.size(), f);
+    if (bytes & 1) fputc(0, f);
+    return fclose(f) == 0;
+}
+
 } // namespace tracker

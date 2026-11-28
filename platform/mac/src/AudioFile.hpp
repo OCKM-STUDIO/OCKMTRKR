@@ -17,3 +17,16 @@ static bool loadSample(NSURL* url,Sample& sample,NSString** error){
     for(auto& x:pcm)if(!std::isfinite(x))x=0;
     sample.pcm=std::move(pcm);return true;
 }
+// An export as FLAC: lossless, 24-bit, 48 kHz stereo, written by Core Audio's own encoder.
+static bool writeFlac(NSURL* url,const std::vector<float>& stereo){
+    AudioStreamBasicDescription flac{};flac.mSampleRate=Rate;flac.mFormatID=kAudioFormatFLAC;flac.mFormatFlags=kAppleLosslessFormatFlag_24BitSourceData;flac.mChannelsPerFrame=2;
+    ExtAudioFileRef file=nullptr;
+    if(ExtAudioFileCreateWithURL((__bridge CFURLRef)url,kAudioFileFLACType,&flac,nullptr,kAudioFileFlags_EraseFile,&file))return false;
+    AudioStreamBasicDescription fmt{Rate,kAudioFormatLinearPCM,kAudioFormatFlagIsFloat|kAudioFormatFlagIsPacked,8,1,8,2,32,0};
+    OSStatus status=ExtAudioFileSetProperty(file,kExtAudioFileProperty_ClientDataFormat,sizeof(fmt),&fmt);
+    if(!status&&!stereo.empty()){   // in one go
+        const UInt32 frames=UInt32(stereo.size()/2);
+        AudioBufferList buffers{1,{{2,frames*8,const_cast<float*>(stereo.data())}}};status=ExtAudioFileWrite(file,frames,&buffers);
+    }
+    return !ExtAudioFileDispose(file)&&!status;
+}

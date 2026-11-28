@@ -58,7 +58,8 @@ struct Command {
         MotionSettings,     // a motion, b used, c engine (MotionSamples for samples), d length
         MotionLaneSet,      // a motion, b lane, c target (-1 unused), d glide
         MotionStepEdit,     // a motion, b lane, c step, d value (MotionBlank for none)
-        PatternMotion       // a pattern, b track, c motion (-1 none)
+        PatternMotion,      // a pattern, b track, c motion (-1 none)
+        Finish              // stop the sequencer and let every note go, its release and the effects' tails ringing on (an export's end)
     } type;
     int a=0,b=0,c=0,d=0,e=-1,f=0,g=0;
     SynthPatch patch{};
@@ -291,6 +292,9 @@ class Engine {
         case Command::SongLength: songLength=std::clamp(c.a,1,MaxSong);orderPosition=std::min(orderPosition,songLength-1);break;
         case Command::CopyPattern: if(c.a>=0&&c.a<MaxPatterns&&c.b>=0&&c.b<MaxPatterns){patterns[c.b]=patterns[c.a];patternLengths[c.b]=patternLengths[c.a];patternMotion[size_t(c.b)]=patternMotion[size_t(c.a)];}break;   // its tracks' motions too
         case Command::PatternLength: if(c.a>=0&&c.a<MaxPatterns){patternLengths[c.a]=std::clamp(c.b,1,Rows);if(c.a==activePattern&&cursor>=patternLengths[c.a]){cursor=0;advancePattern=true;}}break;
+        case Command::Finish: playing=false;cuedPattern=-1;jamming=false;jamActive.store(false);stopMotions();
+            for(auto& v:voices)if(v.active&&!v.releasing){v.releasing=true;v.releaseStarted=false;v.releaseRate=v.synth?releaseRates[v.instrument]:float(1./(.035*Rate));v.held=false;}
+            break;
         case Command::Stop: playing=false;cuedPattern=-1;jamming=false;jamActive.store(false);stopMotions(); [[fallthrough]];
         case Command::Panic: resetVoices(); sustain=false; break;
         case Command::Edit: if(c.a>=0&&c.a<Rows&&c.b>=0&&c.b<Tracks&&c.pattern>=0&&c.pattern<MaxPatterns&&c.column>=0&&c.column<NoteColumns){

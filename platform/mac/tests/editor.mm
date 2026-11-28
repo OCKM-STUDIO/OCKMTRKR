@@ -150,6 +150,22 @@ int main(){@autoreleasepool {
        assert(back.motions==t->motionData&&back.motionNames[0]=="Pump"&&back.patternMotions[0][1]==0);}
       [t deleteMotionNow:0];assert(!t->motionData[0].used&&[t motionOfPattern:0 track:1]==-1&&t->motionSlot==5);
       t->cells[0][0][0]={-1,100,-1,MotionFx,6};}   // an M step, for the pattern's snapshot
+     // Export Audio: this pattern twice, the mix and a stem a track with notes, as WAV and as FLAC;
+     // the FLAC reads back as the WAV, to 24 bits.
+     {Project p;std::array<Sample,Instruments> samples;assert([t exportSnapshot:p samples:samples]);
+      BounceSettings b;b.song=NO;b.pattern=t->selectedPattern;b.loops=2;
+      NSArray* wavPlan=[t exportPlan:p settings:b mix:YES stems:YES flac:NO base:@"Test"];NSArray* flacPlan=[t exportPlan:p settings:b mix:YES stems:NO flac:YES base:@"Test"];
+      assert(wavPlan.count==1+bounceTracks(p,b).size()&&[wavPlan[0][0] isEqual:@"Test – Mix.wav"]&&flacPlan.count==1);
+      NSURL* folder=[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString] isDirectory:YES];[NSFileManager.defaultManager createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:nil];
+      NSString* why=nil;NSArray* wavs=[t exportProject:p samples:samples to:folder settings:b plan:wavPlan flac:NO progress:nil error:&why];assert(wavs.count==wavPlan.count);
+      NSArray* flacs=[t exportProject:p samples:samples to:folder settings:b plan:flacPlan flac:YES progress:nil error:&why];assert(flacs.count==1);
+      {Sample check;NSString* e=nil;assert(loadSample(flacs[0],check,&e)&&check.pcm.size()>48000);}
+      // The same audio as WAV and as FLAC reads back the same, to 24 bits.
+      const std::vector<float> audio=bounce(p,samples,b);NSURL* a=[folder URLByAppendingPathComponent:@"a.wav"],*z=[folder URLByAppendingPathComponent:@"a.flac"];
+      assert(writeWav24(a.path.UTF8String,audio)&&writeFlac(z,audio));
+      Sample wav,flac;std::string w;NSString* e=nil;assert(loadWav(a.path.UTF8String,wav,w)&&loadSample(z,flac,&e));
+      assert(wav.pcm.size()==flac.pcm.size()&&wav.pcm.size()==audio.size());double worst=0;for(size_t k=0;k<wav.pcm.size();k++)worst=std::max(worst,std::abs(double(wav.pcm[k])-flac.pcm[k]));assert(worst<1e-6);
+      [NSFileManager.defaultManager removeItemAtURL:folder error:nil];}
      // The Jam area: Return launches the clip under the cursor (now, with Option), Shift-Delete stops
      // everything; live effects are held keys; what's jamming can become a pattern.
      {[t chooseTab:TabJam];assert(t->currentTab==TabJam&&[t->jamGrid isDescendantOf:t->tabHost]);

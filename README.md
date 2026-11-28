@@ -260,6 +260,10 @@ Each instrument can have a **table**: up to 16 rows that run by themselves on ev
 
 On the Mac, open **Table…** (**Command-T**) for the selected instrument. On the handheld, the Instrument screen has a **TABLE** row: A opens the table, A+◀▶ turns it on or off. A table that's off opens with the cursor on its red **TABLE OFF** switch: A turns it on. Editing any row turns it on too. Only the rows it uses are shown; rows past **Length** are hidden but kept, so making it longer again brings them back (the Mac's Table window does the same). In the table, the D-pad moves, A+◀▶ changes by one (A+▲▼ by ten, or an octave for TSP), B+A clears, X plays the instrument, L1/R1 change instrument and B goes back.
 
+### Exporting audio (Mac)
+
+**File › Export Audio…** (**Shift-Command-R**) renders the **song**, or the **current pattern** played 1, 2, 4 or 8 times, faster than real time and without stopping what's playing. Tick **The mix** (one file, as you hear it: mutes, solos, levels and the master) and/or **Stems** (a file a track that has notes and isn't muted, each with its own delay and reverb sends, so it sounds as it does in the mix). Choose **WAV** or **FLAC** (lossless, about half the size), both 24-bit at 48 kHz, then a folder. Files are named after the project: `My song – Mix.wav`, `My song – 03 Bass.wav` (the track's name, or Track). After the last step the notes are let go and the tail rings on until it's quiet (10 seconds at most). The stems summed come close to the mix but not exactly, as the master saturates gently and a little differently for one track than for all of them. Chance steps fall the same way every export; synths with noise in them vary very slightly from one render to the next. The handheld can't export yet.
+
 ### Motion
 
 A **motion** moves up to four of an instrument's parameters, step by step, in time with the pattern, whatever the notes are doing: 16 steps of cutoff, env mod and resonance under an 03 line, say. A table belongs to each note and starts again with it; a motion belongs to the bar.
