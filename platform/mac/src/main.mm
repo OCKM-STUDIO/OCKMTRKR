@@ -173,6 +173,7 @@ enum InstrumentSection { SectionSound, SectionEffects, SectionTable, SectionMoti
     NSArray<NSPopUpButton*>* motionTargets;NSArray<NSButton*>* motionGlides;NSArray<NSView*>* motionControls;
     NSTableView* instrumentTable;NSSegmentedControl* sectionBar;int currentSection;NSScrollView* sectionScroll;NSMutableDictionary<NSNumber*,NSView*>* sectionViews;
     BottomBar* bottomBar;NSString* barInfo;NSArray<NSString*>* barHints;NSString* barMessage;NSTimeInterval barMessageUntil;
+    InstrumentScreen* projectScreen;int projLevel,projListRow,projListTop,projPatRow,projPatTop,projTrackRow,projFxField,projStripItem;BOOL projOnStrip,projClearArmed;
     InstrumentScreen* songScreen;int songRow,songTop;
     InstrumentScreen* mixerScreen;int mixStrip,returnParam;std::array<float,Tracks+3> meterShown;
     int shapeRow,shapeCol,motionEditing,mRow,mCol,mTop,motionListItem,motionDeleteArmed;BOOL motionListOpen;
@@ -623,7 +624,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     NSString* hint=@[@"A W S E D F… notes · . note off · Return toggles writing · ⌘K pitches this step (K)",@"Type 01–48 · Option-arrows change slot",@"Type 001–127 · Option-arrows adjust loudness",@"P PAN · O OFFSET · C CHANCE · L LOW-PASS · H HIGH-PASS · D DELAY · T TIMBRE · B COLOUR · K PITCH",@"000–100: pan / chance / filter / delay / synth · OFF 000–099% · PIT: semitones 00–24, minus for down"][selectedField];
     cursorLabel.stringValue=[NSString stringWithFormat:@"P%02d%@ / ROW %02d / TRACK %02d.%d / %@%@ · %@\n%@",selectedPattern+1,[[self patternNameList][selectedPattern] length]?[@" " stringByAppendingString:[self patternNameList][selectedPattern]]:@"",selectedRow+1,selectedTrack+1,selectedNoteColumn+1,field,anchorRow>=0?@" · BLOCK SELECTED":@"",armed?@"WRITING NOTES":@"AUDITION ONLY",hint];
     if(currentTab==TabPattern)[self setBarInfo:[NSString stringWithFormat:@"P%02d · ROW %02d · TRACK %02d.%d · %@%@ · %@",selectedPattern+1,selectedRow+1,selectedTrack+1,selectedNoteColumn+1,field,anchorRow>=0?@" · BLOCK":@"",hint] hints:@[@"A W S E…",@"notes",@"Return",armed?@"stop writing":@"write notes",@"⌥ arrows",@"change",@"⇧ arrows",@"select",@"Space",@"play",@"Tab",@"column",@"?",@"all keys"]];
-    [self syncEffectsControls];[self syncTableControls];[self syncSynthControls];[self syncMixerControls];[self syncInstrumentList];[self syncProjectTab];if(currentTab==TabInstrument&&motionGrid)[self syncMotionSection];[grid setNeedsDisplay:YES];[instrumentScreen setNeedsDisplay:YES];[self setNeedsDisplay:YES];
+    [self syncEffectsControls];[self syncTableControls];[self syncSynthControls];[self syncMixerControls];[self syncInstrumentList];[self syncProjectTab];if(currentTab==TabInstrument&&motionGrid)[self syncMotionSection];[grid setNeedsDisplay:YES];[instrumentScreen setNeedsDisplay:YES];[projectScreen setNeedsDisplay:YES];[songScreen setNeedsDisplay:YES];[mixerScreen setNeedsDisplay:YES];[self setNeedsDisplay:YES];
 }
 -(void)followStepInstrument {int i=cells[selectedRow][selectedTrack][selectedNoteColumn].instrument;if(i>=0)selectedInstrument=i;[self syncControls];}
 -(void)mouseDown:(NSEvent*)event {[self.window makeFirstResponder:self];}
@@ -641,6 +642,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
 #include "BottomBar.hpp"
 #include "MixerScreen.hpp"
 #include "SongScreen.hpp"
+#include "ProjectScreen.hpp"
 #include "MixerPanel.hpp"
 #include "ProjectPanel.hpp"
 #include "JamPanel.hpp"
@@ -821,7 +823,7 @@ static BOOL folded(TrackerView* v,int section){return [v->foldedSections contain
     if(tab==TabMixer){[self showMixer:nil];return;}
     if(tab==TabSong){[self showSong:nil];return;}
     [self showTab:tab];
-    NSView* first=nil;if(tab==TabInstrument){[self tabView:tab];if(screenSubpage)[self closeSubpage];first=instrumentScreen;}else if(tab==TabProject){[self tabView:tab];first=patternsTable;}else if(tab==TabJam){[self tabView:tab];first=jamGrid;}else if(tab!=TabPattern)for(NSView* v in [self tabView:tab].subviews)if([v isKindOfClass:NSButton.class]){first=v;break;}
+    NSView* first=nil;if(tab==TabInstrument){[self tabView:tab];if(screenSubpage)[self closeSubpage];first=instrumentScreen;}else if(tab==TabProject){[self tabView:tab];first=projectScreen;}else if(tab==TabJam){[self tabView:tab];first=jamGrid;}else if(tab!=TabPattern)for(NSView* v in [self tabView:tab].subviews)if([v isKindOfClass:NSButton.class]){first=v;break;}
     [self.window makeFirstResponder:first?:self];
 }
 -(void)tabClicked:(id)sender {[self chooseTab:(int)tabBar.selectedSegment];}
@@ -830,7 +832,7 @@ static BOOL folded(TrackerView* v,int section){return [v->foldedSections contain
 -(NSArray<NSView*>*)tabControls {
     if(currentTab==TabMixer)return mixerScreen?@[mixerScreen]:@[];
     if(currentTab==TabSong)return songScreen?@[songScreen]:@[];
-    if(currentTab==TabProject)return projectControls;
+    if(currentTab==TabProject)return projectScreen?@[projectScreen]:@[];
     if(currentTab==TabJam)return jamControls;
     if(currentTab==TabInstrument&&!screenSubpage)return instrumentScreen?@[instrumentScreen]:@[];
     if(currentTab==TabInstrument){NSMutableArray* list=[NSMutableArray arrayWithObjects:instrumentTable,sectionBar,nil];NSArray* own=currentSection==SectionSound?synthWindow.effectControls:currentSection==SectionEffects?effectsWindow.effectControls:currentSection==SectionTable?tableWindow.effectControls:motionControls;if(own)[list addObjectsFromArray:own];return list;}
@@ -876,8 +878,8 @@ static BOOL folded(TrackerView* v,int section){return [v->foldedSections contain
 @implementation InstrumentScreen
 -(BOOL)isFlipped{return YES;}
 -(BOOL)acceptsFirstResponder{return YES;}
--(void)drawRect:(NSRect)rect{if(self.area==TabSong)[(TrackerView*)self.tracker drawSongScreen:self.bounds];else if(self.area==TabMixer)[(TrackerView*)self.tracker drawMixerScreen:self.bounds];else [(TrackerView*)self.tracker drawInstrumentScreen:self.bounds];}
--(void)mouseDown:(NSEvent*)event{[self.window makeFirstResponder:self];NSPoint p=[self convertPoint:event.locationInWindow fromView:nil];if(self.area==TabSong)[(TrackerView*)self.tracker songScreenClick:p count:event.clickCount];else if(self.area==TabMixer)[(TrackerView*)self.tracker mixerScreenClick:p count:event.clickCount];else [(TrackerView*)self.tracker instrumentScreenClick:p count:event.clickCount];}
+-(void)drawRect:(NSRect)rect{if(self.area==TabProject)[(TrackerView*)self.tracker drawProjectScreen:self.bounds];else if(self.area==TabSong)[(TrackerView*)self.tracker drawSongScreen:self.bounds];else if(self.area==TabMixer)[(TrackerView*)self.tracker drawMixerScreen:self.bounds];else [(TrackerView*)self.tracker drawInstrumentScreen:self.bounds];}
+-(void)mouseDown:(NSEvent*)event{[self.window makeFirstResponder:self];NSPoint p=[self convertPoint:event.locationInWindow fromView:nil];if(self.area==TabProject)[(TrackerView*)self.tracker projectScreenClick:p count:event.clickCount];else if(self.area==TabSong)[(TrackerView*)self.tracker songScreenClick:p count:event.clickCount];else if(self.area==TabMixer)[(TrackerView*)self.tracker mixerScreenClick:p count:event.clickCount];else [(TrackerView*)self.tracker instrumentScreenClick:p count:event.clickCount];}
 -(void)keyDown:(NSEvent*)event{if(![(TrackerView*)self.tracker instrumentScreenKey:event])[super keyDown:event];}
 -(void)keyUp:(NSEvent*)event{if(![(TrackerView*)self.tracker instrumentScreenKeyUp:event])[super keyUp:event];}
 -(void)mouseDragged:(NSEvent*)event{NSPoint p=[self convertPoint:event.locationInWindow fromView:nil];if(self.area==TabMixer)[(TrackerView*)self.tracker mixerScreenClick:p count:1];else [(TrackerView*)self.tracker synthBarDrag:p];}
@@ -912,7 +914,7 @@ static BOOL folded(TrackerView* v,int section){return [v->foldedSections contain
     TrackerView* v=self.tracker;
     if(event.type==NSEventTypeKeyDown&&v&&v->currentTab!=TabPattern&&!(event.modifierFlags&(NSEventModifierFlagCommand|NSEventModifierFlagOption|NSEventModifierFlagControl))){
         id focus=self.firstResponder;const BOOL typing=[focus isKindOfClass:NSTextView.class];
-        if(event.keyCode==53&&!typing){if(v->currentTab==TabInstrument&&[v instrumentEscape])return;[v showTab:TabPattern];[self makeFirstResponder:v];return;}
+        if(event.keyCode==53&&!typing){if(v->currentTab==TabInstrument&&[v instrumentEscape])return;if(v->currentTab==TabProject&&[v projectEscape])return;[v showTab:TabPattern];[self makeFirstResponder:v];return;}
         if(event.keyCode==48&&!typing){
             NSArray<NSView*>* order=[v tabControls];NSInteger count=order.count;
             if(count){NSInteger at=[order indexOfObjectIdenticalTo:focus];const BOOL back=(event.modifierFlags&NSEventModifierFlagShift)!=0;

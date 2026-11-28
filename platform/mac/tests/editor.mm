@@ -138,6 +138,13 @@ int main(){@autoreleasepool {
      [t duplicatePattern:nil];assert([t motionOfPattern:(int)t->patterns.size()-1 track:5]==2&&[[t project][@"patternMotions"]count]==t->patterns.size());
      {Project back;std::string why;NSData* saved=[NSJSONSerialization dataWithJSONObject:[t project] options:0 error:nil];assert(parseProject(std::string((const char*)saved.bytes,saved.length),back,why));assert(back.patternMotions[0][5]==2&&back.motionNames[2]=="SWEEP");}
      [t showTab:TabPattern];[t showTrackFx:nil];assert(t->currentTab==TabProject);
+     {auto k=[&](unsigned short code,NSString* chars,NSEventModifierFlags flags){return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:flags timestamp:0 windowNumber:0 context:nil characters:chars charactersIgnoringModifiers:chars isARepeat:NO keyCode:code];};
+      [t chooseTab:TabProject];t->projLevel=0;t->projOnStrip=NO;t->projListRow=0;
+      const int len=t->patternLengths[0];[t projectScreenKey:k(124,@"",NSEventModifierFlagOption)];assert(t->patternLengths[0]==std::min(Rows,len+1));[t projectScreenKey:k(123,@"",NSEventModifierFlagOption)];   // ⌥→: a step longer
+      [t projectScreenKey:k(36,@"\r",0)];assert(t->projLevel==1&&t->selectedPattern==0);t->projPatRow=PRTracks+2;[t projectScreenKey:k(36,@"\r",0)];assert(t->projLevel==2&&t->selectedTrack==2);   // into track 03
+      t->projTrackRow=TRFx1;t->projFxField=0;[t projectScreenKey:k(124,@"",NSEventModifierFlagOption)];assert(t->trackEffects[2][0].type!=TFOff);[t projectScreenKey:k(51,@"",0)];assert(t->trackEffects[2][0].type==TFOff);
+      assert([t projectEscape]&&t->projLevel==1);assert([t projectEscape]&&t->projLevel==0);assert(![t projectEscape]);
+      t->projOnStrip=YES;t->projStripItem=STempo;const NSInteger bpm=t->tempo.integerValue;[t projectScreenKey:k(126,@"",NSEventModifierFlagOption)];assert(t->tempo.integerValue==bpm+10);t->tempo.integerValue=bpm;[t tempo:nil];t->projOnStrip=NO;t->selectedTrack=0;}
      // The Instrument area, as on the handheld: the slot list, its rows, the "what goes here?" menu.
      {auto k=[&](unsigned short code,NSString* chars,NSEventModifierFlags flags){return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:flags timestamp:0 windowNumber:0 context:nil characters:chars charactersIgnoringModifiers:chars isARepeat:NO keyCode:code];};
       [t chooseTab:TabInstrument];assert(!t->screenSubpage&&!t->instrumentScreen.hidden&&t->screenListFocus);

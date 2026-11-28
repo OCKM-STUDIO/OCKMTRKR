@@ -85,7 +85,10 @@ static NSArray* noMotionRow(){NSMutableArray* row=[NSMutableArray array];for(int
     projectControls=order;
     tabViews[@(TabProject)]=v;[tabHost addSubview:v];
     [self syncProjectTab];
-    return v;
+    // The handheld's Project screen, drawn, in front of the old panel (which goes in the last step).
+    projectScreen=[[InstrumentScreen alloc]initWithFrame:tabHost.bounds];projectScreen.tracker=self;projectScreen.area=TabProject;projectScreen.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;[projectScreen setAccessibilityLabel:@"Project"];
+    [tabHost addSubview:projectScreen];tabViews[@(TabProject)]=projectScreen;v.hidden=YES;projListRow=selectedPattern;
+    return projectScreen;
 }
 -(void)syncProjectTab {
     if(!patternsTable||currentTab!=TabProject)return;
