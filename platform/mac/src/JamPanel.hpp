@@ -78,20 +78,20 @@ static NSString* const JamQuantiseNames[]={@"Now",@"1 beat",@"1 bar",@"2 bars",@
     [pal(palPanel)setFill];NSRectFill(bounds);
     for(int t=0;t<Tracks;t++){
         const CGFloat x=left+t*cw;const BOOL stopping=active&&engine.jamCued[t].load()==-1;
-        text([NSString stringWithFormat:@"%02d",t+1],x+cw/2-8,3,11,stopping&&blink?NSColor.systemRedColor:t==jamTrack?NSColor.systemOrangeColor:pal(palDim),true);
-        if(liveTracks>>t&1&&liveHeld){[NSColor.systemOrangeColor setFill];NSRectFill(NSMakeRect(x+4,head-4,cw-8,2));}
+        text([NSString stringWithFormat:@"%02d",t+1],x+cw/2-8,3,11,stopping&&blink?pal(palRed):t==jamTrack?pal(palAmber):pal(palDim),true);
+        if(liveTracks>>t&1&&liveHeld){[pal(palAmber) setFill];NSRectFill(NSMakeRect(x+4,head-4,cw-8,2));}
         else if(!(liveTracks>>t&1)){[pal(palFaint)setFill];NSRectFill(NSMakeRect(x+4,head-4,cw-8,1));}
     }
     for(int p=0;p<n;p++){
         const CGFloat y=head+p*ch;
-        text([NSString stringWithFormat:@"%02d",p+1],8,y,10,p==jamRow?NSColor.systemOrangeColor:pal(palDim),true);
+        text([NSString stringWithFormat:@"%02d",p+1],8,y,10,p==jamRow?pal(palAmber):pal(palDim),true);
         for(int t=0;t<Tracks;t++){
             const CGFloat x=left+t*cw;
             const BOOL here=active&&engine.jamClip[t].load()==p,cued=active&&engine.jamCued[t].load()==p,used=[self notesInPattern:p track:t]>0;
-            NSColor* c=here?accent():cued?(blink?NSColor.systemOrangeColor:pal(palKey)):used?pal(palBlue):pal(palPanel);
+            NSColor* c=here?pal(palGreen):cued?(blink?pal(palAmber):pal(palKey)):used?pal(palBlue):pal(palPanel);
             [c setFill];NSRectFill(NSMakeRect(x+2,y+2,cw-4,ch-4));
             if(here){const int pl=patternLengths[p],pos=engine.jamPosition[t].load();[ink()setFill];NSRectFill(NSMakeRect(x+2,y+ch-4,(cw-4)*std::clamp(pos,0,pl)/std::max(1,pl),2));}
-            if(p==jamRow&&t==jamTrack){[NSColor.systemOrangeColor setStroke];NSFrameRect(NSMakeRect(x,y,cw,ch));}
+            if(p==jamRow&&t==jamTrack){[pal(palAmber) setStroke];NSFrameRect(NSMakeRect(x,y,cw,ch));}
         }
     }
 }
