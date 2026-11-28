@@ -213,7 +213,7 @@ public:
     std::string message;
     Uint32 messageUntil = 0;
     // Whether a held modifier has been used in a combination, so its release isn't a tap.
-    bool selectUsed = false, bUsed = false, aUsed = false;   // held as part of a combination
+    bool selectUsed = false, bUsed = false, aUsed = false, aOpensShape = false;   // held as part of a combination
     bool aOpensPresets = false;   // A went down on PRESET in the Synth editor: letting go opens the list
     SDL_AudioDeviceID device = 0;
     // While playing, the view pages with the playhead until the cursor is used;
@@ -650,7 +650,19 @@ public:
             levelMatched[size_t(inst)] = false;
             engine->push({Command::InstrumentLevel, inst, s.fx.level});
             break;
-        case ITable: s.table.on = !s.table.on; sendEffects(inst); say(s.table.on ? "Shape on" : "Shape off"); break;
+        case ITable: {   // the row picks by name: Off, the ready-made shapes, and Custom when the rows are your own
+            const int n = int(shapePresets().size()), at = s.table.on ? shapePresetOf(s.table) : -1;
+            const bool custom = s.table.on && at < 0;
+            // Positions: -1 Off, 0..n-1 the presets, n Custom (only reachable while it's custom).
+            int pos = s.table.on ? (custom ? n : at) : -1;
+            const int last = custom ? n : n - 1;
+            pos += step; if (pos > last) pos = -1; if (pos < -1) pos = last;
+            if (pos < 0) s.table.on = false;
+            else if (pos < n) s.table = shapePresets()[size_t(pos)].table;
+            sendEffects(inst);
+            say(pos < 0 ? "No shape" : pos < n ? std::string(shapePresets()[size_t(pos)].name) + " on every note \x06 S on a step picks another" : "Your own shape");
+            break;
+        }
         case IKeys:
             s.sliceKeys = !s.sliceKeys;
             withAudioPaused([&] { engine->samples[size_t(inst)].sliceKeys = s.sliceKeys; });
@@ -704,7 +716,7 @@ public:
         auto fields = instFields();
         instRow = std::clamp(instRow, 0, int(fields.size()) - 1);
         if (dx || dy) {
-            if (in.held(A) && !instList) editInstrument(fields[size_t(instRow)], dx, dy);
+            if (in.held(A) && !instList) { aUsed = true; editInstrument(fields[size_t(instRow)], dx, dy); }
             else if (in.held(B)) { bUsed = true; if (dy) inst = std::clamp(inst + dy * 16, 0, Instruments - 1); }
             else if (dx) instList = dx < 0;
             else if (instList) inst = std::clamp(inst + dy, 0, Instruments - 1);
@@ -723,7 +735,7 @@ public:
             }
             else if (fields[size_t(instRow)] == IEq) { eqOpen = true; aUsed = true; }
             else if (fields[size_t(instRow)] == IMotion) { motionListOpen = true; motionListItem = 0; motionDeleteArmed = -1; aUsed = true; }
-            else if (fields[size_t(instRow)] == ITable) { screen = ScrTable; aUsed = true; if (!spec().table.on) { tableRow = -1; tableCol = 0; } }   // off: start on its switch
+            else if (fields[size_t(instRow)] == ITable) aOpensShape = true;   // a tap opens the rows; A+◀▶ picks a shape
             else if (fields[size_t(instRow)] == IOneShot || fields[size_t(instRow)] == IKeys) editInstrument(fields[size_t(instRow)], 1, 0);
             else if (fields[size_t(instRow)] == ILevel) { matchLevel(inst); say("Level matched: " + std::string(spec().fx.level > 0 ? "+" : "") + std::to_string(spec().fx.level) + " dB"); }
             else if (fields[size_t(instRow)] == IRoot) { detectRoot(inst); say(rootFrom[size_t(inst)] == RootDetected ? "It's " + noteName(spec().root) : "No clear pitch: C-4 plays it as recorded"); }
@@ -2849,7 +2861,8 @@ public:
             if (b == A && !aUsed && aOnList && screen == ScrProject && !onStrip && !keyboardOpen && projLevel == 0 && listRow < int(project.patterns.size()))
                 enterPattern(listRow);   // A tapped on a pattern: into it (held, A+◀▶ is its length)
             if (b == A && !aUsed && screen == ScrMotion && motionRow == -1) toggleGlide();   // A tapped on a lane's control
-            if (b == A) { aInSampleEditor = false; aOnSong = false; aOnList = false; }
+            if (b == A && !aUsed && aOpensShape && screen == ScrInstrument) { screen = ScrTable; if (!spec().table.on) { tableRow = -1; tableCol = 0; } }   // off: start on its switch
+            if (b == A) { aInSampleEditor = false; aOnSong = false; aOnList = false; aOpensShape = false; }
             if (b == A) aOpensPresets = false;
         }
         updateLive(in);
@@ -3473,8 +3486,9 @@ public:
             case ILevel: label = "LEVEL"; value = (s.fx.level > 0 ? "+" : "") + std::to_string(s.fx.level) + " dB" + (levelMatched[size_t(inst)] ? " \x06 MATCHED" : ""); help = "Its loudness \x06 A matches it to the others \x06 A+\x04\x05 6 dB"; break;
             case ITable: {
                 const InstrumentTable& t = s.table;
-                label = "SHAPE"; value = t.on ? "ON \x06 " + std::to_string(t.length) + (t.length == 1 ? " ROW" : " ROWS") + " \x06 " + tableSpeedName(t.speed) : "OFF";
-                help = "Rows that run on every note \x06 A edits \x06 A+\x03\x01 on/off"; break;
+                const int at = t.on ? shapePresetOf(t) : -1;
+                label = "SHAPE"; value = !t.on ? "OFF" : at >= 0 ? upper(shapePresets()[size_t(at)].name) : "CUSTOM \x06 " + std::to_string(t.length) + (t.length == 1 ? " ROW" : " ROWS") + " \x06 " + tableSpeedName(t.speed);
+                help = "Arps, gates, drops on every note \x06 A+\x03\x01 picks \x06 A edits the rows"; break;
             }
             case IKeys: label = "KEYS"; value = s.sliceKeys ? "SLICES" : "PITCH"; help = s.sliceKeys ? "Notes choose slices: C-4 is slice 1 (#01)" : "Notes play the sample higher or lower"; break;
             case IRoot: label = "ROOT"; value = rootText(inst); help = s.sliceKeys ? "Not used while notes choose slices" : "The note it really is \x06 A detects \x06 A+\x04\x05 an octave"; break;
