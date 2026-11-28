@@ -87,6 +87,9 @@ static void text(NSString* s,CGFloat x,CGFloat y,CGFloat size,NSColor* c,bool mo
 // The Motion section (MotionPanel.hpp): its page, top down, and its grid of steps by lanes.
 @interface MotionView : NSView
 @end
+// The Instrument area's right side: its sections, top down.
+@interface InstrumentPage : NSView
+@end
 @interface MotionGrid : NSView
 @property(weak) id tracker;
 @end
@@ -159,6 +162,7 @@ enum InstrumentSection { SectionSound, SectionEffects, SectionTable, SectionMoti
     int motionSlot,motionRow,motionLane;NSString* motionEntry;MotionView* motionView;MotionGrid* motionGrid;NSPopUpButton* motionMenu;NSButton* motionDelete;NSTextField* motionName;NSPopUpButton* motionLength;NSTextField* motionNote;
     NSArray<NSPopUpButton*>* motionTargets;NSArray<NSButton*>* motionGlides;NSArray<NSView*>* motionControls;
     NSTableView* instrumentTable;NSSegmentedControl* sectionBar;int currentSection;NSScrollView* sectionScroll;NSMutableDictionary<NSNumber*,NSView*>* sectionViews;
+    InstrumentPage* instrumentPage;NSMutableDictionary<NSNumber*,NSView*>* sectionHeads;NSMutableIndexSet* foldedSections;
     NSArray<KeyboardSlider*>* mixerLevels;NSArray<KeyboardSlider*>* mixerPans;
     NSArray<NSButton*>* mixerMutes;NSArray<NSButton*>* mixerSolos;
     NSArray<NSTextField*>* mixerHeaders;NSArray<NSTextField*>* mixerLevelLabels;NSArray<NSTextField*>* mixerPanLabels;
@@ -206,6 +210,7 @@ enum InstrumentSection { SectionSound, SectionEffects, SectionTable, SectionMoti
 -(int)usesOfInstrument:(int)instrument;
 
 @end
+static BOOL folded(TrackerView* v,int section);   // is that Instrument section folded away?
 static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStamp*,UInt32,UInt32 n,AudioBufferList* b){
     TrackerView* v=(__bridge TrackerView*)ref;
     if(b->mNumberBuffers==1&&b->mBuffers[0].mData)v->engine.render((float*)b->mBuffers[0].mData,n);
@@ -294,7 +299,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
         }
     });
     [self refreshMidi];if(me)[self message:@"MIDI could not start. You can still use the computer keys."];
-    timer=[NSTimer scheduledTimerWithTimeInterval:1./30 repeats:YES block:^(NSTimer*){TrackerView* v=weak;if(v){[v setNeedsDisplay:YES];[v->grid setNeedsDisplay:YES];[v refreshSongStatus];[v refreshMixerMeters];[v refreshJam];if(v->currentTab==TabInstrument&&v->currentSection==SectionMotion&&v->engine.playing)[v->motionGrid setNeedsDisplay:YES];if(v->recoveryPending&&NSDate.timeIntervalSinceReferenceDate-v->lastRecovery>2)[v writeRecovery];}}];
+    timer=[NSTimer scheduledTimerWithTimeInterval:1./30 repeats:YES block:^(NSTimer*){TrackerView* v=weak;if(v){[v setNeedsDisplay:YES];[v->grid setNeedsDisplay:YES];[v refreshSongStatus];[v refreshMixerMeters];[v refreshJam];if(v->currentTab==TabInstrument&&!folded(v,SectionMotion)&&v->engine.playing)[v->motionGrid setNeedsDisplay:YES];if(v->recoveryPending&&NSDate.timeIntervalSinceReferenceDate-v->lastRecovery>2)[v writeRecovery];}}];
     }
     // Snapshot the launch state before any session is restored; New Project returns to it.
     [self syncControls];freshProject=[self project];return self;
@@ -613,7 +618,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     NSString* field=@[@"NOTE",@"INSTRUMENT",@"VELOCITY",@"EFFECT",@"FX VALUE"][selectedField];
     NSString* hint=@[@"A W S E D F… notes · . note off · Return toggles writing · ⌘K pitches this step (K)",@"Type 01–48 · Option-arrows change slot",@"Type 001–127 · Option-arrows adjust loudness",@"P PAN · O OFFSET · C CHANCE · L LOW-PASS · H HIGH-PASS · D DELAY · T TIMBRE · B COLOUR · K PITCH",@"000–100: pan / chance / filter / delay / synth · OFF 000–099% · PIT: semitones 00–24, minus for down"][selectedField];
     cursorLabel.stringValue=[NSString stringWithFormat:@"P%02d%@ / ROW %02d / TRACK %02d.%d / %@%@ · %@\n%@",selectedPattern+1,[[self patternNameList][selectedPattern] length]?[@" " stringByAppendingString:[self patternNameList][selectedPattern]]:@"",selectedRow+1,selectedTrack+1,selectedNoteColumn+1,field,anchorRow>=0?@" · BLOCK SELECTED":@"",armed?@"WRITING NOTES":@"AUDITION ONLY",hint];
-    [self syncEffectsControls];[self syncTableControls];[self syncSynthControls];[self syncMixerControls];[self syncInstrumentList];[self syncProjectTab];if(currentTab==TabInstrument&&currentSection==SectionMotion)[self syncMotionSection];[grid setNeedsDisplay:YES];[self setNeedsDisplay:YES];
+    [self syncEffectsControls];[self syncTableControls];[self syncSynthControls];[self syncMixerControls];[self syncInstrumentList];[self syncProjectTab];if(currentTab==TabInstrument&&motionGrid)[self syncMotionSection];[grid setNeedsDisplay:YES];[self setNeedsDisplay:YES];
 }
 -(void)followStepInstrument {int i=cells[selectedRow][selectedTrack][selectedNoteColumn].instrument;if(i>=0)selectedInstrument=i;[self syncControls];}
 -(void)mouseDown:(NSEvent*)event {[self.window makeFirstResponder:self];}
@@ -664,28 +669,61 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     if(!v)return nil;
     v.frame=NSMakeRect(0,tabHost.bounds.size.height-v.frame.size.height,v.frame.size.width,v.frame.size.height);[tabHost addSubview:v];tabViews[@(tab)]=v;return v;
 }
-// The Instrument area: the 48 instruments down the left; the chosen one's Sound, Effects, Table and
-// Motion on the right, one at a time (they were windows of their own).
+// The Instrument area: the 48 instruments down the left; on the right one page that reads top
+// down: Sound, Effects, Table, Motion (they were windows of their own). The bar jumps to a section.
 -(NSView*)buildInstrumentTab {
-    const CGFloat width=std::max(1000.,tabHost.bounds.size.width);
-    NSView* v=[[NSView alloc]initWithFrame:NSMakeRect(0,0,width,605)];v.autoresizingMask=NSViewWidthSizable|NSViewMinYMargin;
-    NSScrollView* list=[[NSScrollView alloc]initWithFrame:NSMakeRect(20,8,230,590)];list.hasVerticalScroller=YES;
+    const CGFloat width=std::max(1000.,tabHost.bounds.size.width),height=tabHost.bounds.size.height;
+    NSView* v=[[NSView alloc]initWithFrame:NSMakeRect(0,0,width,height)];v.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
+    NSScrollView* list=[[NSScrollView alloc]initWithFrame:NSMakeRect(20,8,230,height-15)];list.hasVerticalScroller=YES;list.autoresizingMask=NSViewHeightSizable;
     instrumentTable=[[NSTableView alloc]initWithFrame:list.bounds];instrumentTable.rowHeight=20;instrumentTable.headerView=nil;instrumentTable.allowsEmptySelection=NO;
     NSTableColumn* column=[[NSTableColumn alloc]initWithIdentifier:@"instrument"];column.width=210;[instrumentTable addTableColumn:column];
     instrumentTable.dataSource=self;instrumentTable.delegate=self;[instrumentTable setAccessibilityLabel:@"Instruments"];list.documentView=instrumentTable;[v addSubview:list];
     sectionBar=[NSSegmentedControl segmentedControlWithLabels:@[@"Sound",@"Effects",@"Table",@"Motion"] trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(sectionClicked:)];
-    sectionBar.frame=NSMakeRect(266,568,420,28);sectionBar.segmentDistribution=NSSegmentDistributionFillEqually;[sectionBar setAccessibilityLabel:@"Instrument section"];[v addSubview:sectionBar];
-    NSButton* edit=[NSButton buttonWithTitle:@"Edit Sample… ⇧⌘E" target:self action:@selector(showSampleEditor:)];edit.bezelStyle=NSBezelStyleRounded;edit.frame=NSMakeRect(700,566,165,32);[v addSubview:edit];
-    NSButton* library=[NSButton buttonWithTitle:@"Library… ⌘B" target:self action:@selector(browse:)];library.bezelStyle=NSBezelStyleRounded;library.frame=NSMakeRect(870,566,120,32);[v addSubview:library];
-    sectionScroll=[[NSScrollView alloc]initWithFrame:NSMakeRect(262,8,width-272,552)];sectionScroll.hasVerticalScroller=YES;sectionScroll.hasHorizontalScroller=YES;sectionScroll.autohidesScrollers=YES;sectionScroll.drawsBackground=NO;sectionScroll.autoresizingMask=NSViewWidthSizable;[v addSubview:sectionScroll];
-    sectionViews=[NSMutableDictionary dictionary];currentSection=-1;
-    tabViews[@(TabInstrument)]=v;v.frame=NSMakeRect(0,tabHost.bounds.size.height-v.frame.size.height,v.frame.size.width,v.frame.size.height);[tabHost addSubview:v];
+    sectionBar.frame=NSMakeRect(266,height-37,420,28);sectionBar.segmentDistribution=NSSegmentDistributionFillEqually;[sectionBar setAccessibilityLabel:@"Jump to section"];sectionBar.autoresizingMask=NSViewMinYMargin;[v addSubview:sectionBar];
+    NSButton* audition=[NSButton buttonWithTitle:@"▶ Audition C4" target:self action:@selector(audition:)];audition.bezelStyle=NSBezelStyleRounded;audition.frame=NSMakeRect(700,height-39,130,32);audition.autoresizingMask=NSViewMinYMargin;[v addSubview:audition];
+    NSButton* edit=[NSButton buttonWithTitle:@"Edit Sample… ⇧⌘E" target:self action:@selector(showSampleEditor:)];edit.bezelStyle=NSBezelStyleRounded;edit.frame=NSMakeRect(835,height-39,165,32);edit.autoresizingMask=NSViewMinYMargin;[v addSubview:edit];
+    NSButton* library=[NSButton buttonWithTitle:@"Library… ⌘B" target:self action:@selector(browse:)];library.bezelStyle=NSBezelStyleRounded;library.frame=NSMakeRect(1005,height-39,120,32);library.autoresizingMask=NSViewMinYMargin;[v addSubview:library];
+    sectionScroll=[[NSScrollView alloc]initWithFrame:NSMakeRect(262,8,width-272,height-52)];sectionScroll.hasVerticalScroller=YES;sectionScroll.hasHorizontalScroller=YES;sectionScroll.autohidesScrollers=YES;sectionScroll.drawsBackground=NO;sectionScroll.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;[v addSubview:sectionScroll];
+    instrumentPage=[[InstrumentPage alloc]initWithFrame:NSMakeRect(0,0,720,100)];sectionScroll.documentView=instrumentPage;
+    sectionViews=[NSMutableDictionary dictionary];sectionHeads=[NSMutableDictionary dictionary];foldedSections=[NSMutableIndexSet indexSet];currentSection=-1;
+    if(synthPreferences)for(NSNumber* n in [synthPreferences arrayForKey:@"foldedInstrumentSections"]?:@[])if(n.intValue>SectionSound&&n.intValue<InstrumentSections)[foldedSections addIndex:n.intValue];
+    for(int s=0;s<InstrumentSections;s++){
+        NSView* head=[[NSView alloc]initWithFrame:NSMakeRect(0,0,700,30)];
+        NSTextField* title=[NSTextField labelWithString:@[@"SOUND",@"EFFECTS",@"TABLE",@"MOTION"][s]];title.frame=NSMakeRect(0,6,200,18);title.font=[NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightBold];title.textColor=accent();[head addSubview:title];
+        if(s>SectionSound){NSButton* fold=[NSButton buttonWithTitle:@"" target:self action:@selector(foldSection:)];fold.bezelStyle=NSBezelStyleDisclosure;[fold setButtonType:NSButtonTypePushOnPushOff];fold.frame=NSMakeRect(80,4,22,22);fold.tag=s;[fold setAccessibilityLabel:[NSString stringWithFormat:@"Show %@",title.stringValue.capitalizedString]];[head addSubview:fold];}
+        sectionHeads[@(s)]=head;[instrumentPage addSubview:head];[instrumentPage addSubview:[self sectionView:s]];
+    }
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(instrumentPageScrolled:) name:NSViewBoundsDidChangeNotification object:sectionScroll.contentView];sectionScroll.contentView.postsBoundsChangedNotifications=YES;
+    [self layoutInstrumentPage];
+    tabViews[@(TabInstrument)]=v;[tabHost addSubview:v];
     [instrumentTable reloadData];[instrumentTable selectRowIndexes:[NSIndexSet indexSetWithIndex:selectedInstrument] byExtendingSelection:NO];
     [self showSection:SectionSound];
     return v;
 }
-// A section's view: a panel's contents, moved out of its old window (its Return key no longer
-// sends you back, as Return means other things here).
+// Each section's height on the page: its panel, less the old window's bottom row of buttons.
+static CGFloat sectionTrim(int section){return section==SectionMotion?0:52;}
+-(void)layoutInstrumentPage {
+    CGFloat y=4,widest=0;
+    for(int s=0;s<InstrumentSections;s++){
+        NSView* head=sectionHeads[@(s)];NSView* body=sectionViews[@(s)];const BOOL folded=[foldedSections containsIndex:s];
+        for(NSView* c in head.subviews)if([c isKindOfClass:NSButton.class])[(NSButton*)c setState:folded?NSControlStateValueOff:NSControlStateValueOn];
+        [head setFrameOrigin:NSMakePoint(8,y)];y+=30;body.hidden=folded;
+        if(!folded){const CGFloat h=body.frame.size.height-sectionTrim(s);[body setFrameOrigin:NSMakePoint(0,y)];/* the trimmed strip is the panel's bottom: the next heading covers it */y+=h+16;widest=std::max(widest,body.frame.size.width);}
+        else y+=6;
+    }
+    // Room to bring the last section to the top, so the jump bar can land on it.
+    const CGFloat visible=sectionScroll.contentView.bounds.size.height;y+=std::max(0.,visible-30-(folded(self,InstrumentSections-1)?36:sectionViews[@(InstrumentSections-1)].frame.size.height-sectionTrim(InstrumentSections-1)+46));
+    [instrumentPage setFrameSize:NSMakeSize(std::max(widest,sectionScroll.contentSize.width),y)];
+}
+static BOOL folded(TrackerView* v,int section){return [v->foldedSections containsIndex:section];}
+-(void)foldSection:(NSButton*)sender {
+    const int s=(int)sender.tag;if(s<=SectionSound||s>=InstrumentSections)return;
+    if([foldedSections containsIndex:s])[foldedSections removeIndex:s];else [foldedSections addIndex:s];
+    if(synthPreferences){NSMutableArray* list=[NSMutableArray array];[foldedSections enumerateIndexesUsingBlock:^(NSUInteger i,BOOL*){[list addObject:@(i)];}];[synthPreferences setObject:list forKey:@"foldedInstrumentSections"];}
+    [self layoutInstrumentPage];
+}
+// A section's view: a panel's contents, moved out of its old window. The old window's own
+// instrument menu, Audition and Silence go: the list and the bar above do those now.
 -(NSView*)sectionView:(int)section {
     NSView* v=sectionViews[@(section)];if(v)return v;
     NSWindow* from=nil;
@@ -694,6 +732,8 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     else if(section==SectionTable){[self buildTableWindow];from=tableWindow;}
     if(from){v=from.contentView;from.contentView=[NSView new];[self dropReturnKeys:v];}
     else v=[self buildMotionSection];
+    for(NSView* c in v.subviews)if([c isKindOfClass:NSButton.class]&&([[(NSButton*)c title]hasPrefix:@"Audition C4"]||[[(NSButton*)c title]isEqual:@"Silence"]))c.hidden=YES;
+    synthInstrument.hidden=effectsInstrument.hidden=tableInstrument.hidden=YES;
     sectionViews[@(section)]=v;return v;
 }
 // A window's contents, now in an area: Return no longer sends you back, and "Back to pattern" goes (Escape and ⌘2 do that).
@@ -701,9 +741,16 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
 -(void)showSection:(int)section {
     section=std::clamp(section,0,InstrumentSections-1);
     if(!tabViews[@(TabInstrument)]){[self tabView:TabInstrument];}
-    sectionBar.selectedSegment=section;if(section==currentSection)return;currentSection=section;
-    NSView* doc=[self sectionView:section];sectionScroll.documentView=doc;[doc scrollPoint:NSMakePoint(0,doc.isFlipped?0:NSMaxY(doc.bounds))];
+    if([foldedSections containsIndex:section]){[foldedSections removeIndex:section];[self layoutInstrumentPage];}
+    sectionBar.selectedSegment=section;currentSection=section;
+    [instrumentPage scrollPoint:NSMakePoint(0,sectionHeads[@(section)].frame.origin.y-4)];
     if(section==SectionEffects)[self syncEffectsControls];else if(section==SectionTable)[self syncTableControls];else if(section==SectionSound)[self syncSynthControls];else if(section==SectionMotion)[self syncMotionSection];
+}
+// Scrolling the page lights the section at the top in the bar.
+-(void)instrumentPageScrolled:(NSNotification*)n {
+    const CGFloat top=sectionScroll.contentView.bounds.origin.y+40;int at=SectionSound;
+    for(int s=0;s<InstrumentSections;s++)if(sectionHeads[@(s)].frame.origin.y<=top)at=s;
+    currentSection=at;sectionBar.selectedSegment=at;
 }
 -(void)sectionClicked:(id)sender {[self showSection:(int)sectionBar.selectedSegment];}
 // Into the Instrument area at a section, the window in front.
@@ -809,6 +856,9 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     [super keyDown:event];
 }
 @end
+@implementation InstrumentPage
+-(BOOL)isFlipped{return YES;}
+@end
 @implementation MotionView
 -(BOOL)isFlipped{return YES;}
 @end
@@ -845,7 +895,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
 @implementation TrackerWindow
 -(BOOL)performKeyEquivalent:(NSEvent*)event {
     TrackerView* v=self.tracker;
-    if(v&&v->currentTab==TabInstrument&&v->currentSection==SectionSound&&[v synthKeyEquivalent:event inWindow:self])return YES;
+    if(v&&v->currentTab==TabInstrument&&[v synthKeyEquivalent:event inWindow:self])return YES;
     return [super performKeyEquivalent:event];
 }
 -(void)sendEvent:(NSEvent*)event {
