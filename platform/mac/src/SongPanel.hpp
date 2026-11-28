@@ -66,19 +66,33 @@
 -(void)newLengthChanged:(id)sender {newPatternLength=(int)newLengthMenu.indexOfSelectedItem+1;[projectNewLength selectItemAtIndex:newPatternLength-1];[self markChanged];[self message:[NSString stringWithFormat:@"New patterns start at %d rows.",newPatternLength]];}
 -(void)showSong:(id)sender {
     if(!songWindow){
-        songWindow=[[EffectsWindow alloc]initWithContentRect:NSMakeRect(0,0,540,550) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];songWindow.title=@"Patterns & Song";songWindow.releasedWhenClosed=NO;songWindow.trackerWindow=self.window;songWindow.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
-        auto label=[&](NSString* title,NSRect frame){NSTextField* v=[NSTextField labelWithString:title];v.frame=frame;v.maximumNumberOfLines=3;v.lineBreakMode=NSLineBreakByWordWrapping;v.cell.wraps=YES;v.cell.scrollable=NO;[songWindow.contentView addSubview:v];return v;};
-        label(@"Add patterns in playback order. Each plays for its chosen length. Add a pattern again to repeat it; Copy makes a separate variation.",NSMakeRect(20,447,500,48));
-        newLengthMenu=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(175,505,345,30) pullsDown:NO];
-        for(int i=1;i<=Rows;i++)[newLengthMenu addItemWithTitle:[NSString stringWithFormat:@"%d %@%@",i,i==1?@"row":@"rows",i%16==0?[NSString stringWithFormat:@" · %d %@",i/16,i==16?@"bar":@"bars"]:@""]];
-        newLengthMenu.target=self;newLengthMenu.action=@selector(newLengthChanged:);[newLengthMenu setAccessibilityLabel:@"Length new patterns start at"];   // set on Project; kept here only for the window's keys
-        NSScrollView* scroll=[[NSScrollView alloc]initWithFrame:NSMakeRect(20,125,300,310)];scroll.hasVerticalScroller=YES;songTable=[[SongTable alloc]initWithFrame:scroll.bounds];[(SongTable*)songTable setTracker:self];songTable.rowHeight=26;songTable.allowsEmptySelection=NO;songTable.dataSource=self;songTable.delegate=self;songTable.target=self;songTable.doubleAction=@selector(editSongPattern:);
-        for(NSString* key in @[@"position",@"pattern",@"length"]){NSTableColumn* col=[[NSTableColumn alloc]initWithIdentifier:key];col.title=[key isEqual:@"position"]?@"Order":[key isEqual:@"length"]?@"Rows":@"Pattern";col.width=[key isEqual:@"position"]?55:[key isEqual:@"length"]?50:165;[songTable addTableColumn:col];}scroll.documentView=songTable;[songWindow.contentView addSubview:scroll];
-        songPatternMenu=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(340,402,180,30) pullsDown:NO];[songWindow.contentView addSubview:songPatternMenu];
-        auto button=[&](NSString* title,int y,SEL action){NSButton* b=[NSButton buttonWithTitle:title target:self action:action];b.frame=NSMakeRect(340,y,180,32);b.bezelStyle=NSBezelStyleRounded;[songWindow.contentView addSubview:b];return b;};
-        NSButton* add=button(@"Add after selection",360,@selector(appendSong:));NSButton* remove=button(@"Remove entry",318,@selector(removeSong:));NSButton* up=button(@"Move up",276,@selector(moveSong:));up.tag=-1;NSButton* down=button(@"Move down",234,@selector(moveSong:));down.tag=1;NSButton* edit=button(@"Edit this pattern",192,@selector(editSongPattern:));NSButton* play=button(@"▶ Play from entry",150,@selector(playSong:));NSButton* stop=button(@"■ Stop",110,@selector(stop:));
-        songStatus=label(@"",NSMakeRect(20,87,500,28));label(@"↑ ↓: select entry · Tab: controls · Space in list: play / stop\nReturn / double-click: edit pattern · Escape: Pattern\n⌘⌥← / →: change pattern · ⌘⇧Space: play song",NSMakeRect(20,18,500,64));
-        songWindow.effectControls=@[songTable,songPatternMenu,add,remove,up,down,edit,play,stop];[songWindow center];
+        // The Song area: only the order the patterns play in. The patterns themselves (names,
+        // lengths, new ones) are on Project. The list takes the height; its buttons sit under it.
+        const CGFloat height=tabHost.bounds.size.height,width=std::max(1000.,tabHost.bounds.size.width);
+        songWindow=[[EffectsWindow alloc]initWithContentRect:NSMakeRect(0,0,width,height) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];songWindow.title=@"Song";songWindow.releasedWhenClosed=NO;songWindow.trackerWindow=self.window;songWindow.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+        NSView* v=songWindow.contentView;
+        auto label=[&](NSString* title,NSRect frame){NSTextField* l=[NSTextField labelWithString:title];l.frame=frame;l.textColor=ink();[v addSubview:l];return l;};
+        NSTextField* head=label(@"SONG",NSMakeRect(20,height-27,60,18));head.font=[NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightBold];head.textColor=accent();head.autoresizingMask=NSViewMinYMargin;
+        NSTextField* about=label(@"The order the patterns play in. Add a pattern again to repeat it; Duplicate on Project makes a variation.",NSMakeRect(80,height-28,700,18));about.textColor=NSColor.secondaryLabelColor;about.font=[NSFont systemFontOfSize:12];about.autoresizingMask=NSViewMinYMargin;
+        newLengthMenu=[[NSPopUpButton alloc]initWithFrame:NSZeroRect pullsDown:NO];   // set on Project; kept for the shared sync
+        for(int i=1;i<=Rows;i++)[newLengthMenu addItemWithTitle:[NSString stringWithFormat:@"%d",i]];newLengthMenu.target=self;newLengthMenu.action=@selector(newLengthChanged:);
+        NSScrollView* scroll=[[NSScrollView alloc]initWithFrame:NSMakeRect(20,112,460,height-150)];scroll.hasVerticalScroller=YES;scroll.autoresizingMask=NSViewHeightSizable;
+        songTable=[[SongTable alloc]initWithFrame:scroll.bounds];[(SongTable*)songTable setTracker:self];songTable.rowHeight=22;songTable.allowsEmptySelection=NO;songTable.dataSource=self;songTable.delegate=self;songTable.target=self;songTable.doubleAction=@selector(editSongPattern:);[songTable setAccessibilityLabel:@"Song order"];
+        for(NSString* key in @[@"position",@"pattern",@"length"]){NSTableColumn* col=[[NSTableColumn alloc]initWithIdentifier:key];col.title=[key isEqual:@"position"]?@"#":[key isEqual:@"length"]?@"Rows":@"Pattern";col.width=[key isEqual:@"position"]?40:[key isEqual:@"length"]?50:330;[songTable addTableColumn:col];}
+        scroll.documentView=songTable;[v addSubview:scroll];
+        auto button=[&](NSString* title,CGFloat x,CGFloat y,CGFloat w,SEL action){NSButton* b=[NSButton buttonWithTitle:title target:self action:action];b.frame=NSMakeRect(x,y,w,32);b.bezelStyle=NSBezelStyleRounded;[v addSubview:b];return b;};
+        songPatternMenu=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(18,74,214,30) pullsDown:NO];[songPatternMenu setAccessibilityLabel:@"Pattern to add"];[v addSubview:songPatternMenu];
+        NSButton* add=button(@"Add",236,73,70,@selector(appendSong:));add.toolTip=@"Adds the pattern after the selected entry.";
+        NSButton* remove=button(@"Remove",310,73,82,@selector(removeSong:));
+        NSButton* up=button(@"↑",396,73,40,@selector(moveSong:));up.tag=-1;[up setAccessibilityLabel:@"Move up"];
+        NSButton* down=button(@"↓",440,73,40,@selector(moveSong:));down.tag=1;[down setAccessibilityLabel:@"Move down"];
+        NSButton* play=button(@"▶ Play from here",18,38,150,@selector(playSong:));
+        NSButton* stop=button(@"■ Stop",172,38,80,@selector(stop:));
+        NSButton* edit=button(@"Edit pattern",256,38,224,@selector(editSongPattern:));
+        songStatus=label(@"",NSMakeRect(20,10,460,20));songStatus.textColor=NSColor.secondaryLabelColor;songStatus.font=[NSFont systemFontOfSize:12];
+        NSTextField* keys=[NSTextField wrappingLabelWithString:@"↑ ↓ choose an entry · Return or double-click: edit its pattern · Space: play / stop\n⌘⇧Space: play the song · ⌘⌥← →: change the entry's pattern · Escape: Pattern"];
+        keys.frame=NSMakeRect(500,74,480,34);keys.textColor=NSColor.secondaryLabelColor;keys.font=[NSFont systemFontOfSize:11];[v addSubview:keys];
+        songWindow.effectControls=@[songTable,songPatternMenu,add,remove,up,down,play,stop,edit];
     }
     [newLengthMenu selectItemAtIndex:newPatternLength-1];[self syncSong];if(songTable.selectedRow<0)[songTable selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];[self adoptTab:TabSong from:songWindow];[self showTab:TabSong];[self.window makeKeyAndOrderFront:nil];[self.window makeFirstResponder:songTable];
 }

@@ -640,6 +640,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     if(tabViews[@(tab)]||!window)return;
     NSView* v=window.contentView;window.contentView=[NSView new];[self dropReturnKeys:v];
     v.frame=NSMakeRect(0,tabHost.bounds.size.height-v.frame.size.height,v.frame.size.width,v.frame.size.height);v.autoresizingMask=NSViewMinYMargin;
+    if(tab==TabSong){v.frame=tabHost.bounds;v.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;}   // Song is laid out to fill the area
     [tabHost addSubview:v];tabViews[@(tab)]=v;
 }
 // Project, Instrument and Jam until they're built: what's coming, and where those things are now.
