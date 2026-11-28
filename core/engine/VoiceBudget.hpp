@@ -67,9 +67,10 @@ inline VoiceBudget rg40xxvBudget() {
     // A keys note, each (Rhodes, organ, piano, stab, hard stab): guesses until measured with
     // `voice_bench --keys`, from the Mac's costs (0.13, 0.12, 0.27, 0.07, 0.79%) scaled as FM Kit's.
     b.keys = {1.5f, 1.3f, 3.0f, 0.9f, 8.7f};
-    // OCKM Mono, a track, by engine: guesses until measured with `voice_bench --mono`, from the
-    // Mac's costs scaled as the 03's (about seven times).
-    b.mono = {0.8f, 5.7f, 1.5f, 5.7f, 5.6f, 1.3f, 1.0f, 5.7f, 6.4f, 5.7f};
+    // OCKM Mono, a track, by engine, measured with `voice_bench --mono` on 28 November 2026:
+    // fm bass, wide bass, donk, raw bass, pulse bass, dx lead, sync lead, analogue lead,
+    // supersaw, raw lead. The filtered engines cost about as much as two 03s.
+    b.mono = {2.20f, 9.97f, 4.32f, 11.09f, 10.52f, 3.76f, 3.30f, 11.48f, 12.63f, 11.56f};
     return b;
 }
 
