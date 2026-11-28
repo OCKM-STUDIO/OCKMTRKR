@@ -172,6 +172,7 @@ enum InstrumentSection { SectionSound, SectionEffects, SectionTable, SectionMoti
     NSArray<NSPopUpButton*>* motionTargets;NSArray<NSButton*>* motionGlides;NSArray<NSView*>* motionControls;
     NSTableView* instrumentTable;NSSegmentedControl* sectionBar;int currentSection;NSScrollView* sectionScroll;NSMutableDictionary<NSNumber*,NSView*>* sectionViews;
     BottomBar* bottomBar;NSString* barInfo;NSArray<NSString*>* barHints;NSString* barMessage;NSTimeInterval barMessageUntil;
+    int shapeRow,shapeCol,motionEditing,mRow,mCol,mTop,motionListItem,motionDeleteArmed;BOOL motionListOpen;
     int screenPage,synthRow,controlPage,presetRow,presetTop,heldNote;BOOL presetOpen,presetsFromChooser,synthHeld;SynthPatch presetBefore,backupPatch;id presetBeforeOrigin,backupOrigin;std::shared_ptr<Sample> backupSample;NSString* backupName;NSString* backupPath;NSNumber* backupDemo;
     InstrumentScreen* instrumentScreen;BOOL screenListFocus,screenEqOpen,chooserOpen,screenSubpage;int screenRow,screenListTop,screenFieldTop,chooserItem,chooserFamily;std::map<unsigned short,int> screenHeld;
     InstrumentPage* instrumentPage;NSMutableDictionary<NSNumber*,NSView*>* sectionHeads;NSMutableIndexSet* foldedSections;

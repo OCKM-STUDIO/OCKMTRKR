@@ -7,13 +7,15 @@
 // SOUND, SHAPE and MOTION open the Mac's own pages for them for now (Escape comes back).
 enum InstField { IType, ISound, ILevel, IShape, IMotion, IKeys, IRoot, ITune, IFine, IOneShot, IFilter, ICutoff, IDrive, IDriveType, IEq, IEqLow, IEqMid, IEqFreq, IEqHigh, ISend, IReverb };
 enum Choice { CEdit, CSample, CSynth, CBass, CDrums, CKeys, CPlaits, CBraids, CRings, CBss, CAcid, CMono, CFmKit, CRhodes, COrgan, CPiano, CStab, CHard, CEmpty };
-static constexpr CGFloat ScreenRow=22,ScreenListW=280,ScreenTop=14;
+static constexpr CGFloat ScreenRow=22,ScreenListW=280,ScreenTop=14,CellWidth=7.83;   // a character of the 13 pt mono type
 static NSColor* dimInk(){return color(.55,.6,.66);}static NSColor* faintInk(){return color(.32,.37,.42);}static NSColor* selectFill(){return color(.12,.24,.22);}
 static NSString* slotBadge(BOOL synth,int kind,BOOL empty,BOOL slices){
     if(synth)return kind==PlaitsEngine?@"P":kind==BraidsEngine?@"B":kind==RingsEngine?@"R":kind==BssEngine?@"b":kind==AcidEngine?@"3":kind==FmKitEngine?@"F":kind==MonoEngine?@"M":@"K";
     return empty?@" ":slices?@"#":@"S";
 }
 #include "SynthPage.hpp"
+#include "ShapePage.hpp"
+#include "MotionPage.hpp"
 -(BOOL)slotUsed {const Sample& s=engine.samples[selectedInstrument];return s.synth||!s.empty();}
 -(std::vector<InstField>)screenFields {
     std::vector<InstField> f={IType,ISound,ILevel,IShape,IMotion};
@@ -110,8 +112,8 @@ static NSString* hzText(double hz){return hz>=1000?[NSString stringWithFormat:@"
     const int i=selectedInstrument;const Sample& s=engine.samples[i];
     switch(f){
     case ISound:if(s.synth){screenPage=1;synthRow=0;controlPage=0;}else if(s.empty())[self browse:nil];else [self showSampleEditor:nil];break;
-    case IShape:[self openSubpage:SectionTable];break;
-    case IMotion:[self openSubpage:SectionMotion];break;
+    case IShape:screenPage=2;if(!instrumentTables[i].on){shapeRow=-1;shapeCol=0;}break;   // off: start on its switch
+    case IMotion:motionListOpen=YES;motionListItem=0;motionDeleteArmed=-1;break;
     case IEq:screenEqOpen=!screenEqOpen;break;
     case ILevel:[self matchLevel:i];[self markChanged];[self message:[NSString stringWithFormat:@"Level matched: %+d dB",instrumentEffects[i].level]];break;
     case IRoot:if(!s.empty()&&!s.synth){const double pitch=detectPitch(s.pcm);[rootMenu selectItemAtIndex:pitch<0?60:std::clamp(int(std::lround(pitch)),0,127)];[self root:rootMenu];[self message:pitch<0?@"No clear pitch: C-4 plays it as recorded":[NSString stringWithFormat:@"It's %@",noteName(engine.samples[i].root)]];}break;
@@ -167,7 +169,9 @@ static NSArray<NSString*>* choiceText(Choice c,BOOL synth,BOOL used){
 // Escape: the menu, then a page, then (not handled here) back to Pattern.
 -(BOOL)instrumentEscape {
     if(chooserOpen){[self chooserBack];return YES;}
-    if(screenPage==1){if(presetOpen)[self closePresets:YES];else{[self stopHeld];screenPage=0;}[instrumentScreen setNeedsDisplay:YES];return YES;}
+    if(motionListOpen){motionListOpen=NO;[instrumentScreen setNeedsDisplay:YES];return YES;}
+    if(screenPage==3){screenPage=0;motionListOpen=YES;[instrumentScreen setNeedsDisplay:YES];return YES;}   // back to the list, as on the handheld
+    if(screenPage>0){if(screenPage==1&&presetOpen)[self closePresets:YES];else{[self stopHeld];screenPage=0;}[instrumentScreen setNeedsDisplay:YES];return YES;}
     if(screenSubpage){[self closeSubpage];return YES;}
     return NO;
 }
@@ -179,6 +183,9 @@ static NSArray<NSString*>* choiceText(Choice c,BOOL synth,BOOL used){
     if(flags&NSEventModifierFlagCommand)return NO;
     if(screenPage==1&&!engine.samples[selectedInstrument].synth)screenPage=0;
     if(screenPage==1&&!chooserOpen)return [self synthPageKey:event];
+    if(screenPage==2&&!chooserOpen)return [self shapePageKey:event];
+    if(screenPage==3)return [self motionPageKey:event];
+    if(motionListOpen)return [self motionListKey:event];
     if(chooserOpen){
         const int n=(int)[self choices].size();
         if(dy){chooserItem=(chooserItem+dy+n)%n;[instrumentScreen setNeedsDisplay:YES];return YES;}
@@ -208,6 +215,11 @@ static NSArray<NSString*>* choiceText(Choice c,BOOL synth,BOOL used){
 -(void)instrumentScreenClick:(NSPoint)p count:(NSInteger)count {
     const NSRect b=instrumentScreen.bounds;
     if(screenPage==1&&!chooserOpen){[self synthPageClick:p count:count];return;}
+    if(screenPage==2&&!chooserOpen){[self shapePageClick:p count:count];return;}
+    if(screenPage==3){[self motionPageClick:p count:count];return;}
+    if(motionListOpen){const auto list=[self motionsHere];const int items=(int)list.size()+1,shown=std::min(items,12),topItem=std::clamp(motionListItem-shown+1,0,std::max(0,items-shown));
+        const int at=int((p.y-(ScreenTop+ScreenRow+62))/30);if(p.x<ScreenListW+30||at<0||at>=shown){motionListOpen=NO;}else{motionListItem=topItem+at;if(count>1)[self motionListPick];}
+        [instrumentScreen setNeedsDisplay:YES];return;}
     if(chooserOpen){
         const NSRect box=[self chooserBox:b];auto items=[self choices];
         if(!NSPointInRect(p,box)){chooserOpen=NO;[instrumentScreen setNeedsDisplay:YES];return;}
@@ -236,6 +248,8 @@ static NSArray<NSString*>* choiceText(Choice c,BOOL synth,BOOL used){
 -(void)drawInstrumentScreen:(NSRect)b {
     if(screenPage==1&&!engine.samples[selectedInstrument].synth)screenPage=0;
     if(screenPage==1){[self drawSynthPage:b];if(chooserOpen)[self drawChooser:b];return;}
+    if(screenPage==2){[self drawShapePage:b];return;}
+    if(screenPage==3){[self drawMotionPage:b];return;}
     [color(.045,.06,.075) setFill];NSRectFill(b);
     // The slots.
     const int rows=std::max(1,int((b.size.height-ScreenTop-ScreenRow*2)/ScreenRow));
@@ -277,6 +291,7 @@ static NSArray<NSString*>* choiceText(Choice c,BOOL synth,BOOL used){
     [self setBarInfo:screenListFocus?[NSString stringWithFormat:@"INSTRUMENT %02d · %@",selectedInstrument+1,names[selectedInstrument]]:help
               hints:screenListFocus?@[@"↑↓",@"choose",@"Return",@"what goes here?",@"→",@"settings",@"A W S E…",@"hear",@"[ ]",@"previous / next"]:@[@"⌥← →",@"change",@"↑↓",@"row",@"Return",@"open",@"←",@"list",@"A W S E…",@"hear",@"Escape",@"Pattern"]];
     if(chooserOpen)[self drawChooser:b];
+    if(motionListOpen)[self drawMotionList:b];
 }
 -(void)drawChooser:(NSRect)b {
     auto items=[self choices];const NSRect box=[self chooserBox:b];

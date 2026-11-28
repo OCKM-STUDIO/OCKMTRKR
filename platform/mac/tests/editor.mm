@@ -146,6 +146,16 @@ int main(){@autoreleasepool {
       t->screenRow=int(std::find(fields.begin(),fields.end(),IEq)-fields.begin());[t instrumentScreenKey:k(36,@"\r",0)];assert([t screenFields].size()==fields.size()+4);   // EQ opens its bands
       t->screenRow=0;[t instrumentScreenKey:k(124,@"",NSEventModifierFlagOption)];assert(t->synthPatches[9].engine==RingsEngine);   // TYPE: Plaits → Rings
       [t instrumentScreenKey:k(123,@"",NSEventModifierFlagOption)];[t instrumentScreenKey:k(123,@"",NSEventModifierFlagOption)];[t instrumentScreenKey:k(123,@"",NSEventModifierFlagOption)];assert(!t->engine.samples[9].synth);   // … back past Braids to Sample
+      // SHAPE: the handheld's page; ⌥→ on PRESET picks the first ready-made shape. MOTION: the list, + New, its editor.
+      [t setSlotType:PlaitsEngine];fields=[t screenFields];t->screenRow=int(std::find(fields.begin(),fields.end(),IShape)-fields.begin());
+      [t instrumentScreenKey:k(36,@"\r",0)];assert(t->screenPage==2&&t->shapeRow==-1);t->shapeCol=4;[t instrumentScreenKey:k(124,@"",NSEventModifierFlagOption)];assert(t->instrumentTables[9].on&&shapePresetOf(t->instrumentTables[9])==0);
+      assert([t instrumentEscape]&&t->screenPage==0);
+      t->screenRow=int(std::find(fields.begin(),fields.end(),IMotion)-fields.begin());[t instrumentScreenKey:k(36,@"\r",0)];assert(t->motionListOpen&&[t motionsHere].empty());
+      [t instrumentScreenKey:k(36,@"\r",0)];assert(t->screenPage==3&&t->motionData[size_t(t->motionEditing)].used&&t->motionData[size_t(t->motionEditing)].engine==PlaitsEngine);
+      t->mRow=-1;t->mCol=0;[t instrumentScreenKey:k(124,@"",NSEventModifierFlagOption)];assert(t->motionData[size_t(t->motionEditing)].lanes[0].target>=0);   // a control for lane 1
+      t->mRow=3;[t instrumentScreenKey:k(36,@"\r",0)];assert(t->motionData[size_t(t->motionEditing)].lanes[0].values[3]!=MotionBlank);   // Return writes a step
+      assert([t instrumentEscape]&&t->screenPage==0&&t->motionListOpen&&[t motionsHere].size()==1);assert([t instrumentEscape]&&!t->motionListOpen);
+      [t deleteMotionNow:t->motionEditing];
       [t emptySlot];[t screenMoveSlot:0];[t showTab:TabPattern];}
      // The Motion section: this engine's motions; a new one; its lanes; steps typed, nudged, drawn and
      // blanked; it saves as the handheld reads it.
