@@ -134,8 +134,12 @@ int main(){@autoreleasepool {
       [t screenMoveSlot:9];assert(t->selectedInstrument==9&&!t->engine.samples[9].synth&&t->engine.samples[9].empty());
       [t instrumentScreenKey:k(36,@"\r",0)];assert(t->chooserOpen&&[t choices].front()==CSample);   // an empty slot: what goes here?
       [t instrumentScreenKey:k(125,@"",0)];[t instrumentScreenKey:k(36,@"\r",0)];assert(t->chooserOpen&&t->chooserFamily==CSynth);   // Synth… lists its engines
-      [t instrumentScreenKey:k(36,@"\r",0)];assert(!t->chooserOpen&&t->engine.samples[9].synth&&t->synthPatches[9].engine==PlaitsEngine&&t->screenSubpage&&t->currentSection==SectionSound);
-      assert([t instrumentEscape]&&!t->screenSubpage&&!t->instrumentScreen.hidden);   // Escape: back to the rows
+      [t instrumentScreenKey:k(36,@"\r",0)];assert(!t->chooserOpen&&t->engine.samples[9].synth&&t->synthPatches[9].engine==PlaitsEngine&&t->screenPage==1&&t->presetOpen&&[t presetOf]==0);   // Plaits, its presets open, on the first
+      assert([t instrumentEscape]&&t->chooserOpen&&!t->engine.samples[9].synth&&t->engine.samples[9].empty());   // Escape: the slot as it was, back in the menu
+      [t instrumentScreenKey:k(36,@"\r",0)];[t instrumentScreenKey:k(125,@"",0)];[t instrumentScreenKey:k(125,@"",0)];assert([t presetOf]==2);   // again; ↓↓ hears the third
+      [t instrumentScreenKey:k(36,@"\r",0)];assert(!t->presetOpen&&t->screenPage==1&&[t presetOf]==2);   // Return keeps it: the Sound page
+      t->synthRow=2;const int harmonics=t->synthPatches[9].harmonics;[t instrumentScreenKey:k(124,@"",NSEventModifierFlagOption)];assert(t->synthPatches[9].harmonics==std::min(100,harmonics+1));   // ⌥→ on HARMONICS
+      assert([t instrumentEscape]&&t->screenPage==0&&!t->instrumentScreen.hidden);   // Escape: back to the rows
       [t instrumentScreenKey:k(124,@"",0)];assert(!t->screenListFocus);
       auto fields=[t screenFields];const int cutoff=int(std::find(fields.begin(),fields.end(),ICutoff)-fields.begin());t->screenRow=cutoff;
       const int before=t->instrumentEffects[9].cutoff;[t instrumentScreenKey:k(126,@"",NSEventModifierFlagOption)];assert(t->instrumentEffects[9].cutoff==std::min(100,before+10));   // ⌥↑: by 10

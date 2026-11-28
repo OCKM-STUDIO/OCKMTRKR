@@ -13,6 +13,7 @@ static NSString* slotBadge(BOOL synth,int kind,BOOL empty,BOOL slices){
     if(synth)return kind==PlaitsEngine?@"P":kind==BraidsEngine?@"B":kind==RingsEngine?@"R":kind==BssEngine?@"b":kind==AcidEngine?@"3":kind==FmKitEngine?@"F":kind==MonoEngine?@"M":@"K";
     return empty?@" ":slices?@"#":@"S";
 }
+#include "SynthPage.hpp"
 -(BOOL)slotUsed {const Sample& s=engine.samples[selectedInstrument];return s.synth||!s.empty();}
 -(std::vector<InstField>)screenFields {
     std::vector<InstField> f={IType,ISound,ILevel,IShape,IMotion};
@@ -108,7 +109,7 @@ static NSString* hzText(double hz){return hz>=1000?[NSString stringWithFormat:@"
 -(void)openField:(InstField)f {
     const int i=selectedInstrument;const Sample& s=engine.samples[i];
     switch(f){
-    case ISound:if(s.synth)[self openSubpage:SectionSound];else if(s.empty())[self browse:nil];else [self showSampleEditor:nil];break;
+    case ISound:if(s.synth){screenPage=1;synthRow=0;controlPage=0;}else if(s.empty())[self browse:nil];else [self showSampleEditor:nil];break;
     case IShape:[self openSubpage:SectionTable];break;
     case IMotion:[self openSubpage:SectionMotion];break;
     case IEq:screenEqOpen=!screenEqOpen;break;
@@ -155,7 +156,7 @@ static NSArray<NSString*>* choiceText(Choice c,BOOL synth,BOOL used){
     case CSample:[self browse:nil];break;
     case CEmpty:[self emptySlot];[self message:[NSString stringWithFormat:@"Instrument %02d is empty",selectedInstrument+1]];break;
     case CSynth:case CBass:case CDrums:case CKeys:break;
-    default:[self setSlotType:engineOfChoice(picked)];[self openSubpage:SectionSound];break;   // then its presets, on the Sound page
+    default:[self choosePreset:engineOfChoice(picked)];break;   // the slot becomes it for now, with its presets open
     }
     [instrumentScreen setNeedsDisplay:YES];
 }
@@ -166,6 +167,7 @@ static NSArray<NSString*>* choiceText(Choice c,BOOL synth,BOOL used){
 // Escape: the menu, then a page, then (not handled here) back to Pattern.
 -(BOOL)instrumentEscape {
     if(chooserOpen){[self chooserBack];return YES;}
+    if(screenPage==1){if(presetOpen)[self closePresets:YES];else{[self stopHeld];screenPage=0;}[instrumentScreen setNeedsDisplay:YES];return YES;}
     if(screenSubpage){[self closeSubpage];return YES;}
     return NO;
 }
@@ -175,6 +177,8 @@ static NSArray<NSString*>* choiceText(Choice c,BOOL synth,BOOL used){
     const NSEventModifierFlags flags=event.modifierFlags;const BOOL option=(flags&NSEventModifierFlagOption)!=0,shift=(flags&NSEventModifierFlagShift)!=0;
     const unsigned short code=event.keyCode;const int dx=code==123?-1:code==124?1:0,dy=code==126?-1:code==125?1:0;
     if(flags&NSEventModifierFlagCommand)return NO;
+    if(screenPage==1&&!engine.samples[selectedInstrument].synth)screenPage=0;
+    if(screenPage==1&&!chooserOpen)return [self synthPageKey:event];
     if(chooserOpen){
         const int n=(int)[self choices].size();
         if(dy){chooserItem=(chooserItem+dy+n)%n;[instrumentScreen setNeedsDisplay:YES];return YES;}
@@ -199,10 +203,11 @@ static NSArray<NSString*>* choiceText(Choice c,BOOL synth,BOOL used){
     if(note>=0){if(!event.isARepeat&&[self slotUsed]){engine.push({Command::On,selectedTrack,note,100,selectedInstrument});screenHeld[code]=note;}return YES;}
     return NO;
 }
--(BOOL)instrumentScreenKeyUp:(NSEvent*)event {auto it=screenHeld.find(event.keyCode);if(it==screenHeld.end())return NO;engine.push({Command::Off,0,it->second});screenHeld.erase(it);return YES;}
+-(BOOL)instrumentScreenKeyUp:(NSEvent*)event {if(event.keyCode==7&&synthHeld){[self stopHeld];return YES;}auto it=screenHeld.find(event.keyCode);if(it==screenHeld.end())return NO;engine.push({Command::Off,0,it->second});screenHeld.erase(it);return YES;}
 // ---- clicks: a slot, a row (again, or a double-click, opens it), the ‹ › beside the value, the menu ----
 -(void)instrumentScreenClick:(NSPoint)p count:(NSInteger)count {
     const NSRect b=instrumentScreen.bounds;
+    if(screenPage==1&&!chooserOpen){[self synthPageClick:p count:count];return;}
     if(chooserOpen){
         const NSRect box=[self chooserBox:b];auto items=[self choices];
         if(!NSPointInRect(p,box)){chooserOpen=NO;[instrumentScreen setNeedsDisplay:YES];return;}
@@ -229,6 +234,8 @@ static NSArray<NSString*>* choiceText(Choice c,BOOL synth,BOOL used){
 -(NSRect)chooserBox:(NSRect)b {const int n=(int)[self choices].size();const CGFloat w=460,h=64+n*32+34;return NSMakeRect(ScreenListW+30,ScreenTop+ScreenRow,w,h);}
 // ---- drawing ----
 -(void)drawInstrumentScreen:(NSRect)b {
+    if(screenPage==1&&!engine.samples[selectedInstrument].synth)screenPage=0;
+    if(screenPage==1){[self drawSynthPage:b];if(chooserOpen)[self drawChooser:b];return;}
     [color(.045,.06,.075) setFill];NSRectFill(b);
     // The slots.
     const int rows=std::max(1,int((b.size.height-ScreenTop-ScreenRow*2)/ScreenRow));
