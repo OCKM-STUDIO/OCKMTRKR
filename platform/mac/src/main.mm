@@ -446,7 +446,11 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
 }
 -(BOOL)loadLibraryURL:(NSURL*)url instrument:(NSInteger)i {
     if(![self loadInstrumentURL:url slot:i])return NO;
-    [self.window makeKeyAndOrderFront:nil];[self.window makeFirstResponder:self];return YES;
+    [self.window makeKeyAndOrderFront:nil];[self.window makeFirstResponder:self];
+    // From the Instrument screen: back on it, on CHOP, the next thing you'll want.
+    if(currentTab==TabInstrument&&instrumentScreen){chooserOpen=NO;screenPage=0;screenListFocus=NO;auto f=[self screenFields];screenRow=int(std::find(f.begin(),f.end(),IChop)-f.begin());
+        [self.window makeFirstResponder:instrumentScreen];[instrumentScreen setNeedsDisplay:YES];[self message:[NSString stringWithFormat:@"Loaded %@ · Return chops it",names[i]]];}
+    return YES;
 }
 -(NSArray<NSString*>*)instrumentSlotTitles {
     NSMutableArray* titles=[NSMutableArray array];for(int i=0;i<Instruments;i++)[titles addObject:[NSString stringWithFormat:@"%02d — %@",i+1,names[i]]];return titles;

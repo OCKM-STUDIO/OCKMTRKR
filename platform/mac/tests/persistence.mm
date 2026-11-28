@@ -42,6 +42,8 @@ int main(){@autoreleasepool {
     b->engine.samples[2].root=48;[b loadLibraryURL:wav instrument:2];assert(b->selectedInstrument==2);assert([b->paths[2]isEqual:wav.path]);assert(b->engine.samples[2].root==60);
     {NSURL* a3=[dir URLByAppendingPathComponent:@"a3.wav"];AudioFileID f3=nullptr;assert(AudioFileCreateWithURL((__bridge CFURLRef)a3,kAudioFileWAVEType,&f,kAudioFileFlags_EraseFile,&f3)==noErr);
      std::vector<int16_t> t3(44100);for(size_t i=0;i<t3.size();i++)t3[i]=int16_t(12000*std::sin(2*3.141592653589793*220*i/44100));UInt32 n3=UInt32(t3.size()*2);assert(AudioFileWriteBytes(f3,false,0,&n3,t3.data())==noErr);AudioFileClose(f3);
+     // From the Instrument screen, a loaded sample lands you on its CHOP row.
+     [b chooseTab:TabInstrument];assert([b loadLibraryURL:wav instrument:6]);{auto f=[b screenFields];assert(f[size_t(b->screenRow)]==IChop&&!b->screenListFocus&&b->currentTab==TabInstrument);}[b showTab:TabPattern];
      assert([b loadLibraryURL:a3 instrument:5]);assert(b->engine.samples[5].root==57);[b loadLibraryURL:wav instrument:2];}   // a second of 220 Hz is A3assert(b->engine.samples[2].pcm==sample.pcm);assert(b->changed);
     // A note stores its own instrument; applying/changing one does not alter other rows.
     b->selectedRow=31;b->selectedTrack=15;b->selectedInstrument=2;

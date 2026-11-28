@@ -5,7 +5,7 @@
 //   [ ]          previous / next slot                         the list; SOUND, SHAPE, MOTION, EQ
 //   Escape       back (menu, page), then Pattern  A W S E…   hear the instrument
 // SOUND, SHAPE and MOTION open the Mac's own pages for them for now (Escape comes back).
-enum InstField { IType, ISound, ILevel, IShape, IMotion, IKeys, IRoot, ITune, IFine, IOneShot, IFilter, ICutoff, IDrive, IDriveType, IEq, IEqLow, IEqMid, IEqFreq, IEqHigh, ISend, IReverb };
+enum InstField { IType, ISound, IChop, ILevel, IShape, IMotion, IKeys, IRoot, ITune, IFine, IOneShot, IFilter, ICutoff, IDrive, IDriveType, IEq, IEqLow, IEqMid, IEqFreq, IEqHigh, ISend, IReverb };
 enum Choice { CEdit, CSample, CSynth, CBass, CDrums, CKeys, CPlaits, CBraids, CRings, CBss, CAcid, CMono, CFmKit, CRhodes, COrgan, CPiano, CStab, CHard, CEmpty };
 static constexpr CGFloat ScreenRow=22,ScreenListW=280,ScreenTop=14,CellWidth=7.83;   // a character of the 13 pt mono type
 static NSColor* dimInk(){return pal(palDim);}static NSColor* faintInk(){return pal(palFaint);}static NSColor* selectFill(){return pal(palSelect);}
@@ -18,7 +18,9 @@ static NSString* slotBadge(BOOL synth,int kind,BOOL empty,BOOL slices){
 #include "MotionPage.hpp"
 -(BOOL)slotUsed {const Sample& s=engine.samples[selectedInstrument];return s.synth||!s.empty();}
 -(std::vector<InstField>)screenFields {
-    std::vector<InstField> f={IType,ISound,ILevel,IShape,IMotion};
+    std::vector<InstField> f={IType,ISound};
+    if(!engine.samples[selectedInstrument].synth)f.push_back(IChop);   // a sample: chopping, straight under it
+    for(InstField x:{ILevel,IShape,IMotion})f.push_back(x);
     if(!engine.samples[selectedInstrument].synth)for(InstField x:{IKeys,IRoot,ITune,IFine,IOneShot})f.push_back(x);
     for(InstField x:{IFilter,ICutoff,IDrive,IDriveType,IEq})f.push_back(x);
     if(screenEqOpen)for(InstField x:{IEqLow,IEqMid,IEqFreq,IEqHigh})f.push_back(x);
@@ -36,6 +38,8 @@ static NSString* hzText(double hz){return hz>=1000?[NSString stringWithFormat:@"
     case ISound:
         if(s.synth)return @[@"MODEL",usesControls(p.engine)?[engineName(p.engine) uppercaseString]:[NSString stringWithFormat:@"%d %s",p.model+1,engineModelName(p.engine,p.model)],usesControls(p.engine)?@"Return edits its sound and presets":@"⌥← → one model, ⌥↑↓ ten · Return edits its sound and presets"];
         return @[@"SAMPLE",s.empty()?@"none":names[i],s.empty()?@"Return chooses a sample from the Library":@"Return trims and chops it (the sample editor)"];
+    case IChop:{const int n=(int)s.slices.size();
+        return @[@"CHOP",s.empty()?@"—":n?[NSString stringWithFormat:@"%d SLICES%@",n,s.sliceKeys?@" · NOTES PLAY THEM":@""]:@"NONE",s.empty()?@"Choose a sample first: Return on SAMPLE":@"Return opens the sample editor: trim, chop into slices, tune, fit to the tempo"];}
     case ILevel:return @[@"LEVEL",[NSString stringWithFormat:@"%@ dB",fx.level>0?[NSString stringWithFormat:@"+%d",fx.level]:@(fx.level).stringValue],@"Its loudness · Return matches it to the others · ⌥↑↓ by 6 dB"];
     case IShape:{const InstrumentTable& t=instrumentTables[i];const int at=t.on?shapePresetOf(t):-1;
         return @[@"SHAPE",!t.on?@"OFF":at>=0?[@(shapePresets()[size_t(at)].name) uppercaseString]:[NSString stringWithFormat:@"CUSTOM · %d %@ · %s",t.length,t.length==1?@"ROW":@"ROWS",tableSpeedName(t.speed)],@"Arps, gates, drops on every note · ⌥← → picks · Return edits the rows"];}
@@ -101,7 +105,7 @@ static NSString* hzText(double hz){return hz>=1000?[NSString stringWithFormat:@"
     case IEqHigh:fx.eqHigh=std::clamp(fx.eqHigh+(dx?dx:-dy*6),-MaxEqGain,MaxEqGain);fxChanged();break;
     case ISend:fx.send=std::clamp(fx.send+(dx?dx:-dy*10),0,100);fxChanged();break;
     case IReverb:fx.reverb=std::clamp(fx.reverb+(dx?dx:-dy*10),0,100);fxChanged();break;
-    case IMotion:case IEq:break;   // opened, not changed
+    case IMotion:case IEq:case IChop:break;   // opened, not changed
     }
     [instrumentScreen setNeedsDisplay:YES];
 }
@@ -112,6 +116,7 @@ static NSString* hzText(double hz){return hz>=1000?[NSString stringWithFormat:@"
 -(void)openField:(InstField)f {
     const int i=selectedInstrument;const Sample& s=engine.samples[i];
     switch(f){
+    case IChop:if(s.empty())[self browse:nil];else [self showSampleEditor:nil];break;
     case ISound:if(s.synth){screenPage=1;synthRow=0;controlPage=0;}else if(s.empty())[self browse:nil];else [self showSampleEditor:nil];break;
     case IShape:screenPage=2;if(!instrumentTables[i].on){shapeRow=-1;shapeCol=0;}break;   // off: start on its switch
     case IMotion:motionListOpen=YES;motionListItem=0;motionDeleteArmed=-1;break;
