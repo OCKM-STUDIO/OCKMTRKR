@@ -34,7 +34,8 @@ static NSString* hzText(double hz){return hz>=1000?[NSString stringWithFormat:@"
         if(s.synth)return @[@"MODEL",usesControls(p.engine)?[engineName(p.engine) uppercaseString]:[NSString stringWithFormat:@"%d %s",p.model+1,engineModelName(p.engine,p.model)],usesControls(p.engine)?@"Return edits its sound and presets":@"⌥← → one model, ⌥↑↓ ten · Return edits its sound and presets"];
         return @[@"SAMPLE",s.empty()?@"none":names[i],s.empty()?@"Return chooses a sample from the Library":@"Return trims and chops it (the sample editor)"];
     case ILevel:return @[@"LEVEL",[NSString stringWithFormat:@"%@ dB",fx.level>0?[NSString stringWithFormat:@"+%d",fx.level]:@(fx.level).stringValue],@"Its loudness · Return matches it to the others · ⌥↑↓ by 6 dB"];
-    case IShape:{const InstrumentTable& t=instrumentTables[i];return @[@"SHAPE",t.on?[NSString stringWithFormat:@"ON · %d %@ · %s",t.length,t.length==1?@"ROW":@"ROWS",tableSpeedName(t.speed)]:@"OFF",@"Rows that run on every note · Return edits · ⌥← → on / off"];}
+    case IShape:{const InstrumentTable& t=instrumentTables[i];const int at=t.on?shapePresetOf(t):-1;
+        return @[@"SHAPE",!t.on?@"OFF":at>=0?[@(shapePresets()[size_t(at)].name) uppercaseString]:[NSString stringWithFormat:@"CUSTOM · %d %@ · %s",t.length,t.length==1?@"ROW":@"ROWS",tableSpeedName(t.speed)],@"Arps, gates, drops on every note · ⌥← → picks · Return edits the rows"];}
     case IMotion:{const int n=[self motionsForSlot];return @[@"MOTION",n?[NSString stringWithFormat:@"%d %@",n,n==1?@"MOTION":@"MOTIONS"]:@"NONE",@"Controls that move in time with the pattern · Return opens"];}
     case IKeys:return @[@"KEYS",s.sliceKeys?@"SLICES":@"PITCH",s.sliceKeys?@"Notes choose slices: C-4 is slice 1 (#01)":@"Notes play the sample higher or lower"];
     case IRoot:return @[@"ROOT",noteName(s.root),s.sliceKeys?@"Not used while notes choose slices":@"The note it really is · Return detects it · ⌥↑↓ an octave"];
@@ -76,7 +77,12 @@ static NSString* hzText(double hz){return hz>=1000?[NSString stringWithFormat:@"
         int at=0;for(int k=0;k<n;k++)if(s.synth?kinds[k]==synthPatches[i].engine:kinds[k]<0)at=k;[self setSlotType:kinds[(at+step+n)%n]];break;}
     case ISound:if(s.synth&&!usesControls(synthPatches[i].engine)){SynthPatch& p=synthPatches[i];p.model=std::clamp(p.model+(dx?dx:-dy*10),0,engineModels(p.engine)-1);[synthPresetOrigins removeObjectForKey:@(i)];[self sendSynthPatch:i];names[i]=[self synthSlotName:p];[self markChanged];[self syncControls];}break;
     case ILevel:fx.level=std::clamp(fx.level+(dx?dx:-dy*6),MinLevel,MaxLevel);fxChanged();break;
-    case IShape:instrumentTables[i].on=!instrumentTables[i].on;[self sendTable:i];[self markChanged];[self syncControls];[self message:instrumentTables[i].on?@"Shape on":@"Shape off"];break;
+    case IShape:{   // picks by name, as on the handheld: Off, the ready-made shapes, and Custom while the rows are your own
+        InstrumentTable& t=instrumentTables[i];const int n=int(shapePresets().size()),at=t.on?shapePresetOf(t):-1;const bool custom=t.on&&at<0;
+        int pos=t.on?(custom?n:at):-1;const int last=custom?n:n-1;pos+=step;if(pos>last)pos=-1;if(pos<-1)pos=last;
+        if(pos<0)t.on=false;else if(pos<n)t=shapePresets()[size_t(pos)].table;
+        [self sendTable:i];[self markChanged];[self syncControls];
+        [self message:pos<0?@"No shape":pos<n?[NSString stringWithFormat:@"%s on every note · S on a step picks another",shapePresets()[size_t(pos)].name]:@"Your own shape"];break;}
     case IKeys:if(!s.empty()){sliceKeys.state=s.sliceKeys?NSControlStateValueOff:NSControlStateValueOn;[self sliceKeys:sliceKeys];}break;
     case IRoot:if(!s.empty()){[rootMenu selectItemAtIndex:std::clamp(s.root+(dx?dx:-dy*12),0,127)];[self root:rootMenu];[self syncControls];}break;
     case ITune:[self setSampleTune:std::clamp(s.tune+(dx?dx:-dy*12),-MaxTune,MaxTune) fine:s.fine bpm10:s.bpm10 sync:s.sync stretch:s.stretch slot:i];break;
