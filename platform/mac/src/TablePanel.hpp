@@ -1,5 +1,6 @@
-// TrackerView's Table window: the selected instrument's table (core/engine/Table.hpp). Its rows
-// run by themselves on every note the instrument plays.
+// TrackerView's Shape panel (the code still calls it a table): the selected instrument's shape
+// (core/engine/Table.hpp). Its rows run by themselves on every note the instrument plays, unless
+// an S step picks another for that note. A ready-made one fills it in, to tweak.
 static NSArray<NSString*>* tableEffectTitles(){return @[@"—",@"P pan",@"O offset",@"C chance",@"L low-pass",@"H high-pass",@"D delay",@"T timbre",@"B colour",@"K pitch",@"R reverb"];}
 -(void)sendTable:(int)i {sendTable(engine,i,instrumentTables[i]);}
 -(NSTextField*)tableField:(NSRect)frame {
@@ -15,6 +16,7 @@ static int tableValueFrom(int fx,NSString* text){if(!fx)return 0;const int v=tex
     if(!tableWindow)return;
     [tableInstrument removeAllItems];[tableInstrument addItemsWithTitles:[self instrumentSlotTitles]];[tableInstrument selectItemAtIndex:selectedInstrument];
     const InstrumentTable& t=instrumentTables[selectedInstrument];
+    [shapePresetMenu selectItemAtIndex:shapePresetOf(t)+1];   // its name if it's one unchanged, else Ready-made…
     tableOn.state=t.on?NSControlStateValueOn:NSControlStateValueOff;[tableSpeed selectItemAtIndex:t.speed];[tableLength selectItemAtIndex:t.length-1];[tableLoop selectItemAtIndex:t.loop+1];
     for(int r=0;r<TableRows;r++){
         const TableRow& row=t.rows[r];const BOOL used=r<t.length;
@@ -45,14 +47,21 @@ static int tableValueFrom(int fx,NSString* text){if(!fx)return 0;const int v=tex
     }
     [self sendTable:selectedInstrument];[self markChanged];[self syncTableControls];
 }
+-(void)shapePresetChosen:(id)sender {
+    const NSInteger i=shapePresetMenu.indexOfSelectedItem-1;if(i<0||i>=(NSInteger)shapePresets().size())return;
+    instrumentTables[selectedInstrument]=shapePresets()[size_t(i)].table;[self sendTable:selectedInstrument];[self markChanged];[self syncTableControls];
+    [self message:[NSString stringWithFormat:@"%s: every note of this instrument, unless an S step picks another. Tweak its rows below.",shapePresets()[size_t(i)].name]];
+}
 -(void)tableAudition:(id)sender {engine.push({engine.samples[selectedInstrument].synth?Command::Audition:Command::On,selectedTrack,60,100,selectedInstrument});}
 -(void)tableDone:(id)sender {[self showTab:TabPattern];[self.window makeFirstResponder:self];}
 -(void)buildTableWindow {
     if(!tableWindow){
         tableWindow=[[EffectsWindow alloc]initWithContentRect:NSMakeRect(0,0,640,620) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
-        tableWindow.trackerWindow=self.window;tableWindow.title=@"Table";tableWindow.releasedWhenClosed=NO;tableWindow.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+        tableWindow.trackerWindow=self.window;tableWindow.title=@"Shape";tableWindow.releasedWhenClosed=NO;tableWindow.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
         auto label=[&](NSString* s,NSRect f){NSTextField* l=[NSTextField labelWithString:s];l.frame=f;l.textColor=ink();l.font=[NSFont systemFontOfSize:13];[tableWindow.contentView addSubview:l];return l;};
-        label(@"TABLE — runs by itself on every note this instrument plays",NSMakeRect(20,584,600,22));
+        label(@"SHAPE — runs on every note this instrument plays",NSMakeRect(20,584,340,22));
+        shapePresetMenu=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(370,580,250,28) pullsDown:NO];[shapePresetMenu addItemWithTitle:@"Ready-made…"];for(const ShapePreset& p:shapePresets())[shapePresetMenu addItemWithTitle:@(p.name)];
+        shapePresetMenu.target=self;shapePresetMenu.action=@selector(shapePresetChosen:);[shapePresetMenu setAccessibilityLabel:@"Ready-made shapes"];[tableWindow.contentView addSubview:shapePresetMenu];
         tableInstrument=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(20,548,600,30) pullsDown:NO];tableInstrument.target=self;tableInstrument.action=@selector(tableInstrumentChanged:);[tableWindow.contentView addSubview:tableInstrument];
         tableOn=[NSButton checkboxWithTitle:@"On" target:self action:@selector(tableChanged:)];tableOn.frame=NSMakeRect(20,512,60,24);[tableWindow.contentView addSubview:tableOn];
         label(@"Speed",NSMakeRect(90,513,50,22));NSMutableArray* speeds=[NSMutableArray array];for(int i=0;i<TableSpeeds;i++)[speeds addObject:@(tableSpeedName(i))];tableSpeed=[self tablePopup:NSMakeRect(140,509,90,28) titles:speeds];
@@ -60,7 +69,7 @@ static int tableValueFrom(int fx,NSString* text){if(!fx)return 0;const int v=tex
         label(@"Length",NSMakeRect(245,513,55,22));tableLength=[self tablePopup:NSMakeRect(300,509,110,28) titles:lengths];
         label(@"Loop from",NSMakeRect(425,513,75,22));tableLoop=[self tablePopup:NSMakeRect(500,509,120,28) titles:loops];
         label(@"ROW",NSMakeRect(20,480,50,20));label(@"TSP",NSMakeRect(90,480,50,20));label(@"VOL",NSMakeRect(150,480,50,20));label(@"EFFECT",NSMakeRect(210,480,120,20));label(@"VALUE",NSMakeRect(335,480,60,20));label(@"EFFECT",NSMakeRect(405,480,120,20));label(@"VALUE",NSMakeRect(530,480,60,20));
-        NSMutableArray* cells=[NSMutableArray array];NSMutableArray* labels=[NSMutableArray array];NSMutableArray<NSView*>* order=[NSMutableArray arrayWithArray:@[tableInstrument,tableOn,tableSpeed,tableLength,tableLoop]];
+        NSMutableArray* cells=[NSMutableArray array];NSMutableArray* labels=[NSMutableArray array];NSMutableArray<NSView*>* order=[NSMutableArray arrayWithArray:@[tableInstrument,shapePresetMenu,tableOn,tableSpeed,tableLength,tableLoop]];
         for(int r=0;r<TableRows;r++){
             const double y=452-r*25;
             [labels addObject:label(@"",NSMakeRect(20,y,60,20))];

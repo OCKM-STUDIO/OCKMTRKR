@@ -23,8 +23,8 @@ constexpr int MaxNameLength=16;   // pattern and track names (project version 20
 constexpr int Tracks=16, Instruments=48, Rows=64, Voices=64, NoteColumns=4, MaxPatterns=32, MaxSong=128;
 constexpr double Rate=48000;
 constexpr int MaxTrackLevel=400;
-enum Effect { NoEffect, Pan, Offset, Chance, LowPass, HighPass, DelaySend, Timbre, Colour, Pitch, ReverbSend, Chord, Acid, MotionFx };
-constexpr int LastEffect=MotionFx;   // M: 01..32 switches the track to that motion from this step, 00 stops it
+enum Effect { NoEffect, Pan, Offset, Chance, LowPass, HighPass, DelaySend, Timbre, Colour, Pitch, ReverbSend, Chord, Acid, MotionFx, ShapeFx };
+constexpr int LastEffect=ShapeFx;   // S: this note's shape, one of shapePresets() (01..), 00 none; the instrument's own otherwise   // M: 01..32 switches the track to that motion from this step, 00 stops it
 // A on a BSS or 03 note: an accent, a slide from the note before, or both.
 enum AcidMove { AcidAccent, AcidSlide, AcidBoth };
 inline bool acidAccent(int effect,int value){return effect==Acid&&(value==AcidAccent||value==AcidBoth);}
@@ -41,7 +41,7 @@ inline constexpr ChordShape ChordShapes[]={
 constexpr int ChordCount=int(sizeof(ChordShapes)/sizeof(ChordShapes[0]));
 // Pitch (K) shifts one step by -24..+24 semitones, stored 0..48 with 24 as no change.
 constexpr int PitchCentre=24;
-inline int effectMaxValue(int effect){return effect==Offset?99:effect==Pitch?2*PitchCentre:effect==Chord?ChordCount-1:effect==Acid?AcidBoth:effect==MotionFx?Motions:100;}
+inline int effectMaxValue(int effect){return effect==Offset?99:effect==Pitch?2*PitchCentre:effect==Chord?ChordCount-1:effect==Acid?AcidBoth:effect==MotionFx?Motions:effect==ShapeFx?int(shapePresets().size()):100;}
 struct TrackMix { int level=100,pan=50; bool mute=false,solo=false; };
 struct Cell { int note=-1, velocity=100, instrument=-1, effect=NoEffect, value=0; };
 using PatternData = std::array<std::array<std::array<Cell,NoteColumns>,Tracks>,Rows>;
@@ -82,6 +82,7 @@ class Engine {
         bool stolen=false; float stealGain=1;
         float motionVolume=1,motionGain=1;   // a motion's Volume lane: where it's going, and where it is
         int gateRows=-1;   // BSS or 03 from a pattern: steps left before it lets go (-1: hold)
+        int shape=-1;      // an S step's shape (a preset), or -1 for the instrument's own
     };
     std::array<Voice,Voices> voices{};
     std::unique_ptr<BraidsVoice[]> synthVoices{new BraidsVoice[Voices]};
@@ -114,6 +115,8 @@ class Engine {
     void trackFxChanged(){tracksWithFx=0;fxCost=0;for(int t=0;t<Tracks;t++)for(const auto& u:(*trackFx)[size_t(t)])if(u.on()){tracksWithFx|=1u<<t;fxCost+=budget.limited()?budget.trackFx[size_t(u.type())]:0.f;}}
     LiveBus live;int liveTracks=0xFFFF;float throwLevel=0;   // throwLevel: the reverb's return floor while a throw rings out
     std::array<InstrumentTable,Instruments> tables{};
+    const std::vector<ShapePreset>& presets=shapePresets();   // made here, not first on the audio thread
+    const InstrumentTable& tableFor(const Voice& v) const {return v.shape>=0?presets[size_t(v.shape)].table:tables[size_t(v.instrument)];}
     // Motion: the project's motions, each pattern's track setting, and what each track is running.
     std::unique_ptr<std::array<Motion,Motions>> motions{new std::array<Motion,Motions>{}};
     std::array<std::array<int,Tracks>,MaxPatterns> patternMotion=[]{std::array<std::array<int,Tracks>,MaxPatterns> a{};for(auto& p:a)p.fill(-1);return a;}();
@@ -183,7 +186,9 @@ class Engine {
         if(effect==ReverbSend)it->reverbOverride=value/100.f;
         it->reverbSend=it->reverbOverride>=0?it->reverbOverride:fx.reverb/100.f;
         it->filter.prepare(mode,coefficient);
-        if(tables[instrument].on&&tables[instrument].length>0){it->table=true;it->tableRow=0;applyTableRow(*it);it->tableGain=it->tableVolume;}
+        // Its shape: the S step's if it has one (S00: none), else the instrument's own.
+        if(effect==ShapeFx)it->shape=value>0?std::min(value-1,int(presets.size())-1):-1;
+        if(effect==ShapeFx?value>0:(tables[instrument].on&&tables[instrument].length>0)){it->table=true;it->tableRow=0;applyTableRow(*it);it->tableGain=it->tableVolume;}
         if(hit){   // after the table's first row too
             const auto& patch=patches[instrument];
             std::array<int,EngineControlCount> scratch;
@@ -254,7 +259,7 @@ class Engine {
     }
     // A note's table moves to its row: transpose (K in the row adds to it), volume, effects.
     void applyTableRow(Voice& v){
-        const auto& t=tables[v.instrument];const TableRow& r=t.rows[size_t(std::clamp(v.tableRow,0,TableRows-1))];
+        const auto& t=tableFor(v);const TableRow& r=t.rows[size_t(std::clamp(v.tableRow,0,TableRows-1))];
         int semitones=std::clamp(r.transpose,-MaxTableTranspose,MaxTableTranspose);
         for(int k=0;k<2;k++){const int fx=k?r.fx2:r.fx1,value=k?r.value2:r.value1;
             if(fx==Pitch)semitones+=std::clamp(value,0,2*PitchCentre)-PitchCentre;
@@ -266,7 +271,7 @@ class Engine {
         v.tableFrames+=Rate*60./bpm.load()*tableSpeedBeats(t.speed);
     }
     void advanceTable(Voice& v){
-        const auto& t=tables[v.instrument];
+        const auto& t=tableFor(v);
         if(!t.on){v.table=false;return;}
         if(--v.tableFrames>0)return;
         int next=v.tableRow+1;

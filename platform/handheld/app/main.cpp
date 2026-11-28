@@ -96,7 +96,7 @@ std::string chordTag(int value) {
 }
 
 const char* effectName(int e) {
-    static const char* names[] = {"NO EFFECT", "PAN", "SAMPLE OFFSET", "CHANCE", "LOW-PASS CUTOFF", "HIGH-PASS CUTOFF", "DELAY SEND", "TIMBRE", "COLOUR / MORPH", "PITCH", "REVERB SEND", "CHORD", "ACID: ACCENT / SLIDE", "MOTION"};
+    static const char* names[] = {"NO EFFECT", "PAN", "SAMPLE OFFSET", "CHANCE", "LOW-PASS CUTOFF", "HIGH-PASS CUTOFF", "DELAY SEND", "TIMBRE", "COLOUR / MORPH", "PITCH", "REVERB SEND", "CHORD", "ACID: ACCENT / SLIDE", "MOTION", "SHAPE"};
     return e >= 0 && e <= LastEffect ? names[e] : "?";
 }
 
@@ -650,7 +650,7 @@ public:
             levelMatched[size_t(inst)] = false;
             engine->push({Command::InstrumentLevel, inst, s.fx.level});
             break;
-        case ITable: s.table.on = !s.table.on; sendEffects(inst); say(s.table.on ? "Table on" : "Table off"); break;
+        case ITable: s.table.on = !s.table.on; sendEffects(inst); say(s.table.on ? "Shape on" : "Shape off"); break;
         case IKeys:
             s.sliceKeys = !s.sliceKeys;
             withAudioPaused([&] { engine->samples[size_t(inst)].sliceKeys = s.sliceKeys; });
@@ -2267,14 +2267,14 @@ public:
     void tableButton(Btn b, Input& in) {
         InstrumentTable& t = spec().table;
         const int dx = b == Left ? -1 : b == Right ? 1 : 0, dy = b == Up ? -1 : b == Down ? 1 : 0;
-        const int cols = tableRow < 0 ? 4 : TableCols;
+        const int cols = tableRow < 0 ? 5 : TableCols;
         if ((dx || dy) && in.held(A)) {
             aUsed = true;
-            if (tableRow >= 0 && !t.on) { t.on = true; say("Table on: it runs on every note"); }   // writing a row means you want it
+            if (tableRow >= 0 && !t.on) { t.on = true; say("Shape on: it runs on every note"); }   // writing a row means you want it
             editTable(t, dx, dy); sendEffects(inst); return;
         }
         if (dx || dy) {
-            if (dy) { tableRow = std::clamp(tableRow + dy, -1, t.length - 1); if (tableRow < 0) tableCol = std::min(tableCol, 3); }   // only the rows it uses
+            if (dy) { tableRow = std::clamp(tableRow + dy, -1, t.length - 1); if (tableRow < 0) tableCol = std::min(tableCol, 4); }   // only the rows it uses
             else tableCol = (tableCol + dx + cols) % cols;
             return;
         }
@@ -2296,6 +2296,13 @@ public:
             case 1: t.speed = std::clamp(t.speed + (dx ? dx : -dy), 0, TableSpeeds - 1); break;
             case 2: t.length = std::clamp(t.length + (dx ? dx : -dy * 4), 1, TableRows); if (t.loop >= t.length) t.loop = t.length - 1; break;   // rows past it are hidden, kept
             case 3: t.loop = std::clamp(t.loop + (dx ? dx : -dy * 4), -1, t.length - 1); break;
+            case 4: {   // a ready-made shape: fills the table, to tweak
+                const int n = int(shapePresets().size()), at = shapePresetOf(t);
+                const int next = at < 0 ? (dx > 0 || dy < 0 ? 0 : n - 1) : (at + (dx ? dx : -dy) + n) % n;
+                t = shapePresets()[size_t(next)].table;
+                say(std::string(shapePresets()[size_t(next)].name) + " \x06 X plays it");
+                break;
+            }
             }
             return;
         }
@@ -2335,13 +2342,20 @@ public:
         const InstrumentTable& t = spec().table;
         tableRow = std::min(tableRow, t.length - 1);   // another instrument's table may be shorter
         const int top = CellH * 2 + 6;
-        d.textAt(16, top, fit(two(inst + 1) + " \x06 " + instrumentName(inst) + " \x06 TABLE", 50), pal::amber);
+        d.textAt(16, top, fit("SHAPE \x06 " + two(inst + 1) + " " + instrumentName(inst), 24), pal::amber);
         // The settings line.
-        const std::string settings[] = {t.on ? "ON" : "TABLE OFF", std::string("SPEED ") + tableSpeedName(t.speed), "LENGTH " + two(t.length), t.loop < 0 ? "LOOP OFF" : "LOOP FROM " + two(t.loop + 1)};
+        const int preset = shapePresetOf(t);
+        const std::string settings[] = {t.on ? "ON" : "SHAPE OFF", std::string("SPEED ") + tableSpeedName(t.speed), "LENGTH " + two(t.length), t.loop < 0 ? "LOOP OFF" : "LOOP FROM " + two(t.loop + 1),
+                                        std::string("PRESET ") + (preset >= 0 ? upper(shapePresets()[size_t(preset)].name) : std::string("-"))};
         int x = 16;
         const int y0 = top + CellH + 8;
-        for (int c = 0; c < 4; c++) {
+        for (int c = 0; c < 5; c++) {
             const bool cur = tableRow < 0 && tableCol == c;
+            if (c == 4) {   // PRESET sits at the end of the title line, where there's room for its name
+                const int px = ScreenW - 16 - int(settings[c].size()) * CellW;
+                if (cur) d.textOn(px, top, settings[c], pal::bg, pal::amber); else d.textAt(px, top, settings[c], preset >= 0 ? pal::gold : pal::dim);
+                continue;
+            }
             if (cur) d.textOn(x, y0, settings[c], pal::bg, c == 0 && !t.on ? pal::red : pal::amber); else if (c == 0 && !t.on) d.textOn(x, y0, settings[c], pal::bg, pal::red); else d.textAt(x, y0, settings[c], pal::text);
             x += int(settings[c].size() + 2) * CellW;
         }
@@ -2367,7 +2381,7 @@ public:
         if (t.length < TableRows) d.textAt(16, gy + CellH + 6 + t.length * (CellH - 1), "+ LENGTH adds rows", pal::faint);
         std::string help;
         if (tableRow < 0) {
-            const char* h[] = {"A turns the table on or off", "How fast it moves through its rows, in time with the tempo", "How many rows it uses", "Where it goes back to after its last row; OFF stays on the last row"};
+            const char* h[] = {"A turns the shape on or off", "How fast it moves through its rows, in time with the tempo", "How many rows it uses", "Where it goes back to after its last row; OFF stays on the last row", "A+\x03\x01 picks a ready-made shape: arps, gates, a drop"};
             help = h[tableCol];
         } else {
             const TableRow& row = t.rows[size_t(tableRow)];
@@ -2378,8 +2392,8 @@ public:
             default: { const int fx = tableCol == TVal1 ? row.fx1 : row.fx2; help = fx ? std::string(effectName(fx)) + " \x06 A+\x04\x05 by 10" : "Choose an effect first"; }
             }
         }
-        if (!t.on && !(tableRow < 0 && tableCol == 0)) help = "The table is off: editing a row turns it on";
-        if (!t.on && tableRow < 0 && tableCol == 0) help = "A turns the table on \x06 or just edit a row";
+        if (!t.on && !(tableRow < 0 && (tableCol == 0 || tableCol == 4))) help = "The shape is off: editing a row turns it on";
+        if (!t.on && tableRow < 0 && tableCol == 0) help = "A turns the shape on \x06 or just edit a row";
         drawInfo(d, help);
         drawHints(d, {{"A+\x03\x01", "change"}, {"A on ON", "on/off"}, {"B+A", "clear"}, {"X", "hear"}, {"B", "back"}});
     }
@@ -3348,7 +3362,7 @@ public:
                     c.instrument >= 0 ? two(c.instrument + 1) : "--",
                     c.note >= 0 ? three(c.velocity) : "---",
                     std::string(1, c.effect ? effectLetter(c.effect) : '-'),
-                    c.effect == Pitch ? signedTwo(c.value - PitchCentre) : c.effect == Chord ? chordTag(c.value) : c.effect == Acid ? acidTag(c.value) : c.effect == MotionFx ? (c.value ? " " + two(c.value) : "OFF") : c.effect ? three(c.value) : "---"};
+                    c.effect == Pitch ? signedTwo(c.value - PitchCentre) : c.effect == Chord ? chordTag(c.value) : c.effect == Acid ? acidTag(c.value) : c.effect == MotionFx || c.effect == ShapeFx ? (c.value ? " " + two(c.value) : "OFF") : c.effect ? three(c.value) : "---"};
                 const int offsets[5] = {0, 4, 7, 11, 12};
                 // A slice shows in gold, or red when the sample hasn't got that slice.
                 const ui::Colour noteColour = sliceMissing(c) ? pal::red : c.note >= 0 && sliced(c.instrument) ? pal::gold : pal::text;
@@ -3401,6 +3415,7 @@ public:
             case Field::Value:
                 if (c.effect == Pitch) info = "PITCH " + signedTwo(c.value - PitchCentre) + " SEMITONES \x06 this step only";
                 else if (c.effect == Chord) info = "CHORD " + chordNotes(c) + " \x06 " + ChordShapes[std::clamp(c.value, 0, ChordCount - 1)].name;
+                else if (c.effect == ShapeFx) info = c.value ? "SHAPE " + upper(shapePresets()[size_t(std::min(c.value, int(shapePresets().size())) - 1)].name) + ", THIS NOTE" : "NO SHAPE ON THIS NOTE";
                 else if (c.effect == MotionFx) info = c.value ? "MOTION " + motionLabel(c.value - 1) + " FROM HERE" + (c.value - 1 < Motions && !project.motions[size_t(c.value - 1)].used ? " (NOT MADE YET)" : "") : "STOPS THE TRACK'S MOTION";
                 else if (c.effect == Acid) info = std::string(c.value == AcidAccent ? "ACCENT" : c.value == AcidSlide ? "SLIDE FROM THE NOTE BEFORE" : "ACCENT AND SLIDE") + " \x06 BSS AND 03";
                 else info = std::string(effectName(c.effect)) + (c.effect ? " " + std::to_string(c.value) : " \x06 A+\x03\x01 chooses one");
@@ -3458,7 +3473,7 @@ public:
             case ILevel: label = "LEVEL"; value = (s.fx.level > 0 ? "+" : "") + std::to_string(s.fx.level) + " dB" + (levelMatched[size_t(inst)] ? " \x06 MATCHED" : ""); help = "Its loudness \x06 A matches it to the others \x06 A+\x04\x05 6 dB"; break;
             case ITable: {
                 const InstrumentTable& t = s.table;
-                label = "TABLE"; value = t.on ? "ON \x06 " + std::to_string(t.length) + (t.length == 1 ? " ROW" : " ROWS") + " \x06 " + tableSpeedName(t.speed) : "OFF";
+                label = "SHAPE"; value = t.on ? "ON \x06 " + std::to_string(t.length) + (t.length == 1 ? " ROW" : " ROWS") + " \x06 " + tableSpeedName(t.speed) : "OFF";
                 help = "Rows that run on every note \x06 A edits \x06 A+\x03\x01 on/off"; break;
             }
             case IKeys: label = "KEYS"; value = s.sliceKeys ? "SLICES" : "PITCH"; help = s.sliceKeys ? "Notes choose slices: C-4 is slice 1 (#01)" : "Notes play the sample higher or lower"; break;

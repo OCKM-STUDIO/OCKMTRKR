@@ -77,6 +77,9 @@ target_compile_features(ockm_core INTERFACE cxx_std_17)
 # Voice benchmark: how many voices a machine can render in real time (see bench/voice_bench.cpp).
 add_executable(voice_bench bench/voice_bench.cpp)
 target_link_libraries(voice_bench PRIVATE ockm_core)
+# The Shape demo: a small project and its audio (see bench/make_shape_demo.cpp).
+add_executable(make_shape_demo bench/make_shape_demo.cpp)
+target_link_libraries(make_shape_demo PRIVATE ockm_core)
 
 # Renders every built-in synth preset to WAV for listening (see bench/preset_render.cpp).
 add_executable(preset_render bench/preset_render.cpp)
@@ -84,7 +87,7 @@ target_link_libraries(preset_render PRIVATE ockm_core)
 
 if(OCKM_CORE_TESTS)
   add_test(NAME core.voice_bench_smoke COMMAND voice_bench --quick)
-  foreach(test engine effects synth bass drums keys motion bounce mixer arrangement pattern_length sample_edit voice_budget project edit presets stretch pitch loudness)
+  foreach(test engine effects synth bass drums keys motion bounce shape mixer arrangement pattern_length sample_edit voice_budget project edit presets stretch pitch loudness)
     add_executable(core_${test}_test tests/${test}.cpp)
     target_link_libraries(core_${test}_test PRIVATE ockm_core)
     add_test(NAME core.${test} COMMAND core_${test}_test WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
