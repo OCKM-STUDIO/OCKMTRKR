@@ -107,6 +107,7 @@ static NSString* hzText(double hz){return hz>=1000?[NSString stringWithFormat:@"
 }
 // ---- Return (the handheld's A) ----
 -(void)openSubpage:(int)section {screenSubpage=YES;instrumentScreen.hidden=YES;[self showSection:section];[self.window makeFirstResponder:section==SectionMotion?motionGrid:instrumentTable];}
+-(void)openInstrumentScreen {[self chooseTab:TabInstrument];chooserOpen=NO;motionListOpen=NO;screenPage=0;[self.window makeKeyAndOrderFront:nil];[self.window makeFirstResponder:instrumentScreen];}
 -(void)closeSubpage {screenSubpage=NO;instrumentScreen.hidden=NO;[instrumentScreen setNeedsDisplay:YES];[self.window makeFirstResponder:instrumentScreen];}
 -(void)openField:(InstField)f {
     const int i=selectedInstrument;const Sample& s=engine.samples[i];

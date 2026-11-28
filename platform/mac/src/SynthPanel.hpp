@@ -253,5 +253,8 @@ static NSString* favouritesKey(int kind){return kind==PlaitsEngine?@"plaitsFavou
 -(void)showSynth:(id)sender {
     if(!engine.samples[selectedInstrument].synth&&!engine.samples[selectedInstrument].empty()){NSInteger empty=[self freeInstrument];if(empty>=0)selectedInstrument=(int)empty;}
     if(engine.samples[selectedInstrument].synth)synthPage=synthPatches[selectedInstrument].engine;
-    [self buildSynthWindow];[self syncControls];[self showInstrumentSection:SectionSound];[self.window makeFirstResponder:engine.samples[selectedInstrument].synth?synthCategory:synthCreate];
+    [self buildSynthWindow];[self syncControls];[self openInstrumentScreen];
+    // Synth… (⇧⌘S): a synth slot's Sound page; otherwise "what goes here?" on its synths, as on the handheld.
+    if(engine.samples[selectedInstrument].synth){screenPage=1;synthRow=0;controlPage=0;}else{screenListFocus=YES;chooserOpen=YES;chooserFamily=CSynth;chooserItem=0;}
+    [instrumentScreen setNeedsDisplay:YES];
 }

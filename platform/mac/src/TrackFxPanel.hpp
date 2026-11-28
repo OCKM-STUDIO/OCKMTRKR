@@ -64,4 +64,5 @@
     }
 }
 // Track effects are part of the Project area: the chosen track's, under its tracks.
--(void)showTrackFx:(id)sender {[self showTab:TabProject];[self syncProjectTab];[self.window makeKeyAndOrderFront:nil];[self.window makeFirstResponder:tracksTable];}
+// Track Effects… (⇧⌘T): Project, the chosen track's FX 1, as on the handheld.
+-(void)showTrackFx:(id)sender {[self chooseTab:TabProject];projOnStrip=NO;projLevel=2;projTrackRow=TRFx1;projFxField=0;[projectScreen setNeedsDisplay:YES];[self.window makeKeyAndOrderFront:nil];}

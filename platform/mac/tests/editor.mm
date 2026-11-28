@@ -110,9 +110,9 @@ int main(){@autoreleasepool {
       [t buildSettingsWindow];[t->colourMenu selectItemWithTitle:@"AMBER"];[t colourChanged:nil];assert(!strcmp(MacSchemes[macSchemeIndex].name,"AMBER")&&[accent() isEqual:palAmber]);useMacScheme(defaultScheme());}
      [t mixerKey:@"m" track:2];assert(t->trackMix[2].mute);
      // The Instrument area: Effects, Table and the synth are its sections; the list picks the instrument.
-     [t showEffects:nil];assert(t->currentTab==TabInstrument&&t->currentSection==SectionEffects&&[t->effectsInstrument isDescendantOf:t->tabHost]&&!t->effectsWindow.isVisible);
-     [t showTable:nil];assert(t->currentSection==SectionTable&&[t->tableInstrument isDescendantOf:t->tabHost]);
-     [t showSynth:nil];assert(t->currentSection==SectionSound&&[t->synthCategory isDescendantOf:t->tabHost]);
+     [t showEffects:nil];assert(t->currentTab==TabInstrument&&!t->instrumentScreen.hidden&&!t->screenListFocus&&[t screenFields][size_t(t->screenRow)]==IFilter&&!t->effectsWindow.isVisible);   // Effects…: the FILTER row
+     [t showTable:nil];assert(t->screenPage==2);   // Shape…: the Shape page
+     [t showSynth:nil];assert(t->screenPage==1||t->chooserFamily==CSynth);t->chooserOpen=NO;t->screenPage=0;   // Synth…: the Sound page, or the synths to choose from
      [t->instrumentTable selectRowIndexes:[NSIndexSet indexSetWithIndex:9] byExtendingSelection:NO];assert(t->selectedInstrument==9);
      [t->instrumentMenu selectItemAtIndex:2];[t instrument:t->instrumentMenu];assert(t->instrumentTable.selectedRow==2);
      {TrackerWindow* w=[[TrackerWindow alloc]initWithContentRect:NSMakeRect(0,0,1000,840) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:YES];w.contentView=t;w.tracker=t;
