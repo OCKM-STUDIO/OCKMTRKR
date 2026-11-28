@@ -21,9 +21,9 @@ static NSArray* noMotionRow(){NSMutableArray* row=[NSMutableArray array];for(int
 }
 -(NSString*)motionTitle:(int)m {
     if(m<0)return @"None";
-    for(NSDictionary* d in motionList)if([d[@"slot"]intValue]==m){NSString* name=d[@"name"];NSString* kind=[d[@"engine"]isEqual:@"sample"]?@"Sample":@(synthEngineName(synthEngineOf([d[@"engine"]UTF8String])));
-        return [NSString stringWithFormat:@"M%02d%@ · %@",m+1,name.length?[@" " stringByAppendingString:name]:@"",kind];}
-    return [NSString stringWithFormat:@"M%02d",m+1];
+    if(m>=Motions||!motionData[size_t(m)].used)return [NSString stringWithFormat:@"M%02d",m+1];
+    NSString* name=@(motionNameData[size_t(m)].c_str());const int e=motionData[size_t(m)].engine;
+    return [NSString stringWithFormat:@"M%02d%@ · %s",m+1,name.length?[@" " stringByAppendingString:name]:@"",e==MotionSamples?"Sample":synthEngineName(e)];
 }
 -(int)notesInPattern:(int)p track:(int)t {
     const PatternData& data=p==selectedPattern?cells:patterns[p];int n=0;
@@ -89,9 +89,9 @@ static NSArray* noMotionRow(){NSMutableArray* row=[NSMutableArray array];for(int
     projectTrackLabel.stringValue=[NSString stringWithFormat:@"TRACK %02d",selectedTrack+1];
     if(projectTrackName.currentEditor==nil)projectTrackName.stringValue=trackNames[selectedTrack];
     [projectTrackMotion removeAllItems];[projectTrackMotion addItemWithTitle:@"No motion"];projectTrackMotion.lastItem.tag=-1;
-    for(NSDictionary* d in motionList){const int m=[d[@"slot"]intValue];[projectTrackMotion addItemWithTitle:[self motionTitle:m]];projectTrackMotion.lastItem.tag=m;}
+    int made=0;for(int m=0;m<Motions;m++)if(motionData[size_t(m)].used){made++;[projectTrackMotion addItemWithTitle:[self motionTitle:m]];projectTrackMotion.lastItem.tag=m;}
     [projectTrackMotion selectItemWithTag:[self motionOfPattern:selectedPattern track:selectedTrack]];
-    projectTrackMotion.enabled=motionList.count>0;if(!motionList.count)[projectTrackMotion.itemArray.firstObject setTitle:@"No motions yet (made on the handheld)"];
+    projectTrackMotion.enabled=made>0;if(!made)[projectTrackMotion.itemArray.firstObject setTitle:@"No motions yet (Instrument › Motion)"];
     [self syncTrackFxControls];
 }
 -(NSInteger)projectRows:(NSTableView*)table {return table==patternsTable?(NSInteger)patterns.size():Tracks;}

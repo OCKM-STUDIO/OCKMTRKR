@@ -128,6 +128,28 @@ int main(){@autoreleasepool {
      [t duplicatePattern:nil];assert([t motionOfPattern:(int)t->patterns.size()-1 track:5]==2&&[[t project][@"patternMotions"]count]==t->patterns.size());
      {Project back;std::string why;NSData* saved=[NSJSONSerialization dataWithJSONObject:[t project] options:0 error:nil];assert(parseProject(std::string((const char*)saved.bytes,saved.length),back,why));assert(back.patternMotions[0][5]==2&&back.motionNames[2]=="SWEEP");}
      [t showTab:TabPattern];[t showTrackFx:nil];assert(t->currentTab==TabProject);
+     // The Motion section: this engine's motions; a new one; its lanes; steps typed, nudged, drawn and
+     // blanked; it saves as the handheld reads it.
+     {t->selectedInstrument=0;[t syncControls];[t showInstrumentSection:SectionMotion];assert(t->currentSection==SectionMotion&&t->motionView&&[t->motionGrid isDescendantOf:t->tabHost]);
+      assert(t->motionSlot==5&&[t motionShown]);   // the samples motion from the project
+      [t newMotionHere:nil];const int m=t->motionSlot;assert(m==0&&t->motionData[0].used&&t->motionData[0].engine==MotionSamples&&t->motionData[0].lanes[0].target==MotionLowPass);
+      [t->motionTargets[0] selectItemWithTag:MotionVolume];[t motionTargetChanged:t->motionTargets[0]];assert(t->motionData[0].lanes[0].target==MotionVolume);
+      auto press=[&](unsigned short code,NSString* chars,NSEventModifierFlags flags){return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:flags timestamp:0 windowNumber:0 context:nil characters:chars charactersIgnoringModifiers:chars isARepeat:NO keyCode:code];};
+      t->motionRow=0;t->motionLane=0;[t motionKey:press(26,@"7",0)];[t motionKey:press(23,@"5",0)];assert(t->motionData[0].lanes[0].values[0]==75);
+      [t motionKey:press(126,@"",NSEventModifierFlagOption)];assert(t->motionData[0].lanes[0].values[0]==76);
+      [t motionKey:press(126,@"",NSEventModifierFlagOption|NSEventModifierFlagShift)];assert(t->motionData[0].lanes[0].values[0]==86);
+      [t motionKey:press(51,@"\x7f",0)];assert(t->motionData[0].lanes[0].values[0]==MotionBlank);
+      [t motionKey:press(36,@"\r",0)];assert(t->motionData[0].lanes[0].values[0]==100&&t->motionRow==1);   // where the lane is: full volume
+      [t motionPick:NSMakePoint(MotionGridLeft+10,3+3*MotionRowHeight+5)];assert(t->motionRow==3&&t->motionLane==0);
+      [t motionDraw:NSMakePoint(MotionGridLeft+(MotionLaneWidth-8)/2,3+3*MotionRowHeight+5)];assert(std::abs(t->motionData[0].lanes[0].values[3]-50)<=1);
+      [t motionKey:press(5,@"g",0)];assert(t->motionData[0].lanes[0].glide);
+      [t->motionLength selectItemAtIndex:7];[t motionLengthChanged:nil];assert(t->motionData[0].length==8&&t->motionGrid.frame.size.height>=8*MotionRowHeight);
+      t->motionName.stringValue=@"Pump";[t motionNameChanged:nil];assert(t->motionNameData[0]=="Pump");
+      [t setMotion:0 pattern:0 track:1];
+      {Project back;std::string why;NSData* saved=[NSJSONSerialization dataWithJSONObject:[t project] options:0 error:nil];assert(parseProject(std::string((const char*)saved.bytes,saved.length),back,why));
+       assert(back.motions==t->motionData&&back.motionNames[0]=="Pump"&&back.patternMotions[0][1]==0);}
+      [t deleteMotionNow:0];assert(!t->motionData[0].used&&[t motionOfPattern:0 track:1]==-1&&t->motionSlot==5);
+      t->cells[0][0][0]={-1,100,-1,MotionFx,6};}   // an M step, for the pattern's snapshot
      // The Jam area: Return launches the clip under the cursor (now, with Option), Shift-Delete stops
      // everything; live effects are held keys; what's jamming can become a pattern.
      {[t chooseTab:TabJam];assert(t->currentTab==TabJam&&[t->jamGrid isDescendantOf:t->tabHost]);

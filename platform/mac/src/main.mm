@@ -83,6 +83,13 @@ static void text(NSString* s,CGFloat x,CGFloat y,CGFloat size,NSColor* c,bool mo
 @interface PatternGrid : NSView
 @property(weak) id tracker;
 @end
+// The Motion section (MotionPanel.hpp): its page, top down, and its grid of steps by lanes.
+@interface MotionView : NSView
+@end
+@interface MotionGrid : NSView
+@property(weak) id tracker;
+@end
+static constexpr CGFloat MotionGridLeft=48,MotionLaneWidth=165,MotionRowHeight=18,MotionGridTop=144;
 // The Jam area's clips: tracks across, patterns down (JamPanel.hpp draws and plays it).
 @interface JamGrid : NSView
 @property(weak) id tracker;
@@ -101,7 +108,7 @@ enum InstrumentSection { SectionSound, SectionEffects, SectionTable, SectionMoti
     EffectsWindow* songWindow;NSTableView* songTable;NSPopUpButton* songPatternMenu;NSTextField* songStatus;NSPopUpButton* newLengthMenu;
     int newPatternLength;   // the length new patterns start at (project format 19)
     NSMutableArray<NSString*>* patternNames;NSMutableArray<NSString*>* trackNames;   // "" for none (project format 20)
-    NSArray* motionList;NSArray* patternMotionList;   // motions as the project holds them (format 24); edited on the handheld for now
+    std::array<Motion,Motions> motionData;std::array<std::string,Motions> motionNameData;NSArray* patternMotionList;   // the project's motions (format 24) and each pattern's track settings
     std::array<TrackFx,Tracks> trackEffects;   // two effect slots a track (project format 21)
     bool songPlayback,bankHidden;
     int selectedTrack,selectedRow,selectedInstrument,trackPage,octave; bool armed;
@@ -144,6 +151,8 @@ enum InstrumentSection { SectionSound, SectionEffects, SectionTable, SectionMoti
     NSTableView* patternsTable;NSTableView* tracksTable;NSPopUpButton* projectNewLength;NSTextField* projectPatternLabel;NSTextField* projectPatternName;NSPopUpButton* projectPatternLength;
     NSTextField* projectTrackLabel;NSTextField* projectTrackName;NSPopUpButton* projectTrackMotion;NSArray<NSView*>* projectControls;
     JamGrid* jamGrid;NSPopUpButton* jamQuantiseMenu;NSTextField* jamInfo;NSArray<NSView*>* jamControls;int jamTrack,jamRow,jamQuantise,liveTracks,liveHeld;
+    int motionSlot,motionRow,motionLane;NSString* motionEntry;MotionView* motionView;MotionGrid* motionGrid;NSPopUpButton* motionMenu;NSButton* motionDelete;NSTextField* motionName;NSPopUpButton* motionLength;NSTextField* motionNote;
+    NSArray<NSPopUpButton*>* motionTargets;NSArray<NSButton*>* motionGlides;NSArray<NSView*>* motionControls;
     NSTableView* instrumentTable;NSSegmentedControl* sectionBar;int currentSection;NSScrollView* sectionScroll;NSMutableDictionary<NSNumber*,NSView*>* sectionViews;
     NSArray<KeyboardSlider*>* mixerLevels;NSArray<KeyboardSlider*>* mixerPans;
     NSArray<NSButton*>* mixerMutes;NSArray<NSButton*>* mixerSolos;
@@ -281,7 +290,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
         }
     });
     [self refreshMidi];if(me)[self message:@"MIDI could not start. You can still use the computer keys."];
-    timer=[NSTimer scheduledTimerWithTimeInterval:1./30 repeats:YES block:^(NSTimer*){TrackerView* v=weak;if(v){[v setNeedsDisplay:YES];[v->grid setNeedsDisplay:YES];[v refreshSongStatus];[v refreshMixerMeters];[v refreshJam];if(v->recoveryPending&&NSDate.timeIntervalSinceReferenceDate-v->lastRecovery>2)[v writeRecovery];}}];
+    timer=[NSTimer scheduledTimerWithTimeInterval:1./30 repeats:YES block:^(NSTimer*){TrackerView* v=weak;if(v){[v setNeedsDisplay:YES];[v->grid setNeedsDisplay:YES];[v refreshSongStatus];[v refreshMixerMeters];[v refreshJam];if(v->currentTab==TabInstrument&&v->currentSection==SectionMotion&&v->engine.playing)[v->motionGrid setNeedsDisplay:YES];if(v->recoveryPending&&NSDate.timeIntervalSinceReferenceDate-v->lastRecovery>2)[v writeRecovery];}}];
     }
     // Snapshot the launch state before any session is restored; New Project returns to it.
     [self syncControls];freshProject=[self project];return self;
@@ -439,7 +448,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     NSMutableArray* lengths=[NSMutableArray array];for(int length:patternLengths)[lengths addObject:@(length)];
     NSMutableArray* motionSettings=[NSMutableArray array];
     for(size_t i=0;i<patterns.size();i++){if(i<patternMotionList.count)[motionSettings addObject:patternMotionList[i]];else{NSMutableArray* row=[NSMutableArray array];for(int t=0;t<Tracks;t++)[row addObject:@(-1)];[motionSettings addObject:row];}}
-    return @{@"version":@24,@"motions":motionList?:@[],@"patternMotions":motionSettings,@"trackFx":[self trackFxList],@"patternNames":[self patternNameList],@"trackNames":[trackNames copy],@"newPatternLength":@(newPatternLength),@"reverb":@{@"size":@(reverbSettings.size),@"tone":@(reverbSettings.tone),@"mix":@(reverbSettings.mix)},@"patternLengths":lengths,@"mixer":mix,@"swing":@(swingControl.integerValue),@"delay":@{@"division":@(delaySettings.division),@"feedback":@(delaySettings.feedback),@"mix":@(delaySettings.mix)},@"bpm":@(tempo.integerValue),@"volume":@(volume.integerValue),@"instruments":instruments,@"patterns":bank,@"columns":counts,@"song":songOrder};
+    return @{@"version":@24,@"motions":motionDictionaries(motionData,motionNameData),@"patternMotions":motionSettings,@"trackFx":[self trackFxList],@"patternNames":[self patternNameList],@"trackNames":[trackNames copy],@"newPatternLength":@(newPatternLength),@"reverb":@{@"size":@(reverbSettings.size),@"tone":@(reverbSettings.tone),@"mix":@(reverbSettings.mix)},@"patternLengths":lengths,@"mixer":mix,@"swing":@(swingControl.integerValue),@"delay":@{@"division":@(delaySettings.division),@"feedback":@(delaySettings.feedback),@"mix":@(delaySettings.mix)},@"bpm":@(tempo.integerValue),@"volume":@(volume.integerValue),@"instruments":instruments,@"patterns":bank,@"columns":counts,@"song":songOrder};
 }
 -(void)markChanged {changed=YES;recoveryPending=YES;self.window.documentEdited=YES;}
 -(BOOL)write:(NSDictionary*)p to:(NSURL*)url {
@@ -545,7 +554,8 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     for(int t=0;t<Tracks;t++)for(int k=0;k<TrackFxSlots;k++){NSArray* e=p[@"trackFx"][t][k];trackEffects[t][k]={trackFxFromKey([e[0]UTF8String]),[e[1]intValue],[e[2]intValue],[e[3]intValue]};[self sendTrackFx:t slot:k];}
     patterns.clear();for(id pattern in p[@"patterns"])patterns.push_back(patternFromDictionary(pattern));patternLengths.clear();for(NSNumber* length in p[@"patternLengths"])patternLengths.push_back(length.intValue);selectedPattern=0;selectedNoteColumn=0;cells=patterns[0];
     for(int t=0;t<Tracks;t++)columnCounts[t]=[p[@"columns"][t]intValue];songOrder=[p[@"song"]mutableCopy];engine.installPatterns(patterns,patternLengths);[self sendSong];
-    motionList=p[@"motions"];patternMotionList=p[@"patternMotions"];{std::array<Motion,Motions> motions;std::vector<std::array<int,Tracks>> byPattern;if(motionsFromProject(p,patterns.size(),motions,byPattern))engine.installMotions(motions,byPattern);}
+    patternMotionList=p[@"patternMotions"];motionData={};motionNameData={};
+    {std::array<Motion,Motions> motions;std::vector<std::array<int,Tracks>> byPattern;if(motionsFromProject(p,patterns.size(),motions,byPattern)){motionData=motions;for(NSDictionary* d in p[@"motions"])motionNameData[size_t([d[@"slot"]intValue])]=[d[@"name"]UTF8String];engine.installMotions(motions,byPattern);}}
     swingControl.integerValue=[p[@"swing"]intValue];[self swingChanged:nil];
     tempo.integerValue=[p[@"bpm"]intValue];[self tempo:nil];volume.integerValue=[p[@"volume"]intValue];[self volume:nil];selectedTrack=0;selectedRow=0;selectedInstrument=0;trackPage=0;pages.selectedSegment=0;selectedField=0;anchorRow=-1;numberEntry=nil;
     [synthPresetOrigins removeAllObjects];[self resumeAudio];[self syncControls];[patternUndo removeAllActions];changed=NO;self.window.documentEdited=NO;return YES;
@@ -589,7 +599,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     NSString* field=@[@"NOTE",@"INSTRUMENT",@"VELOCITY",@"EFFECT",@"FX VALUE"][selectedField];
     NSString* hint=@[@"A W S E D F… notes · . note off · Return toggles writing · ⌘K pitches this step (K)",@"Type 01–48 · Option-arrows change slot",@"Type 001–127 · Option-arrows adjust loudness",@"P PAN · O OFFSET · C CHANCE · L LOW-PASS · H HIGH-PASS · D DELAY · T TIMBRE · B COLOUR · K PITCH",@"000–100: pan / chance / filter / delay / synth · OFF 000–099% · PIT: semitones 00–24, minus for down"][selectedField];
     cursorLabel.stringValue=[NSString stringWithFormat:@"P%02d%@ / ROW %02d / TRACK %02d.%d / %@%@ · %@\n%@",selectedPattern+1,[[self patternNameList][selectedPattern] length]?[@" " stringByAppendingString:[self patternNameList][selectedPattern]]:@"",selectedRow+1,selectedTrack+1,selectedNoteColumn+1,field,anchorRow>=0?@" · BLOCK SELECTED":@"",armed?@"WRITING NOTES":@"AUDITION ONLY",hint];
-    [self syncEffectsControls];[self syncTableControls];[self syncSynthControls];[self syncMixerControls];[self syncInstrumentList];[self syncProjectTab];[grid setNeedsDisplay:YES];[self setNeedsDisplay:YES];
+    [self syncEffectsControls];[self syncTableControls];[self syncSynthControls];[self syncMixerControls];[self syncInstrumentList];[self syncProjectTab];if(currentTab==TabInstrument&&currentSection==SectionMotion)[self syncMotionSection];[grid setNeedsDisplay:YES];[self setNeedsDisplay:YES];
 }
 -(void)followStepInstrument {int i=cells[selectedRow][selectedTrack][selectedNoteColumn].instrument;if(i>=0)selectedInstrument=i;[self syncControls];}
 -(void)mouseDown:(NSEvent*)event {[self.window makeFirstResponder:self];}
@@ -605,9 +615,10 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
 #include "MixerPanel.hpp"
 #include "ProjectPanel.hpp"
 #include "JamPanel.hpp"
+#include "MotionPanel.hpp"
 // ---- The six areas ----
 -(void)buildTabs {
-    tabViews=[NSMutableDictionary dictionary];currentTab=TabPattern;jamQuantise=2;liveTracks=0xFFFF;
+    tabViews=[NSMutableDictionary dictionary];currentTab=TabPattern;jamQuantise=2;liveTracks=0xFFFF;motionSlot=-1;
     NSMutableArray* area=[NSMutableArray array];for(NSView* v in self.subviews)if(v.frame.origin.y>=140&&v.frame.origin.y<745)[area addObject:v];patternTabViews=area;
     tabBar=[NSSegmentedControl segmentedControlWithLabels:@[@"Project ⌘1",@"Pattern ⌘2",@"Instrument ⌘3",@"Mixer ⌘4",@"Jam ⌘5",@"Song ⌘6"] trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(tabClicked:)];
     tabBar.frame=NSMakeRect(190,20,785,28);tabBar.segmentDistribution=NSSegmentDistributionFillEqually;tabBar.selectedSegment=TabPattern;[tabBar setAccessibilityLabel:@"Area"];[self addSubview:tabBar];
@@ -667,7 +678,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     else if(section==SectionEffects){[self buildEffectsWindow];from=effectsWindow;}
     else if(section==SectionTable){[self buildTableWindow];from=tableWindow;}
     if(from){v=from.contentView;from.contentView=[NSView new];[self dropReturnKeys:v];}
-    else{v=[[NSView alloc]initWithFrame:NSMakeRect(0,0,720,300)];NSTextField* note=[NSTextField wrappingLabelWithString:@"Motion: up to four of this instrument's controls, a value a step, in time with the pattern. Motions made on the handheld open, play and save here; editing them on the Mac comes next."];note.frame=NSMakeRect(20,200,680,80);note.textColor=ink();[v addSubview:note];}
+    else v=[self buildMotionSection];
     sectionViews[@(section)]=v;return v;
 }
 -(void)dropReturnKeys:(NSView*)v {for(NSView* c in v.subviews){if([c isKindOfClass:NSButton.class]&&[[(NSButton*)c keyEquivalent]isEqual:@"\r"])[(NSButton*)c setKeyEquivalent:@""];[self dropReturnKeys:c];}}
@@ -675,8 +686,8 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     section=std::clamp(section,0,InstrumentSections-1);
     if(!tabViews[@(TabInstrument)]){[self tabView:TabInstrument];}
     sectionBar.selectedSegment=section;if(section==currentSection)return;currentSection=section;
-    NSView* doc=[self sectionView:section];sectionScroll.documentView=doc;[doc scrollPoint:NSMakePoint(0,NSMaxY(doc.bounds))];
-    if(section==SectionEffects)[self syncEffectsControls];else if(section==SectionTable)[self syncTableControls];else if(section==SectionSound)[self syncSynthControls];
+    NSView* doc=[self sectionView:section];sectionScroll.documentView=doc;[doc scrollPoint:NSMakePoint(0,doc.isFlipped?0:NSMaxY(doc.bounds))];
+    if(section==SectionEffects)[self syncEffectsControls];else if(section==SectionTable)[self syncTableControls];else if(section==SectionSound)[self syncSynthControls];else if(section==SectionMotion)[self syncMotionSection];
 }
 -(void)sectionClicked:(id)sender {[self showSection:(int)sectionBar.selectedSegment];}
 // Into the Instrument area at a section, the window in front.
@@ -740,7 +751,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     if(currentTab==TabSong)return songWindow.effectControls;
     if(currentTab==TabProject)return projectControls;
     if(currentTab==TabJam)return jamControls;
-    if(currentTab==TabInstrument){NSMutableArray* list=[NSMutableArray arrayWithObjects:instrumentTable,sectionBar,nil];NSArray* own=currentSection==SectionSound?synthWindow.effectControls:currentSection==SectionEffects?effectsWindow.effectControls:currentSection==SectionTable?tableWindow.effectControls:nil;if(own)[list addObjectsFromArray:own];return list;}
+    if(currentTab==TabInstrument){NSMutableArray* list=[NSMutableArray arrayWithObjects:instrumentTable,sectionBar,nil];NSArray* own=currentSection==SectionSound?synthWindow.effectControls:currentSection==SectionEffects?effectsWindow.effectControls:currentSection==SectionTable?tableWindow.effectControls:motionControls;if(own)[list addObjectsFromArray:own];return list;}
     NSMutableArray* list=[NSMutableArray array];for(NSView* v in [self tabView:currentTab].subviews)if([v isKindOfClass:NSControl.class]&&[(NSControl*)v isEnabled]&&![v isKindOfClass:NSTextField.class])[list addObject:v];return list;
 }
 -(void)drawRect:(NSRect)dirty {
@@ -781,6 +792,19 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     if(event.keyCode==51){[self.tracker removeSong:nil];return;}
     [super keyDown:event];
 }
+@end
+@implementation MotionView
+-(BOOL)isFlipped{return YES;}
+@end
+@implementation MotionGrid
+-(BOOL)isFlipped{return YES;}
+-(BOOL)acceptsFirstResponder{return YES;}
+-(BOOL)becomeFirstResponder{[self setNeedsDisplay:YES];return YES;}
+-(BOOL)resignFirstResponder{[self setNeedsDisplay:YES];return YES;}
+-(void)drawRect:(NSRect)rect{[(TrackerView*)self.tracker drawMotionGrid:self.bounds];}
+-(void)mouseDown:(NSEvent*)event{[self.window makeFirstResponder:self];[(TrackerView*)self.tracker motionPick:[self convertPoint:event.locationInWindow fromView:nil]];}
+-(void)mouseDragged:(NSEvent*)event{[(TrackerView*)self.tracker motionDraw:[self convertPoint:event.locationInWindow fromView:nil]];}
+-(void)keyDown:(NSEvent*)event{if(![(TrackerView*)self.tracker motionKey:event])[super keyDown:event];}
 @end
 @implementation JamGrid
 -(BOOL)isFlipped{return YES;}

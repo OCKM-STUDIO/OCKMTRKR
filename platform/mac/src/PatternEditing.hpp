@@ -19,8 +19,8 @@
         case 0:c.note=std::clamp(value,-2,127);if(c.note>=0&&c.instrument<0)c.instrument=selectedInstrument;break;
         case 1:c.instrument=std::clamp(value,-1,Instruments-1);if(c.instrument<0&&c.note>=0)c.note=-1;break;
         case 2:c.velocity=std::clamp(value,1,127);break;
-        case 3:c.effect=std::clamp(value,0,int(Acid));   // M (motion) comes to the Mac with its Motion window
-        c.value=c.effect==Pan||c.effect==DelaySend||c.effect==ReverbSend||c.effect==Timbre||c.effect==Colour?50:c.effect==Chance?100:c.effect==LowPass?70:c.effect==HighPass?30:c.effect==Pitch?PitchCentre:0;break;
+        case 3:c.effect=std::clamp(value,0,LastEffect);
+        c.value=c.effect==MotionFx?1:c.effect==Pan||c.effect==DelaySend||c.effect==ReverbSend||c.effect==Timbre||c.effect==Colour?50:c.effect==Chance?100:c.effect==LowPass?70:c.effect==HighPass?30:c.effect==Pitch?PitchCentre:0;break;
         case 4:c.value=std::clamp(value,0,effectMaxValue(c.effect));break;
     }
 }
@@ -137,7 +137,7 @@
     if(selectedField==0){
         if([k isEqual:@"."]){[self noteOffStep:nil];selectedRow=(selectedRow+entrySpacing)%[self patternLength];[self resetSelection];}
         else{int n=[self keyNote:k];if(n>=0&&n<=127){heldKeys[event.keyCode]=n;[self note:n velocity:100];}}
-    }else if(selectedField==3){int fx=[k isEqual:@"p"]?Pan:[k isEqual:@"o"]?Offset:[k isEqual:@"c"]?Chance:[k isEqual:@"l"]?LowPass:[k isEqual:@"h"]?HighPass:[k isEqual:@"d"]?DelaySend:[k isEqual:@"t"]?Timbre:[k isEqual:@"b"]?Colour:[k isEqual:@"k"]?Pitch:[k isEqual:@"r"]?ReverbSend:[k isEqual:@"q"]?Chord:[k isEqual:@"a"]?Acid:-1;
+    }else if(selectedField==3){int fx=[k isEqual:@"p"]?Pan:[k isEqual:@"o"]?Offset:[k isEqual:@"c"]?Chance:[k isEqual:@"l"]?LowPass:[k isEqual:@"h"]?HighPass:[k isEqual:@"d"]?DelaySend:[k isEqual:@"t"]?Timbre:[k isEqual:@"b"]?Colour:[k isEqual:@"k"]?Pitch:[k isEqual:@"r"]?ReverbSend:[k isEqual:@"q"]?Chord:[k isEqual:@"a"]?Acid:[k isEqual:@"m"]?MotionFx:-1;
         if(fx>=0){[self rememberRows];[self setField:3 value:fx cell:cells[selectedRow][selectedTrack][selectedNoteColumn]];[self sendCell:selectedRow track:selectedTrack];[self markChanged];numberEntry=nil;}}
     else if(k.length==1&&[k characterAtIndex:0]>='0'&&[k characterAtIndex:0]<='9')[self enterNumber:k];
     [self syncControls];

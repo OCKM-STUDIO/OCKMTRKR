@@ -142,6 +142,16 @@ static BOOL motionsFromProject(NSDictionary* p,NSUInteger patternCount,std::arra
         for(int t=0;t<Tracks;t++){if(!projectInteger(row[t],-1,Motions-1))return NO;const int m=[row[t]intValue];if(m>=0&&!motions[size_t(m)].used)return NO;byPattern[i][size_t(t)]=m;}}
     return YES;
 }
+// The motions in use, as the project file holds them (core/project/ProjectWriter.hpp's shape).
+static NSArray* motionDictionaries(const std::array<Motion,Motions>& motions,const std::array<std::string,Motions>& names){
+    NSMutableArray* list=[NSMutableArray array];
+    for(int m=0;m<Motions;m++){const Motion& mo=motions[size_t(m)];if(!mo.used)continue;
+        NSMutableArray* lanes=[NSMutableArray array];
+        for(const MotionLane& lane:mo.lanes){NSMutableArray* values=[NSMutableArray array];for(int s=0;s<mo.length;s++){const int v=lane.values[size_t(s)];[values addObject:v==MotionBlank?(id)NSNull.null:@(v)];}
+            [lanes addObject:@{@"target":lane.target>=0?@(motionTargetKey(mo.engine,lane.target).c_str()):@"",@"glide":@(lane.glide?1:0),@"values":values}];}
+        [list addObject:@{@"slot":@(m),@"name":@(names[size_t(m)].c_str()),@"engine":@(motionEngineKey(mo.engine)),@"length":@(mo.length),@"lanes":lanes}];}
+    return list;
+}
 static NSDictionary* normalizeProject(id p){
     if(![p isKindOfClass:NSDictionary.class]||!projectInteger(p[@"version"],1,24))return nil;
     int version=[p[@"version"]intValue];
