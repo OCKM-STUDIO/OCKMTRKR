@@ -30,20 +30,21 @@ int main(){@autoreleasepool {
     [v toggleSynthFavourite:nil];assert(v->synthFavourites.count==0&&!v->synthModel.enabled&&v->synthPatches[4].model==46);
     // Window shortcuts target the browser, not pattern/song commands.
     auto key=[&](NSString* text,NSEventModifierFlags flags){return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:flags timestamp:0 windowNumber:v->synthWindow.windowNumber context:nil characters:text charactersIgnoringModifiers:text isARepeat:NO keyCode:0];};
+    auto coded=[&](NSString* text,unsigned short code,NSEventModifierFlags flags){return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:flags timestamp:0 windowNumber:v->synthWindow.windowNumber context:nil characters:text charactersIgnoringModifiers:text isARepeat:NO keyCode:code];};
     assert([v->synthWindow performKeyEquivalent:key(@"F",NSEventModifierFlagCommand|NSEventModifierFlagShift)]);assert([v->synthFavourites containsIndex:46]);
-    assert([v->synthWindow performKeyEquivalent:key(@"1",NSEventModifierFlagCommand)]);assert(v->synthWindow.firstResponder==v->synthCategory);
-    assert([v->synthWindow performKeyEquivalent:key(@"2",NSEventModifierFlagCommand)]);assert(v->synthWindow.firstResponder==v->synthModel);
+    assert([v->synthWindow performKeyEquivalent:coded(@"1",18,NSEventModifierFlagCommand|NSEventModifierFlagOption)]);assert(v->synthWindow.firstResponder==v->synthCategory);
+    assert([v->synthWindow performKeyEquivalent:coded(@"2",19,NSEventModifierFlagCommand|NSEventModifierFlagOption)]);assert(v->synthWindow.firstResponder==v->synthModel);
+    assert(![v->synthWindow performKeyEquivalent:coded(@"1",18,NSEventModifierFlagCommand)]);   // Command-1 is the Project area now
     [v->synthPreferences setObject:@[@(-1),@47,@3,@3,@"bad",@1.5,@46] forKey:@"braidsFavouriteModels"];
     [other loadSynthFavourites];assert(other->synthFavourites.count==2&&[other->synthFavourites containsIndex:3]&&[other->synthFavourites containsIndex:46]);
     // The Plaits page is a catalogue. Choosing a model fills the slot with that engine and that model's own id.
     int braidsModel=v->synthPatches[4].model;assert(braidsModel==46&&v->synthPatches[4].engine==BraidsEngine);
-    assert([v->synthWindow performKeyEquivalent:key(@"4",NSEventModifierFlagCommand)]);assert(v->synthPage==BraidsEngine&&v->synthPatches[4].model==46);
-    assert([v->synthWindow performKeyEquivalent:key(@"5",NSEventModifierFlagCommand)]);assert(v->synthPage==PlaitsEngine&&v->synthPatches[4].engine==BraidsEngine&&v->synthPatches[4].model==46);
+    assert([v->synthWindow performKeyEquivalent:coded(@"4",21,NSEventModifierFlagCommand|NSEventModifierFlagOption)]);assert(v->synthPage==BraidsEngine&&v->synthPatches[4].model==46);
+    assert([v->synthWindow performKeyEquivalent:coded(@"5",23,NSEventModifierFlagCommand|NSEventModifierFlagOption)]);assert(v->synthPage==PlaitsEngine&&v->synthPatches[4].engine==BraidsEngine&&v->synthPatches[4].model==46);
     NSInteger plaitsRow=[v->synthModel indexOfItemWithRepresentedObject:@8];assert(plaitsRow>=0);[v->synthModel selectItemAtIndex:plaitsRow];[v synthChanged:v->synthModel];
     assert(v->synthPatches[4].engine==PlaitsEngine&&v->synthPatches[4].model==8);assert([v->names[4] containsString:@"Virtual analog"]);assert([v->synthSliders[0].accessibilityLabel isEqual:@"Harmonics"]);
-    auto coded=[&](NSString* text,unsigned short code,NSEventModifierFlags flags){return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:flags timestamp:0 windowNumber:v->synthWindow.windowNumber context:nil characters:text charactersIgnoringModifiers:text isARepeat:NO keyCode:code];};
-    assert([v->synthWindow performKeyEquivalent:coded(@"$",21,NSEventModifierFlagCommand|NSEventModifierFlagShift)]);assert(v->synthPatches[4].engine==BraidsEngine&&v->synthPatches[4].model==1);
-    assert([v->synthWindow performKeyEquivalent:coded(@"%",23,NSEventModifierFlagCommand|NSEventModifierFlagShift)]);assert(v->synthPatches[4].engine==PlaitsEngine&&v->synthPatches[4].model==0);
+    assert([v->synthWindow performKeyEquivalent:coded(@"$",21,NSEventModifierFlagCommand|NSEventModifierFlagOption|NSEventModifierFlagShift)]);assert(v->synthPatches[4].engine==BraidsEngine&&v->synthPatches[4].model==1);
+    assert([v->synthWindow performKeyEquivalent:coded(@"%",23,NSEventModifierFlagCommand|NSEventModifierFlagOption|NSEventModifierFlagShift)]);assert(v->synthPatches[4].engine==PlaitsEngine&&v->synthPatches[4].model==0);
     assert([v->synthWindow performKeyEquivalent:key(@"p",NSEventModifierFlagCommand)]);assert(v->synthPage==PlaitsEngine&&v->synthPatches[4].model==0);
     [v->synthPreferences setObject:@[@(-1),@24,@8] forKey:@"plaitsFavouriteModels"];[other loadSynthFavourites];assert(other->plaitsFavourites.count==1&&[other->plaitsFavourites containsIndex:8]&&other->synthFavourites.count==2);
     [v->synthPreferences removePersistentDomainForName:domain];[v->synthWindow close];[v shutdown];[other shutdown];

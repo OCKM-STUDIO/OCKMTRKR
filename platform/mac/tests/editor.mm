@@ -94,6 +94,18 @@ int main(){@autoreleasepool {
      [t showTab:TabPattern];assert(!t->gridScroll.hidden);for(NSView* c in t->patternTabViews)assert(c.hidden==[bank containsObject:c]);
      [t showTab:TabJam];[t toggleBank:nil];assert(t->currentTab==TabPattern);for(NSView* c in t->patternTabViews)if([bank containsObject:c])assert(!c.hidden);
      [t mixerKey:@"m" track:2];assert(t->trackMix[2].mute);
+     // The Instrument area: Effects, Table and the synth are its sections; the list picks the instrument.
+     [t showEffects:nil];assert(t->currentTab==TabInstrument&&t->currentSection==SectionEffects&&[t->effectsInstrument isDescendantOf:t->tabHost]&&!t->effectsWindow.isVisible);
+     [t showTable:nil];assert(t->currentSection==SectionTable&&[t->tableInstrument isDescendantOf:t->tabHost]);
+     [t showSynth:nil];assert(t->currentSection==SectionSound&&[t->synthCategory isDescendantOf:t->tabHost]);
+     [t->instrumentTable selectRowIndexes:[NSIndexSet indexSetWithIndex:9] byExtendingSelection:NO];assert(t->selectedInstrument==9);
+     [t->instrumentMenu selectItemAtIndex:2];[t instrument:t->instrumentMenu];assert(t->instrumentTable.selectedRow==2);
+     {TrackerWindow* w=[[TrackerWindow alloc]initWithContentRect:NSMakeRect(0,0,1000,840) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:YES];w.contentView=t;w.tracker=t;
+      [t useBraidsEngine:nil];[t showSynth:nil];
+      NSEvent* model=[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagCommand|NSEventModifierFlagOption timestamp:0 windowNumber:w.windowNumber context:nil characters:@"2" charactersIgnoringModifiers:@"2" isARepeat:NO keyCode:19];
+      assert([w performKeyEquivalent:model]&&w.firstResponder==t->synthModel);
+      [t showTab:TabPattern];assert(![w performKeyEquivalent:model]);   // only while the synth shows
+      w.contentView=[NSView new];}
      // A look at each area, when asked for (OCKM_SNAPSHOTS=folder).
      if(const char* dir=getenv("OCKM_SNAPSHOTS"))for(int a=0;a<TrackerTabs;a++){[t chooseTab:a];[t layoutSubtreeIfNeeded];NSBitmapImageRep* rep=[t bitmapImageRepForCachingDisplayInRect:t.bounds];[t cacheDisplayInRect:t.bounds toBitmapImageRep:rep];
          [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:[NSString stringWithFormat:@"%s/area%d.png",dir,a] atomically:YES];}

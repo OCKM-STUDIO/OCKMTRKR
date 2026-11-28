@@ -64,7 +64,7 @@ static NSString* presetsKey(int kind){return kind==PlaitsEngine?@"plaitsPresetsV
         if(existing){NSAlert* replace=[NSAlert new];replace.messageText=[NSString stringWithFormat:@"Replace “%@”?",existing[@"name"]];replace.informativeText=@"This updates the saved preset. Sounds already used in other projects keep their own settings.";[replace addButtonWithTitle:@"Replace preset"];[replace addButtonWithTitle:@"Choose another name"];if([replace runModal]!=NSAlertFirstButtonReturn)continue;}
         [self storeSynthPresetNamed:title replacing:existing[@"id"]];break;
     }
-    [synthWindow makeKeyAndOrderFront:nil];[synthWindow makeFirstResponder:synthPresetMenu];
+    [self.window makeFirstResponder:synthPresetMenu];
 }
 -(BOOL)recallSynthPresetID:(id)identifier {
     NSDictionary* preset=nil;int soundEngine=BraidsEngine;

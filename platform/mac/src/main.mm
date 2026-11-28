@@ -85,6 +85,8 @@ static void text(NSString* s,CGFloat x,CGFloat y,CGFloat size,NSColor* c,bool mo
 @end
 static bool testMode=false;
 enum TrackerTab { TabProject, TabPattern, TabInstrument, TabMixer, TabJam, TabSong, TrackerTabs };
+// The Instrument area's sections: the sound (synth page), effects, table and motion.
+enum InstrumentSection { SectionSound, SectionEffects, SectionTable, SectionMotion, InstrumentSections };
 @interface TrackerView : NSView <SampleLibraryTarget,NSTextFieldDelegate,TrackMixerTarget,SampleEditTarget,NSTableViewDataSource,NSTableViewDelegate> { @public
     Engine engine; AudioUnit unit; MIDIClientRef midiClient; MIDIPortRef midiPort; MIDIEndpointRef endpoint;
     PatternData cells;
@@ -135,6 +137,7 @@ enum TrackerTab { TabProject, TabPattern, TabInstrument, TabMixer, TabJam, TabSo
     // The six areas, as on the handheld: a tab bar (Command-1 to 6) over the area below the
     // transport. Pattern is the grid and instrument bank; the others fill tabHost.
     NSSegmentedControl* tabBar;int currentTab;NSView* tabHost;NSArray<NSView*>* patternTabViews;NSSet<NSView*>* patternHidden;NSMutableDictionary<NSNumber*,NSView*>* tabViews;
+    NSTableView* instrumentTable;NSSegmentedControl* sectionBar;int currentSection;NSScrollView* sectionScroll;NSMutableDictionary<NSNumber*,NSView*>* sectionViews;
     NSArray<KeyboardSlider*>* mixerLevels;NSArray<KeyboardSlider*>* mixerPans;
     NSArray<NSButton*>* mixerMutes;NSArray<NSButton*>* mixerSolos;
     NSArray<NSTextField*>* mixerHeaders;NSArray<NSTextField*>* mixerLevelLabels;NSArray<NSTextField*>* mixerPanLabels;
@@ -579,7 +582,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     NSString* field=@[@"NOTE",@"INSTRUMENT",@"VELOCITY",@"EFFECT",@"FX VALUE"][selectedField];
     NSString* hint=@[@"A W S E D F… notes · . note off · Return toggles writing · ⌘K pitches this step (K)",@"Type 01–48 · Option-arrows change slot",@"Type 001–127 · Option-arrows adjust loudness",@"P PAN · O OFFSET · C CHANCE · L LOW-PASS · H HIGH-PASS · D DELAY · T TIMBRE · B COLOUR · K PITCH",@"000–100: pan / chance / filter / delay / synth · OFF 000–099% · PIT: semitones 00–24, minus for down"][selectedField];
     cursorLabel.stringValue=[NSString stringWithFormat:@"P%02d%@ / ROW %02d / TRACK %02d.%d / %@%@ · %@\n%@",selectedPattern+1,[[self patternNameList][selectedPattern] length]?[@" " stringByAppendingString:[self patternNameList][selectedPattern]]:@"",selectedRow+1,selectedTrack+1,selectedNoteColumn+1,field,anchorRow>=0?@" · BLOCK SELECTED":@"",armed?@"WRITING NOTES":@"AUDITION ONLY",hint];
-    [self syncEffectsControls];[self syncTableControls];[self syncSynthControls];[self syncMixerControls];[grid setNeedsDisplay:YES];[self setNeedsDisplay:YES];
+    [self syncEffectsControls];[self syncTableControls];[self syncSynthControls];[self syncMixerControls];[self syncInstrumentList];[grid setNeedsDisplay:YES];[self setNeedsDisplay:YES];
 }
 -(void)followStepInstrument {int i=cells[selectedRow][selectedTrack][selectedNoteColumn].instrument;if(i>=0)selectedInstrument=i;[self syncControls];}
 -(void)mouseDown:(NSEvent*)event {[self.window makeFirstResponder:self];}
@@ -604,7 +607,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
 // A panel's contents, moved out of its old window into its tab (top left of the area).
 -(void)adoptTab:(int)tab from:(NSWindow*)window {
     if(tabViews[@(tab)]||!window)return;
-    NSView* v=window.contentView;window.contentView=[NSView new];
+    NSView* v=window.contentView;window.contentView=[NSView new];[self dropReturnKeys:v];
     v.frame=NSMakeRect(0,tabHost.bounds.size.height-v.frame.size.height,v.frame.size.width,v.frame.size.height);v.autoresizingMask=NSViewMinYMargin;
     [tabHost addSubview:v];tabViews[@(tab)]=v;
 }
@@ -619,10 +622,85 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
 -(NSView*)tabView:(int)tab {
     NSView* v=tabViews[@(tab)];if(v)return v;
     if(tab==TabProject)v=[self placeholderTab:@"PROJECT" text:@"The overview of patterns and their tracks comes here next, as on the handheld: each pattern's name and length, each track's name, note columns, motion and effects. Until then, these are where they were:" buttons:@[@[@"Patterns & Song… ⌘6",@"showSong:"],@[@"Track Effects… ⇧⌘T",@"showTrackFx:"],@[@"Name Pattern…",@"namePattern:"],@[@"Name Track…",@"nameTrack:"]]];
-    else if(tab==TabInstrument)v=[self placeholderTab:@"INSTRUMENT" text:@"Each instrument's sound, settings, effects, table and motions come together here next, as on the handheld. Until then, they open in their own windows:" buttons:@[@[@"Synth… ⇧⌘S",@"showSynth:"],@[@"Edit Sample… ⇧⌘E",@"showSampleEditor:"],@[@"Effects… ⌘E",@"showEffects:"],@[@"Table… ⌘T",@"showTable:"],@[@"Sample Library… ⌘B",@"browse:"]]];
+    else if(tab==TabInstrument)v=[self buildInstrumentTab];
     else if(tab==TabJam)v=[self placeholderTab:@"JAM" text:@"Jam comes to the Mac in a later step: each track plays its own pattern as a clip, launched on the beat or bar, with the live effects. Until then, jam on the handheld." buttons:@[]];
     if(!v)return nil;
     v.frame=NSMakeRect(0,tabHost.bounds.size.height-v.frame.size.height,v.frame.size.width,v.frame.size.height);[tabHost addSubview:v];tabViews[@(tab)]=v;return v;
+}
+// The Instrument area: the 48 instruments down the left; the chosen one's Sound, Effects, Table and
+// Motion on the right, one at a time (they were windows of their own).
+-(NSView*)buildInstrumentTab {
+    const CGFloat width=std::max(1000.,tabHost.bounds.size.width);
+    NSView* v=[[NSView alloc]initWithFrame:NSMakeRect(0,0,width,605)];v.autoresizingMask=NSViewWidthSizable|NSViewMinYMargin;
+    NSScrollView* list=[[NSScrollView alloc]initWithFrame:NSMakeRect(20,8,230,590)];list.hasVerticalScroller=YES;
+    instrumentTable=[[NSTableView alloc]initWithFrame:list.bounds];instrumentTable.rowHeight=20;instrumentTable.headerView=nil;instrumentTable.allowsEmptySelection=NO;
+    NSTableColumn* column=[[NSTableColumn alloc]initWithIdentifier:@"instrument"];column.width=210;[instrumentTable addTableColumn:column];
+    instrumentTable.dataSource=self;instrumentTable.delegate=self;[instrumentTable setAccessibilityLabel:@"Instruments"];list.documentView=instrumentTable;[v addSubview:list];
+    sectionBar=[NSSegmentedControl segmentedControlWithLabels:@[@"Sound",@"Effects",@"Table",@"Motion"] trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(sectionClicked:)];
+    sectionBar.frame=NSMakeRect(266,568,420,28);sectionBar.segmentDistribution=NSSegmentDistributionFillEqually;[sectionBar setAccessibilityLabel:@"Instrument section"];[v addSubview:sectionBar];
+    NSButton* edit=[NSButton buttonWithTitle:@"Edit Sample… ⇧⌘E" target:self action:@selector(showSampleEditor:)];edit.bezelStyle=NSBezelStyleRounded;edit.frame=NSMakeRect(700,566,165,32);[v addSubview:edit];
+    NSButton* library=[NSButton buttonWithTitle:@"Library… ⌘B" target:self action:@selector(browse:)];library.bezelStyle=NSBezelStyleRounded;library.frame=NSMakeRect(870,566,120,32);[v addSubview:library];
+    sectionScroll=[[NSScrollView alloc]initWithFrame:NSMakeRect(262,8,width-272,552)];sectionScroll.hasVerticalScroller=YES;sectionScroll.hasHorizontalScroller=YES;sectionScroll.autohidesScrollers=YES;sectionScroll.drawsBackground=NO;sectionScroll.autoresizingMask=NSViewWidthSizable;[v addSubview:sectionScroll];
+    sectionViews=[NSMutableDictionary dictionary];currentSection=-1;
+    tabViews[@(TabInstrument)]=v;v.frame=NSMakeRect(0,tabHost.bounds.size.height-v.frame.size.height,v.frame.size.width,v.frame.size.height);[tabHost addSubview:v];
+    [instrumentTable reloadData];[instrumentTable selectRowIndexes:[NSIndexSet indexSetWithIndex:selectedInstrument] byExtendingSelection:NO];
+    [self showSection:SectionSound];
+    return v;
+}
+// A section's view: a panel's contents, moved out of its old window (its Return key no longer
+// sends you back, as Return means other things here).
+-(NSView*)sectionView:(int)section {
+    NSView* v=sectionViews[@(section)];if(v)return v;
+    NSWindow* from=nil;
+    if(section==SectionSound){[self buildSynthWindow];from=synthWindow;}
+    else if(section==SectionEffects){[self buildEffectsWindow];from=effectsWindow;}
+    else if(section==SectionTable){[self buildTableWindow];from=tableWindow;}
+    if(from){v=from.contentView;from.contentView=[NSView new];[self dropReturnKeys:v];}
+    else{v=[[NSView alloc]initWithFrame:NSMakeRect(0,0,720,300)];NSTextField* note=[NSTextField wrappingLabelWithString:@"Motion: up to four of this instrument's controls, a value a step, in time with the pattern. Motions made on the handheld open, play and save here; editing them on the Mac comes next."];note.frame=NSMakeRect(20,200,680,80);note.textColor=ink();[v addSubview:note];}
+    sectionViews[@(section)]=v;return v;
+}
+-(void)dropReturnKeys:(NSView*)v {for(NSView* c in v.subviews){if([c isKindOfClass:NSButton.class]&&[[(NSButton*)c keyEquivalent]isEqual:@"\r"])[(NSButton*)c setKeyEquivalent:@""];[self dropReturnKeys:c];}}
+-(void)showSection:(int)section {
+    section=std::clamp(section,0,InstrumentSections-1);
+    if(!tabViews[@(TabInstrument)]){[self tabView:TabInstrument];}
+    sectionBar.selectedSegment=section;if(section==currentSection)return;currentSection=section;
+    NSView* doc=[self sectionView:section];sectionScroll.documentView=doc;[doc scrollPoint:NSMakePoint(0,NSMaxY(doc.bounds))];
+    if(section==SectionEffects)[self syncEffectsControls];else if(section==SectionTable)[self syncTableControls];else if(section==SectionSound)[self syncSynthControls];
+}
+-(void)sectionClicked:(id)sender {[self showSection:(int)sectionBar.selectedSegment];}
+// Into the Instrument area at a section, the window in front.
+-(void)showInstrumentSection:(int)section {[self showTab:TabInstrument];[self showSection:section];[self.window makeKeyAndOrderFront:nil];}
+-(void)chooseInstrumentSlot:(int)i {
+    i=std::clamp(i,0,Instruments-1);if(i==selectedInstrument)return;
+    selectedInstrument=i;[instrumentMenu selectItemAtIndex:i];[self syncControls];
+}
+-(void)tableViewSelectionDidChange:(NSNotification*)n {if(n.object==instrumentTable&&instrumentTable.selectedRow>=0)[self chooseInstrumentSlot:(int)instrumentTable.selectedRow];}
+-(void)syncInstrumentList {
+    if(!instrumentTable)return;[instrumentTable reloadData];
+    if(instrumentTable.selectedRow!=selectedInstrument){[instrumentTable selectRowIndexes:[NSIndexSet indexSetWithIndex:selectedInstrument] byExtendingSelection:NO];[instrumentTable scrollRowToVisible:selectedInstrument];}
+}
+-(NSString*)instrumentListTitle:(int)i {
+    NSString* kind=engine.samples[i].synth?@(synthEngineName(synthPatches[i].engine)):engine.samples[i].empty()?@"":@"Sample";
+    return [NSString stringWithFormat:@"%02d  %@%@",i+1,names[i],kind.length&&![names[i] containsString:kind]?[NSString stringWithFormat:@"  · %@",kind]:@""];
+}
+// The synth's own keys, when its section shows: Option-Command-1, 2, 3 focus Category, Model and
+// Presets (Command-1 to 6 are the areas now); Option-Command-4 to 9 show a page, with Shift use
+// that engine; Shift-Command-F stars the model, Shift-Command-P saves a preset, Command-P auditions.
+-(BOOL)synthKeyEquivalent:(NSEvent*)event inWindow:(NSWindow*)w {
+    const NSEventModifierFlags flags=event.modifierFlags;if(!(flags&NSEventModifierFlagCommand))return NO;
+    const BOOL shift=(flags&NSEventModifierFlagShift)!=0,option=(flags&NSEventModifierFlagOption)!=0;NSString* key=event.charactersIgnoringModifiers.lowercaseString;
+    if(option){
+        const unsigned short codes[]={18,19,20,21,23,22,26,28,25};int digit=0;for(int d=0;d<9;d++)if(event.keyCode==codes[d])digit=d+1;
+        if(digit>=1&&digit<=3){NSView* control=digit==1?synthCategory:digit==2?synthModel:synthPresetMenu;if(![control isKindOfClass:NSControl.class]||[(NSControl*)control isEnabled])[w makeFirstResponder:control];return YES;}
+        static const SEL pages[]={@selector(showBraidsPage:),@selector(showPlaitsPage:),@selector(showRingsPage:),@selector(showBssPage:),@selector(showAcidPage:),@selector(showFmKitPage:)};
+        static const SEL uses[]={@selector(useBraidsEngine:),@selector(usePlaitsEngine:),@selector(useRingsEngine:),@selector(useBssEngine:),@selector(useAcidEngine:),@selector(useFmKitEngine:)};
+        if(digit>=4){[NSApp sendAction:(shift?uses:pages)[digit-4] to:self from:self];return YES;}
+        return NO;
+    }
+    if([key isEqual:@"f"]&&shift){[self toggleSynthFavourite:nil];return YES;}
+    if([key isEqual:@"p"]&&shift){[self saveSynthPreset:nil];return YES;}
+    if([key isEqual:@"p"]&&!shift){[self synthAudition:nil];return YES;}
+    return NO;
 }
 -(void)showTab:(int)tab {
     tab=std::clamp(tab,0,TrackerTabs-1);
@@ -637,7 +715,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
     if(tab==TabMixer){[self showMixer:nil];return;}
     if(tab==TabSong){[self showSong:nil];return;}
     [self showTab:tab];
-    NSView* first=nil;if(tab!=TabPattern)for(NSView* v in [self tabView:tab].subviews)if([v isKindOfClass:NSButton.class]){first=v;break;}
+    NSView* first=nil;if(tab==TabInstrument){[self tabView:tab];first=instrumentTable;}else if(tab!=TabPattern)for(NSView* v in [self tabView:tab].subviews)if([v isKindOfClass:NSButton.class]){first=v;break;}
     [self.window makeFirstResponder:first?:self];
 }
 -(void)tabClicked:(id)sender {[self chooseTab:(int)tabBar.selectedSegment];}
@@ -646,6 +724,7 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
 -(NSArray<NSView*>*)tabControls {
     if(currentTab==TabMixer)return mixerWindow.effectControls;
     if(currentTab==TabSong)return songWindow.effectControls;
+    if(currentTab==TabInstrument){NSMutableArray* list=[NSMutableArray arrayWithObjects:instrumentTable,sectionBar,nil];NSArray* own=currentSection==SectionSound?synthWindow.effectControls:currentSection==SectionEffects?effectsWindow.effectControls:currentSection==SectionTable?tableWindow.effectControls:nil;if(own)[list addObjectsFromArray:own];return list;}
     NSMutableArray* list=[NSMutableArray array];for(NSView* v in [self tabView:currentTab].subviews)if([v isKindOfClass:NSControl.class]&&[(NSControl*)v isEnabled]&&![v isKindOfClass:NSTextField.class])[list addObject:v];return list;
 }
 -(void)drawRect:(NSRect)dirty {
@@ -698,6 +777,11 @@ static OSStatus render(void* ref,AudioUnitRenderActionFlags*,const AudioTimeStam
 @property(weak) TrackerView* tracker;
 @end
 @implementation TrackerWindow
+-(BOOL)performKeyEquivalent:(NSEvent*)event {
+    TrackerView* v=self.tracker;
+    if(v&&v->currentTab==TabInstrument&&v->currentSection==SectionSound&&[v synthKeyEquivalent:event inWindow:self])return YES;
+    return [super performKeyEquivalent:event];
+}
 -(void)sendEvent:(NSEvent*)event {
     TrackerView* v=self.tracker;
     if(event.type==NSEventTypeKeyDown&&v&&v->currentTab!=TabPattern&&!(event.modifierFlags&(NSEventModifierFlagCommand|NSEventModifierFlagOption|NSEventModifierFlagControl))){

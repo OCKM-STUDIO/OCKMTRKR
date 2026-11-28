@@ -34,7 +34,7 @@ static NSString* favouritesKey(int kind){return kind==PlaitsEngine?@"plaitsFavou
     synthPatches[slot]=patch;[self sendSynthPatch:slot];paths[slot]=@"";demoIDs[slot]=@(-1);names[slot]=[self synthSlotName:patch];selectedInstrument=slot;synthPage=kind;
     [self resumeAudio];[self markChanged];[self syncControls];return YES;
 }
--(void)createSynth:(id)sender {if([self createSynthAtSlot:selectedInstrument]){[synthWindow makeFirstResponder:synthCategory];[self message:@"Synth ready. Choose a category, then a model. Command-4, 5 and 6 are the Braids, Plaits and Rings pages. Command-P auditions."];}}
+-(void)createSynth:(id)sender {if([self createSynthAtSlot:selectedInstrument]){[self.window makeFirstResponder:synthCategory];[self message:@"Synth ready. Choose a category, then a model. Command-4, 5 and 6 are the Braids, Plaits and Rings pages. Command-P auditions."];}}
 -(void)showBraidsPage:(id)sender {synthPage=BraidsEngine;synthCategoryIndex=0;[self syncSynthControls];}
 -(void)showPlaitsPage:(id)sender {synthPage=PlaitsEngine;synthCategoryIndex=0;[self syncSynthControls];}
 -(void)showRingsPage:(id)sender {synthPage=RingsEngine;synthCategoryIndex=0;[self syncSynthControls];}
@@ -189,20 +189,20 @@ static NSString* favouritesKey(int kind){return kind==PlaitsEngine?@"plaitsFavou
     [self sendSynthPatch:selectedInstrument];names[selectedInstrument]=[self synthSlotName:synthPatches[selectedInstrument]];[self markChanged];[self syncControls];
 }
 -(void)synthAudition:(id)sender {if(engine.samples[selectedInstrument].synth)engine.push({Command::Audition,selectedTrack,60,100,selectedInstrument});}
--(void)synthDone:(id)sender {[synthWindow orderOut:nil];[self.window makeKeyAndOrderFront:nil];[self.window makeFirstResponder:self];}
+-(void)synthDone:(id)sender {[self showTab:TabPattern];[self.window makeFirstResponder:self];}
 -(void)buildSynthWindow {
     if(synthWindow)return;
     synthBrowserInstrument=-1;synthBrowserModel=-1;
     synthWindow=[[SynthWindow alloc]initWithContentRect:NSMakeRect(0,0,720,900) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
     synthWindow.title=@"Braids · OCKM TRKR";synthWindow.releasedWhenClosed=NO;synthWindow.trackerWindow=self.window;synthWindow.cancelTarget=self;synthWindow.cancelAction=@selector(synthDone:);synthWindow.synthTarget=self;synthWindow.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];NSView* content=synthWindow.contentView;
     auto label=[&](NSString* title,NSRect rect){NSTextField* l=[NSTextField labelWithString:title];l.frame=rect;l.maximumNumberOfLines=3;l.lineBreakMode=NSLineBreakByWordWrapping;l.cell.wraps=YES;l.cell.scrollable=NO;[content addSubview:l];return l;};
-    synthEnginePage=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(20,856,250,32) pullsDown:NO];[synthEnginePage addItemsWithTitles:@[@"Braids page  ⌘4",@"Plaits page  ⌘5",@"Rings page  ⌘6",@"BSS page  ⌘7",@"03 page  ⌘8",@"FM Kit page  ⌘9",@"Rhodes page",@"Organ page",@"Piano page",@"Stab page",@"Hard stab page",@"Mono page"]];synthEnginePage.target=self;synthEnginePage.action=@selector(synthEnginePageChanged:);[synthEnginePage setAccessibilityLabel:@"Synth engine page"];[content addSubview:synthEnginePage];
+    synthEnginePage=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(20,856,250,32) pullsDown:NO];[synthEnginePage addItemsWithTitles:@[@"Braids page  ⌥⌘4",@"Plaits page  ⌥⌘5",@"Rings page  ⌥⌘6",@"BSS page  ⌥⌘7",@"03 page  ⌥⌘8",@"FM Kit page  ⌥⌘9",@"Rhodes page",@"Organ page",@"Piano page",@"Stab page",@"Hard stab page",@"Mono page"]];synthEnginePage.target=self;synthEnginePage.action=@selector(synthEnginePageChanged:);[synthEnginePage setAccessibilityLabel:@"Synth engine page"];[content addSubview:synthEnginePage];
     synthCreate=[NSButton buttonWithTitle:@"Create synth in this slot" target:self action:@selector(createSynth:)];synthCreate.frame=NSMakeRect(280,856,420,32);synthCreate.bezelStyle=NSBezelStyleRounded;[content addSubview:synthCreate];
     synthInstrument=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(20,818,680,30) pullsDown:NO];synthInstrument.target=self;synthInstrument.action=@selector(synthInstrumentChanged:);[content addSubview:synthInstrument];
-    label(@"Presets · ⌘3",NSMakeRect(20,784,130,24));synthPresetMenu=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(160,780,350,30) pullsDown:NO];synthPresetMenu.target=self;synthPresetMenu.action=@selector(synthPresetChanged:);[synthPresetMenu setAccessibilityLabel:@"Synth presets, saved and built-in"];[content addSubview:synthPresetMenu];synthWindow.presetControl=synthPresetMenu;
+    label(@"Presets · ⌥⌘3",NSMakeRect(20,784,130,24));synthPresetMenu=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(160,780,350,30) pullsDown:NO];synthPresetMenu.target=self;synthPresetMenu.action=@selector(synthPresetChanged:);[synthPresetMenu setAccessibilityLabel:@"Synth presets, saved and built-in"];[content addSubview:synthPresetMenu];synthWindow.presetControl=synthPresetMenu;
     synthSavePreset=[NSButton buttonWithTitle:@"Save… ⇧⌘P" target:self action:@selector(saveSynthPreset:)];synthSavePreset.frame=NSMakeRect(520,780,180,30);synthSavePreset.bezelStyle=NSBezelStyleRounded;[content addSubview:synthSavePreset];
-    NSTextField* categoryLabel=label(@"Category · ⌘1",NSMakeRect(20,740,130,24));synthCategory=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(160,736,540,30) pullsDown:NO];synthCategory.target=self;synthCategory.action=@selector(synthCategoryChanged:);[synthCategory setAccessibilityLabel:@"Synth category"];[content addSubview:synthCategory];synthWindow.categoryControl=synthCategory;
-    NSTextField* modelLabel=label(@"Model · ⌘2",NSMakeRect(20,698,130,24));synthModel=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(160,694,390,30) pullsDown:NO];synthModel.target=self;synthModel.action=@selector(synthChanged:);[synthModel setAccessibilityLabel:@"Synth model"];[content addSubview:synthModel];synthWindow.modelControl=synthModel;
+    NSTextField* categoryLabel=label(@"Category · ⌥⌘1",NSMakeRect(20,740,130,24));synthCategory=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(160,736,540,30) pullsDown:NO];synthCategory.target=self;synthCategory.action=@selector(synthCategoryChanged:);[synthCategory setAccessibilityLabel:@"Synth category"];[content addSubview:synthCategory];synthWindow.categoryControl=synthCategory;
+    NSTextField* modelLabel=label(@"Model · ⌥⌘2",NSMakeRect(20,698,130,24));synthModel=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(160,694,390,30) pullsDown:NO];synthModel.target=self;synthModel.action=@selector(synthChanged:);[synthModel setAccessibilityLabel:@"Synth model"];[content addSubview:synthModel];synthWindow.modelControl=synthModel;
     synthFavourite=[NSButton buttonWithTitle:@"☆ Favourite" target:self action:@selector(toggleSynthFavourite:)];synthFavourite.frame=NSMakeRect(560,694,140,30);synthFavourite.bezelStyle=NSBezelStyleRounded;[content addSubview:synthFavourite];
     synthModelHelp=label(@"",NSMakeRect(20,634,680,48));
     NSMutableArray* sliders=[NSMutableArray array];NSMutableArray* labels=[NSMutableArray array];NSArray* titles=@[@"Timbre",@"Colour",@"Attack",@"Decay",@"Sustain",@"Release"];int yPositions[]={588,506,350,312,274,236};
@@ -224,7 +224,7 @@ static NSString* favouritesKey(int kind){return kind==PlaitsEngine?@"plaitsFavou
     synthTimbreHelp=label(@"",NSMakeRect(180,548,520,36));synthColourHelp=label(@"",NSMakeRect(180,466,520,36));
     browserViews=@[categoryLabel,synthCategory,modelLabel,synthModel,synthFavourite];
     synthDescription=label(@"",NSMakeRect(20,160,680,62));
-    label(@"⌘4–⌘9: Braids, Plaits, Rings, BSS, 03, FM Kit page · ⇧ with it: use that engine in this slot\n⌘1: category · ⌘2: model · ⌘3: presets · ⇧⌘P: save preset\nTab / Shift-Tab: controls · Arrows: ±1 · Shift-arrows: ±10 · ⌘P: audition\n⇧⌘F: star model · Return / Escape: back to pattern",NSMakeRect(20,68,680,88)).maximumNumberOfLines=4;
+    label(@"⌥⌘4–⌥⌘9: Braids, Plaits, Rings, BSS, 03, FM Kit page · ⇧ with it: use that engine in this slot\n⌥⌘1: category · ⌥⌘2: model · ⌥⌘3: presets · ⇧⌘P: save preset\nTab / Shift-Tab: controls · Arrows: ±1 · Shift-arrows: ±10 · ⌘P: audition\n⇧⌘F: star model · Escape: back to pattern",NSMakeRect(20,68,680,88)).maximumNumberOfLines=4;
     synthAuditionButton=[NSButton buttonWithTitle:@"Audition C4 · ⌘P" target:self action:@selector(synthAudition:)];synthAuditionButton.frame=NSMakeRect(20,20,200,32);synthAuditionButton.bezelStyle=NSBezelStyleRounded;[content addSubview:synthAuditionButton];
     NSButton* silence=[NSButton buttonWithTitle:@"Silence" target:self action:@selector(panic:)];silence.frame=NSMakeRect(235,20,140,32);silence.bezelStyle=NSBezelStyleRounded;[content addSubview:silence];
     NSButton* done=[NSButton buttonWithTitle:@"Back to pattern" target:self action:@selector(synthDone:)];done.frame=NSMakeRect(390,20,310,32);done.bezelStyle=NSBezelStyleRounded;done.keyEquivalent=@"\r";[content addSubview:done];
@@ -234,5 +234,5 @@ static NSString* favouritesKey(int kind){return kind==PlaitsEngine?@"plaitsFavou
 -(void)showSynth:(id)sender {
     if(!engine.samples[selectedInstrument].synth&&!engine.samples[selectedInstrument].empty()){NSInteger empty=[self freeInstrument];if(empty>=0)selectedInstrument=(int)empty;}
     if(engine.samples[selectedInstrument].synth)synthPage=synthPatches[selectedInstrument].engine;
-    [self buildSynthWindow];[self syncControls];[synthWindow makeKeyAndOrderFront:nil];[synthWindow makeFirstResponder:engine.samples[selectedInstrument].synth?synthCategory:synthCreate];
+    [self buildSynthWindow];[self syncControls];[self showInstrumentSection:SectionSound];[self.window makeFirstResponder:engine.samples[selectedInstrument].synth?synthCategory:synthCreate];
 }

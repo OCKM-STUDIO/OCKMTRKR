@@ -46,8 +46,8 @@ static int tableValueFrom(int fx,NSString* text){if(!fx)return 0;const int v=tex
     [self sendTable:selectedInstrument];[self markChanged];[self syncTableControls];
 }
 -(void)tableAudition:(id)sender {engine.push({engine.samples[selectedInstrument].synth?Command::Audition:Command::On,selectedTrack,60,100,selectedInstrument});}
--(void)tableDone:(id)sender {[tableWindow orderOut:nil];[self.window makeKeyAndOrderFront:nil];[self.window makeFirstResponder:self];}
--(void)showTable:(id)sender {
+-(void)tableDone:(id)sender {[self showTab:TabPattern];[self.window makeFirstResponder:self];}
+-(void)buildTableWindow {
     if(!tableWindow){
         tableWindow=[[EffectsWindow alloc]initWithContentRect:NSMakeRect(0,0,640,620) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
         tableWindow.trackerWindow=self.window;tableWindow.title=@"Table";tableWindow.releasedWhenClosed=NO;tableWindow.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
@@ -75,5 +75,5 @@ static int tableValueFrom(int fx,NSString* text){if(!fx)return 0;const int v=tex
         for(NSUInteger i=0;i<order.count;i++)order[i].nextKeyView=order[(i+1)%order.count];
         tableWindow.effectControls=order;tableWindow.initialFirstResponder=tableInstrument;[tableWindow center];
     }
-    [self syncTableControls];[tableWindow makeKeyAndOrderFront:nil];[tableWindow makeFirstResponder:tableInstrument];
 }
+-(void)showTable:(id)sender {[self showInstrumentSection:SectionTable];[self syncTableControls];[self.window makeFirstResponder:tableInstrument];}

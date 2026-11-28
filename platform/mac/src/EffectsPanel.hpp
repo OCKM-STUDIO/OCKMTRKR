@@ -50,8 +50,8 @@
 }
 -(void)matchLevelButton:(id)sender {[self matchLevel:selectedInstrument];[self markChanged];[self message:[NSString stringWithFormat:@"Instrument %02d level matched: %+d dB",selectedInstrument+1,instrumentEffects[selectedInstrument].level]];}
 -(void)effectsAudition:(id)sender {engine.push({engine.samples[selectedInstrument].synth?Command::Audition:Command::On,selectedTrack,60,100,selectedInstrument});}
--(void)effectsDone:(id)sender {[effectsWindow orderOut:nil];[self.window makeKeyAndOrderFront:nil];[self.window makeFirstResponder:self];}
--(void)showEffects:(id)sender {
+-(void)effectsDone:(id)sender {[self showTab:TabPattern];[self.window makeFirstResponder:self];}
+-(void)buildEffectsWindow {
     if(!effectsWindow){
         effectsWindow=[[EffectsWindow alloc]initWithContentRect:NSMakeRect(0,0,1120,550) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
         effectsWindow.trackerWindow=self.window;effectsWindow.title=@"Effects";effectsWindow.releasedWhenClosed=NO;effectsWindow.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
@@ -89,5 +89,5 @@
         for(NSUInteger i=0;i<order.count;i++)order[i].nextKeyView=order[(i+1)%order.count];
         effectsWindow.effectControls=order;effectsWindow.initialFirstResponder=effectsInstrument;[effectsWindow center];
     }
-    [self syncEffectsControls];[effectsWindow makeKeyAndOrderFront:nil];[effectsWindow makeFirstResponder:effectsInstrument];
 }
+-(void)showEffects:(id)sender {[self showInstrumentSection:SectionEffects];[self syncEffectsControls];[self.window makeFirstResponder:effectsInstrument];}
