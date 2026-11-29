@@ -59,7 +59,8 @@ struct Command {
         MotionLaneSet,      // a motion, b lane, c target (-1 unused), d glide
         MotionStepEdit,     // a motion, b lane, c step, d value (MotionBlank for none)
         PatternMotion,      // a pattern, b track, c motion (-1 none)
-        Finish              // stop the sequencer and let every note go, its release and the effects' tails ringing on (an export's end)
+        Finish,             // stop the sequencer and let every note go, its release and the effects' tails ringing on (an export's end)
+        MidiClock           // a the MIDI outputs to send clock, Start and Stop to (a bit each), 0 none
     } type;
     int a=0,b=0,c=0,d=0,e=-1,f=0,g=0;
     SynthPatch patch{};
@@ -83,6 +84,8 @@ class Engine {
         float motionVolume=1,motionGain=1;   // a motion's Volume lane: where it's going, and where it is
         int gateRows=-1;   // BSS or 03 from a pattern: steps left before it lets go (-1: hold)
         int shape=-1;      // an S step's shape (a preset), or -1 for the instrument's own
+        // MIDI out: no sound here; its note goes out to a synth. midiOn: its note on was sent (at midiPitch).
+        bool midi=false,midiOn=false; int midiPort=0,midiChannel=0,midiPitch=0;
     };
     std::array<Voice,Voices> voices{};
     std::unique_ptr<BraidsVoice[]> synthVoices{new BraidsVoice[Voices]};
@@ -141,6 +144,7 @@ class Engine {
             for(auto& v:voices)if(v.active&&v.age>before){v.gain*=gain;v.chordNote=true;}
             lastNote.store(note);return;
         }
+        if(samples[instrument].synth&&isMidiEngine(patches[instrument].engine)){midiNoteOn(track,note,velocity,instrument,sequence,effect,value,column);lastNote.store(note);return;}
         const Sample& sound=samples[instrument];
         // Slices on keys: the note picks the slice. A slice the sample doesn't have is silent.
         const int slice=!sound.synth&&sound.sliceKeys?note-SliceBaseNote:-1;
@@ -159,6 +163,7 @@ class Engine {
             it=std::find_if(voices.begin(),voices.end(),[](auto& v){return !v.active;});
             if(it==voices.end()) it=std::min_element(voices.begin(),voices.end(),[](auto&a,auto&b){return a.age<b.age;});
         }
+        dropVoice(*it);
         *it={track,note,instrument,0,std::pow(2.,semitones/12.)*speed,velocity/127.f*levelGains[instrument],0,float(1./(.035*Rate)),true,false,false,sequence,++age};
         it->column=column;it->synth=sound.synth;it->cost=cost;it->transpose=it->synth?shift:0;it->baseStep=it->step;
         const bool hit=sound.synth&&ringsOut(patches[instrument].engine);
@@ -202,11 +207,80 @@ class Engine {
         }
         lastNote.store(note);
     }
+    // ---- MIDI out ----
+    // Events for the platform to send, stamped with the frame they belong to (see framesDone). One
+    // producer (the audio thread), one consumer (the platform's MIDI thread). Full: the event is lost.
+public:
+    struct MidiEvent { uint64_t frame=0; uint8_t port=0,size=0; uint8_t data[3]{}; };
+    bool popMidi(MidiEvent& e){
+        const unsigned r=midiRead.load(std::memory_order_relaxed);
+        if(r==midiWrite.load(std::memory_order_acquire))return false;
+        e=(*midiRing)[r];midiRead.store((r+1)%unsigned(midiRing->size()),std::memory_order_release);return true;
+    }
+    // Frames rendered so far: an event's frame minus this is how far into the next buffer it lands
+    // (negative: in the one just rendered).
+    std::atomic<uint64_t> framesDone{0};
+private:
+    std::unique_ptr<std::array<MidiEvent,4096>> midiRing{new std::array<MidiEvent,4096>{}};
+    std::atomic<unsigned> midiRead{0},midiWrite{0};
+    uint64_t frameClock=0;   // the frame being rendered
+    int clockPorts=0; double clockUntil=0; bool clockPlaying=false;
+    void midiSend(int port,int a,int b=0,int c=0,int size=3){
+        const unsigned w=midiWrite.load(std::memory_order_relaxed),next=(w+1)%unsigned(midiRing->size());
+        if(next==midiRead.load(std::memory_order_acquire))return;
+        MidiEvent& e=(*midiRing)[w];e.frame=frameClock;e.port=uint8_t(port);e.size=uint8_t(size);e.data[0]=uint8_t(a);e.data[1]=uint8_t(b);e.data[2]=uint8_t(c);
+        midiWrite.store(next,std::memory_order_release);
+    }
+    bool midiMuted(int t) const {const auto& m=mixer[size_t(t)];return m.mute||(anySolo&&!m.solo);}
+    // A voice ends: a MIDI note it sent lets go.
+    void dropVoice(Voice& v){if(v.active&&v.midi&&v.midiOn){midiSend(v.midiPort,0x80|v.midiChannel,v.midiPitch,0);v.midiOn=false;}v.active=false;}
+    // Notes letting go are sent before any new note, so the same note again isn't cut by its own end.
+    void flushMidiReleases(){for(auto& v:voices)if(v.active&&v.midi&&v.releasing)dropVoice(v);}
+    // A MIDI note's state, every frame: sounding at its pitch (K and the table's moves) unless it's
+    // letting go or the table's volume is at 0 (a shape's gate). A new pitch is a new note, as an arp plays.
+    void midiUpdate(Voice& v){
+        const int pitch=std::clamp(v.note+v.transpose,0,127);
+        const bool want=!v.releasing&&(!v.table||v.tableVolume>0);
+        if(v.midiOn&&(!want||pitch!=v.midiPitch)){midiSend(v.midiPort,0x80|v.midiChannel,v.midiPitch,0);v.midiOn=false;}
+        if(want&&!v.midiOn){
+            const int velocity=std::clamp(int(std::lround(v.velocity01*127.f*(v.table?v.tableVolume:1.f))),1,127);
+            midiSend(v.midiPort,0x90|v.midiChannel,pitch,velocity);v.midiOn=true;v.midiPitch=pitch;
+        }
+    }
+    void midiNoteOn(int track,int note,int velocity,int instrument,bool sequence,int effect,int value,int column){
+        if(midiMuted(track))return;
+        flushMidiReleases();
+        auto it=std::find_if(voices.begin(),voices.end(),[](auto& v){return !v.active;});
+        if(it==voices.end())it=std::min_element(voices.begin(),voices.end(),[](auto&a,auto&b){return a.age<b.age;});
+        dropVoice(*it);
+        *it={track,note,instrument,0,1,1,1,float(1./(.035*Rate)),true,false,false,sequence,++age};
+        Voice& v=*it;const SynthPatch& p=patches[size_t(instrument)];
+        v.column=column;v.synth=true;v.midi=true;v.cost=0;v.velocity01=velocity/127.f;
+        v.midiPort=std::clamp(p.controls[0],0,MidiOuts-1);v.midiChannel=std::clamp(p.controls[1],1,16)-1;
+        v.transpose=effect==Pitch?std::clamp(value,0,2*PitchCentre)-PitchCentre:0;
+        if(effect==ShapeFx)v.shape=value>0?std::min(value-1,int(presets.size())-1):-1;
+        if(effect==ShapeFx?value>0:(tables[size_t(instrument)].on&&tables[size_t(instrument)].length>0)){v.table=true;v.tableRow=0;applyTableRow(v);v.tableGain=v.tableVolume;}
+        midiUpdate(v);
+    }
+    // Clock (24 a beat, straight, swing or not) to the chosen outputs, with Start as playback
+    // starts and Stop as it stops. Called at the top of every frame, before its notes.
+    void midiClockFrame(){
+        const bool now=playing.load(std::memory_order_relaxed);
+        if(now!=clockPlaying){
+            clockPlaying=now;
+            for(int o=0;o<MidiOuts;o++)if(clockPorts>>o&1)midiSend(o,now?0xFA:0xFC,0,0,1);
+            if(now)clockUntil=0;   // the first tick with the Start: beat one
+        }
+        if(!clockPorts)return;
+        if(clockUntil<=0){for(int o=0;o<MidiOuts;o++)if(clockPorts>>o&1)midiSend(o,0xF8,0,0,1);clockUntil+=Rate*60./bpm.load()/24.;}
+        clockUntil--;
+    }
     float voiceCost(int instrument) const {
         if(!budget.limited())return 0;
         const float extra=drives[instrument].on||eqs[instrument].on?budget.driveEq:0.f;
         if(!samples[instrument].synth)return budget.sample+extra;
         const auto& p=patches[instrument];
+        if(isMidiEngine(p.engine))return 0;
         if(p.engine==RingsEngine)return budget.rings[std::clamp(p.model,0,RingsModels-1)]+extra;
         if(p.engine==BssEngine)return budget.bss+extra;
         if(p.engine==AcidEngine)return budget.acid+extra;
@@ -223,9 +297,9 @@ class Engine {
         float used=fxCost;for(const auto& v:voices)if(v.active&&!v.stolen)used+=v.cost;
         while(used+cost>limit+1e-3f){   // a little slack: a lowered budget is a float
             Voice* victim=nullptr;
-            for(auto& v:voices)if(v.active&&!v.stolen&&v.releasing&&(!victim||v.age<victim->age))victim=&v;
-            if(!victim)for(auto& v:voices)if(v.active&&!v.stolen&&!v.chordNote&&(!victim||v.age<victim->age))victim=&v;
-            if(!victim)for(auto& v:voices)if(v.active&&!v.stolen&&(!victim||v.age<victim->age))victim=&v;
+            for(auto& v:voices)if(v.active&&!v.midi&&!v.stolen&&v.releasing&&(!victim||v.age<victim->age))victim=&v;
+            if(!victim)for(auto& v:voices)if(v.active&&!v.midi&&!v.stolen&&!v.chordNote&&(!victim||v.age<victim->age))victim=&v;
+            if(!victim)for(auto& v:voices)if(v.active&&!v.midi&&!v.stolen&&(!victim||v.age<victim->age))victim=&v;
             if(!victim)return;
             victim->stolen=true;used-=victim->cost;
         }
@@ -336,6 +410,7 @@ class Engine {
         case Command::Live: liveTracks=c.b&0xFFFF;live.set(c.a&LiveAll,bpm.load());break;
         case Command::ReverbEffects: reverbSettings={std::clamp(c.a,0,100),std::clamp(c.b,0,100),std::clamp(c.c,0,100)};reverb.configure(reverbSettings);break;
         case Command::DelayEffects: delaySettings={std::clamp(c.a,0,4),std::clamp(c.b,0,85),std::clamp(c.c,0,100)};delay.configure(delaySettings,bpm.load());break;
+        case Command::MidiClock: clockPorts=c.a&((1<<MidiOuts)-1);break;
         case Command::Sustain: sustain=c.a; if(!sustain) for(auto& v:voices) if(v.held&&!v.releasing){v.held=false;v.releasing=true;v.releaseRate=v.synth?releaseRates[v.instrument]:float(1./(.035*Rate));} break;
         }
     }
@@ -346,7 +421,7 @@ void updateEnvelopeRates(int i){const auto& p=patches[i];attackRates[i]=1.f/(env
 void jamLaunch(int track,int pattern,int quantise){
     if(!jamming){
         if(playing){clipPattern.fill(activePattern);clipCursor.fill(cursor);jamStep=cursor;}
-        else{clipPattern.fill(-1);clipCursor.fill(0);jamStep=0;playing=true;untilRow=0;swingOdd=false;for(auto& v:voices)if(v.sequence)v.active=false;}
+        else{clipPattern.fill(-1);clipCursor.fill(0);jamStep=0;playing=true;untilRow=0;swingOdd=false;for(auto& v:voices)if(v.sequence)dropVoice(v);}
         clipCued.fill(-2);jamming=true;songMode=false;cuedPattern=-1;
     }
     const int p=pattern<0?-1:std::clamp(pattern,0,MaxPatterns-1),q=std::clamp(quantise,0,4096);
@@ -487,7 +562,7 @@ void jamTick(){
     bool any=false;for(int t=0;t<Tracks;t++)if(clipPattern[size_t(t)]>=0||clipCued[size_t(t)]!=-2)any=true;
     if(!any){jamming=false;playing=false;}
 }
-void startPlayback(int start){stopMotions();for(auto& v:voices)if(v.sequence)v.active=false;playing=true;cursor=std::clamp(start,0,patternLengths[activePattern]-1);swingOdd=cursor%2;untilRow=0;advancePattern=false;playingPattern=activePattern;songPosition=songMode?orderPosition:-1;}
+void startPlayback(int start){stopMotions();for(auto& v:voices)if(v.sequence)dropVoice(v);playing=true;cursor=std::clamp(start,0,patternLengths[activePattern]-1);swingOdd=cursor%2;untilRow=0;advancePattern=false;playingPattern=activePattern;songPosition=songMode?orderPosition:-1;}
 public:
     // The master volume (0..1), so a preview outside the engine can match a note's level.
     float masterVolume() const {return volume;}
@@ -532,13 +607,14 @@ public:
         if(next==read.load(std::memory_order_acquire)){overflow=true; return false;}
         (*queue)[w]=c;write.store(next,std::memory_order_release);return true;
     }
-    void resetVoices() {for(auto& v:voices)v.active=false;delay.clear();reverb.clear();for(auto& t:*trackFx)for(auto& u:t)u.reset();live.clear();throwLevel=0;for(auto& meter:trackPeaks)meter.store(0);}
+    void resetVoices() {for(auto& v:voices)dropVoice(v);delay.clear();reverb.clear();for(auto& t:*trackFx)for(auto& u:t)u.reset();live.clear();throwLevel=0;for(auto& meter:trackPeaks)meter.store(0);}
     void render(float* out,unsigned frames) {
         if(overflow.exchange(false)){resetVoices();playing=false;read.store(write.load(std::memory_order_acquire));}
         auto r=read.load(std::memory_order_relaxed),w=write.load(std::memory_order_acquire);
         while(r!=w){command((*queue)[r]);r=(r+1)%queue->size();}read.store(r,std::memory_order_release);
         float p=0;std::array<float,Tracks> meterPeaks{};
-        for(unsigned i=0;i<frames;i++) {
+        for(unsigned i=0;i<frames;i++,frameClock++) {
+            midiClockFrame();
             if(playing)motionFrame();
             if(playing&&untilRow<=0) {
                 // A bass note's Gate runs out at a step: it lets go before that step's notes play,
@@ -562,6 +638,13 @@ public:
                 if(!v.synth&&v.sliced){if(v.sliceLength<=0||v.pos>=v.sliceLength){v.active=false;continue;}}
                 else if(!v.synth&&v.pos>=n){v.active=false;continue;}
                 if(v.auditionFrames>0&&--v.auditionFrames==0){v.releasing=true;v.releaseRate=v.synth?releaseRates[v.instrument]:float(1./(.035*Rate));}
+                if(v.midi){   // no sound: its note's state, its table stepping on
+                    if(midiMuted(v.track))v.releasing=true;
+                    if(v.table&&!v.releasing)advanceTable(v);
+                    midiUpdate(v);
+                    if(v.releasing)dropVoice(v);
+                    continue;
+                }
                 if(v.bass||(v.hit&&!v.releasing)){}   // its own envelope
                 else if(v.releasing){
                     if(v.hit&&!v.releaseStarted){v.releaseRate=std::max(v.releaseRate,float(1./(.035*Rate)));v.releaseStarted=true;}   // cut: 35 ms at most
@@ -651,6 +734,7 @@ public:
             out[2*i]=std::tanh(l*volume);out[2*i+1]=std::tanh(rch*volume);
             p=std::max({p,std::abs(out[2*i]),std::abs(out[2*i+1])});
         }
+        framesDone.store(frameClock,std::memory_order_release);
         peak=p;for(int t=0;t<Tracks;t++)trackPeaks[t].store(meterPeaks[t],std::memory_order_relaxed);
         int sounding=0;float used=fxCost;for(const auto& v:voices)if(v.active&&!v.stolen){sounding++;used+=v.cost;}
         voicesSounding.store(sounding,std::memory_order_relaxed);voiceLoad.store(budget.limited()?used/budgetLimit():0.f,std::memory_order_relaxed);

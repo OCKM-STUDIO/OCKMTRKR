@@ -357,17 +357,28 @@ inline constexpr int braidsPresetCount = int(sizeof braidsPresets / sizeof braid
 inline constexpr int ringsPresetCount = int(sizeof ringsPresets / sizeof ringsPresets[0]);
 inline constexpr int bssPresetCount = int(sizeof bssPresets / sizeof bssPresets[0]);
 inline constexpr int acidPresetCount = int(sizeof acidPresets / sizeof acidPresets[0]);
+// MIDI out: where its notes go, picked like a sound. The Out and Channel controls reach the rest.
+inline constexpr BuiltInPreset midiPresets[] = {
+    {"Out 1, channel 1", PresetLead, 60, preset_detail::bass(MidiEngine, {{"out", 0}, {"channel", 1}})},
+    {"Out 1, channel 2", PresetLead, 60, preset_detail::bass(MidiEngine, {{"out", 0}, {"channel", 2}})},
+    {"Out 1, channel 3", PresetLead, 60, preset_detail::bass(MidiEngine, {{"out", 0}, {"channel", 3}})},
+    {"Out 1, channel 10", PresetDrums, 36, preset_detail::bass(MidiEngine, {{"out", 0}, {"channel", 10}})},
+    {"Out 2, channel 1", PresetLead, 60, preset_detail::bass(MidiEngine, {{"out", 1}, {"channel", 1}})},
+    {"Out 2, channel 2", PresetLead, 60, preset_detail::bass(MidiEngine, {{"out", 1}, {"channel", 2}})},
+    {"Out 2, channel 3", PresetLead, 60, preset_detail::bass(MidiEngine, {{"out", 1}, {"channel", 3}})},
+    {"Out 2, channel 10", PresetDrums, 36, preset_detail::bass(MidiEngine, {{"out", 1}, {"channel", 10}})},
+};
 inline constexpr int fmPresetCount = int(sizeof fmPresets / sizeof fmPresets[0]);
 template <class T, int N> constexpr int countOf(const T (&)[N]) { return N; }
 inline const BuiltInPreset* builtInPresets(int engine) {
     return engine == PlaitsEngine ? plaitsPresets : engine == RingsEngine ? ringsPresets : engine == BssEngine ? bssPresets : engine == AcidEngine ? acidPresets : engine == FmKitEngine ? fmPresets
         : engine == RhodesEngine ? rhodesPresets : engine == OrganEngine ? organPresets : engine == PianoEngine ? pianoPresets
-        : engine == StabEngine ? stabPresets : engine == HardEngine ? hardPresets : engine == MonoEngine ? monoPresets : braidsPresets;
+        : engine == StabEngine ? stabPresets : engine == HardEngine ? hardPresets : engine == MonoEngine ? monoPresets : engine == MidiEngine ? midiPresets : braidsPresets;
 }
 inline int builtInPresetCount(int engine) {
     return engine == PlaitsEngine ? plaitsPresetCount : engine == RingsEngine ? ringsPresetCount : engine == BssEngine ? bssPresetCount : engine == AcidEngine ? acidPresetCount : engine == FmKitEngine ? fmPresetCount
         : engine == RhodesEngine ? countOf(rhodesPresets) : engine == OrganEngine ? countOf(organPresets) : engine == PianoEngine ? countOf(pianoPresets)
-        : engine == StabEngine ? countOf(stabPresets) : engine == HardEngine ? countOf(hardPresets) : engine == MonoEngine ? countOf(monoPresets) : braidsPresetCount;
+        : engine == StabEngine ? countOf(stabPresets) : engine == HardEngine ? countOf(hardPresets) : engine == MonoEngine ? countOf(monoPresets) : engine == MidiEngine ? countOf(midiPresets) : braidsPresetCount;
 }
 
 // Whether a patch is exactly a preset's sound (to show "edited" once it isn't).

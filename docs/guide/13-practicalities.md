@@ -136,5 +136,17 @@ These are in the **MENU** and apply to every project. They're kept in `settings.
 - **Colours**: 16 colour schemes, from AMBER (the original) to NEON. Two are light: PAPER and SAKURA. Change with **◀▶**; it changes straight away.
 - **Audio buffer**: 512 (the default, about 11 ms) or 256 (about 5 ms). 256 makes the buttons feel a little quicker when you play live, but a busy jam may click. It takes effect next time OCKM TRKR starts; a `*` shows a change is waiting.
 - **Master volume**.
+- **MIDI clock**: which MIDI outs get clock (24 a beat), with Start when you play and Stop when you stop: OFF, OUT 1, OUT 2, 1+2 and so on. The clock runs while stopped too, so a synth's arpeggiator keeps time.
+- **MIDI delay**: moves the MIDI later (+) or earlier (-), in milliseconds, to line a synth up with OCKM TRKR's own sound.
 
 The Mac follows the system's light or dark appearance.
+
+## Playing a synth over MIDI (handheld)
+
+Plug a USB MIDI synth into the handheld's USB-C port: an M-VAVE FM-1, say. A message names it as **MIDI out 1**. Plug in more through a USB hub and they become **out 2**, **3** and **4**, in the order the handheld finds them.
+
+To play it, make an instrument **MIDI...** in the "what goes here?" menu and pick where its notes go: an out and a channel. Put it on a track like any other instrument. Its notes go out with the same timing as everything else, with their velocity. Chords (Q), K and shapes work too, so an arp shape plays the synth one note at a time. Muting or soloing the track mutes it. It makes no sound in OCKM TRKR, so its audio doesn't appear in Export.
+
+**X** plays the note to check it's connected. The Synth editor says where it sends, and **unplugged** if nothing is on that out.
+
+The Mac opens and saves projects with MIDI out instruments, but doesn't send MIDI yet.

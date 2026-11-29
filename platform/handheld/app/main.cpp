@@ -29,6 +29,7 @@
 #include <vector>
 #include "Draw.hpp"
 #include "Input.hpp"
+#include "MidiOut.hpp"
 #include "edit/PatternEdit.hpp"
 #include "synth/BuiltInPresets.hpp"
 #include "engine/Stretch.hpp"
@@ -111,6 +112,7 @@ const char* modelName(int engine, int model) {
     if (engine == FmKitEngine) return "FM drums";
     if (isKeysEngine(engine)) return "Keys";
     if (engine == MonoEngine) return "Basses and leads";
+    if (engine == MidiEngine) return "To a synth";
     model = std::clamp(model, 0, modelCount(engine) - 1);
     return engine == PlaitsEngine ? plaitsModelNames[model] : engine == RingsEngine ? ringsModelNames[model] : synthModelNames[model];
 }
@@ -138,6 +140,7 @@ struct Audio {
     int playEnd = 0;
     float playLevel = 1;   // the instrument's LEVEL
     std::atomic<int> playFrame{-1};
+    MidiOut* midi = nullptr;   // told when each buffer is rendered, to time the MIDI it makes
 };
 
 void audioCallback(void* user, Uint8* stream, int bytes) {
@@ -145,6 +148,7 @@ void audioCallback(void* user, Uint8* stream, int bytes) {
     Uint64 start = SDL_GetPerformanceCounter();
     unsigned frames = unsigned(bytes / int(sizeof(float) * 2));
     float* out = reinterpret_cast<float*>(stream);
+    if (a->midi) a->midi->stampBuffer(a->engine->framesDone.load(std::memory_order_acquire));
     a->engine->render(out, frames);
     // Previews play at the level a note will: through the master volume, at the default velocity (100).
     const float gain = a->engine->masterVolume() * (100.f / 127.f);
@@ -249,7 +253,7 @@ public:
     // The "what goes here?" menu: A on the instrument list.
     // The synths come in families, so the menu stays short: A on a family lists its engines
     // (straight to the presets when it has only one), B goes back up.
-    enum Choice { CEdit, CSample, CSynth, CBass, CDrums, CKeys, CEmpty, CPlaits, CBraids, CRings, CBss, CAcid, CFmKit, CRhodes, COrgan, CPiano, CStab, CHard, CMono };
+    enum Choice { CEdit, CSample, CSynth, CBass, CDrums, CKeys, CEmpty, CPlaits, CBraids, CRings, CBss, CAcid, CFmKit, CRhodes, COrgan, CPiano, CStab, CHard, CMono, CMidi };
     bool chooserOpen = false;
     bool eqOpen = false; int eqRow = 0;   // the EQ box, from the Instrument screen's EQ row
     // Motion: the list of this instrument's motions (from its MOTION row), and the editor.
@@ -381,9 +385,30 @@ public:
 
     void say(const std::string& s) { message = s; messageUntil = SDL_GetTicks() + 2200; }
 
+    // ---- MIDI out ----
+    MidiOut* midi = nullptr;
+    int midiClock = 0;   // the outs sent clock, Start and Stop: a bit each (MENU > MIDI clock)
+    int midiDelay = 0;   // ms added to (or taken from) when MIDI goes out, to line a synth up with TRKR
+    // A MIDI out instrument's out and channel ("OUT 1 CH 3"), and the device there if asked.
+    std::string midiTarget(const SynthPatch& p, bool device = true) const {
+        const int out = std::clamp(p.controls[0], 0, MidiOuts - 1);
+        std::string t = "OUT " + std::to_string(out + 1) + " CH " + std::to_string(p.controls[1]);
+        if (!device) return t;
+        const std::string there = midi ? midi->name(out) : std::string();
+        return t + " \x06 " + (there.empty() ? std::string("unplugged") : there);
+    }
+    std::string midiClockName() const {
+        if (!midiClock) return "OFF";
+        if (midiClock == (1 << MidiOuts) - 1) return "ALL";
+        std::string t;
+        for (int o = 0; o < MidiOuts; o++) if (midiClock >> o & 1) t += (t.empty() ? "" : "+") + std::to_string(o + 1);
+        return t.size() == 1 ? "OUT " + t : t;   // OUT 1, or 1+2
+    }
+
     std::string instrumentName(int i) const {
         if (i < 0 || i >= Instruments) return "";
         const InstrumentSpec& s = project.instruments[size_t(i)];
+        if (s.isSynth() && isMidiEngine(s.synth.engine)) return "MIDI " + std::to_string(std::clamp(s.synth.controls[0], 0, MidiOuts - 1) + 1) + " \x06 ch " + std::to_string(s.synth.controls[1]);
         if (s.isSynth()) return std::string(engineTitle(s.synth.engine)) + " \x06 " + modelName(s.synth.engine, s.synth.model);
         if (!s.path.empty()) { std::string f = s.path.substr(s.path.find_last_of('/') + 1); return f.substr(0, f.find_last_of('.')); }
         static const char* demos[] = {"Glass (demo)", "Kick (demo)", "Hat (demo)", "Bass (demo)"};
@@ -570,6 +595,8 @@ public:
     InstrumentSpec& spec() { return project.instruments[size_t(inst)]; }
     std::vector<InstField> instFields() const {
         static const std::vector<InstField> effects = {IFilter, ICutoff, IDrive, IDriveType, IEq, ISend, IReverb};
+        const InstrumentSpec& here = project.instruments[size_t(inst)];
+        if (here.isSynth() && isMidiEngine(here.synth.engine)) return {IType, ISound, ITable};   // no sound here: where it goes, and its shape
         std::vector<InstField> f = project.instruments[size_t(inst)].isSynth() ? std::vector<InstField>{IType, ISound, ILevel, ITable, IMotion}
                                                                                 : std::vector<InstField>{IType, ISound, ILevel, ITable, IMotion, IKeys, IRoot, ITune, IFine, IOneShot};
         f.insert(f.end(), effects.begin(), effects.end());
@@ -625,7 +652,7 @@ public:
         int step = dx ? dx : -dy;   // +1 / -1 for cycling fields
         switch (f) {
         case IType: {
-            static const char* types[] = {"sample", "braids", "plaits", "rings", "bss", "acid", "fmkit", "rhodes", "organ", "piano", "stab", "hard", "mono"};
+            static const char* types[] = {"sample", "braids", "plaits", "rings", "bss", "acid", "fmkit", "rhodes", "organ", "piano", "stab", "hard", "mono", "midi"};
             constexpr int n = int(sizeof types / sizeof types[0]);
             int t = 0;
             for (int k = 0; k < n; k++) if (s.type == types[k]) t = k;
@@ -766,8 +793,8 @@ public:
     }
     std::vector<Choice> choices() const {
         if (chooserFamily >= 0) return familyOf(Choice(chooserFamily));
-        if (!slotUsed()) return {CSample, CSynth, CBass, CDrums, CKeys};
-        return {CEdit, CSample, CSynth, CBass, CDrums, CKeys, CEmpty};
+        if (!slotUsed()) return {CSample, CSynth, CBass, CDrums, CKeys, CMidi};
+        return {CEdit, CSample, CSynth, CBass, CDrums, CKeys, CMidi, CEmpty};
     }
     void openChooser() { chooserOpen = true; chooserItem = 0; chooserFamily = -1; }
     // B in the menu: up from a family's engines, else closed.
@@ -806,6 +833,7 @@ public:
             case CBss: choosePreset(BssEngine); break;
             case CAcid: choosePreset(AcidEngine); break;
             case CFmKit: case CRhodes: case COrgan: case CPiano: case CStab: case CHard: case CMono: choosePreset(engineOfChoice(picked)); break;
+            case CMidi: choosePreset(MidiEngine); break;   // its presets are where its notes go
             case CSynth: case CBass: case CDrums: case CKeys: break;
             case CEmpty: emptySlot(); say("Instrument " + two(inst + 1) + " is empty"); break;
             }
@@ -902,6 +930,7 @@ public:
     }
     std::string synthHelp(SynthField f) const {
         const SynthPatch& p = project.instruments[size_t(inst)].synth;
+        if (isMidiEngine(p.engine) && f != SPreset) return f >= SControl ? engineHelp(p.engine, int(f) - SControl) : f == SModel ? "No sound of its own: its notes play a synth plugged in over USB." : "";
         if (isKeysEngine(p.engine)) {
             if (f >= SControl) return engineHelp(p.engine, int(f) - SControl);
             if (f == SPreset) return "OCKM GENERATOR's sounds. A+\x03\x01 steps through them, A opens the list.";
@@ -935,7 +964,8 @@ public:
             }
         }
         switch (f) {
-        case SPreset: return "Built-in sounds. A+\x03\x01 steps through them, A+\x04\x05 jumps a group, A opens the list. Each sets the model, controls and envelope.";
+        case SPreset: if (isMidiEngine(p.engine)) return "Where its notes go: an out (the USB MIDI devices plugged in, in order) and a channel. A+\x03\x01 steps through them, A opens the list.";
+            return "Built-in sounds. A+\x03\x01 steps through them, A+\x04\x05 jumps a group, A opens the list. Each sets the model, controls and envelope.";
         case SModel: return plaits ? plaitsModelInfo[p.model].character : synthModelInfo[p.model].character;
         case SHarmonics: return plaits ? plaitsModelInfo[p.model].harmonics : "";
         case STimbre: return plaits ? plaitsModelInfo[p.model].timbre : synthModelInfo[p.model].timbre;
@@ -2968,8 +2998,9 @@ public:
     }
 
     // Master volume sits here until the Project screen has it: ◀▶ changes it by 5%.
-    static constexpr const char* menuItems[] = {"Save", "Open", "Rename", "Export with samples", "New project", "Copy track or pattern", "Master volume", "Colours", "Audio buffer", "Help: all buttons", "Quit to Knulli"};
-    enum MenuEntry { MSave, MOpen, MRename, MExport, MNew, MCopy, MVolume, MColours, MBuffer, MHelp, MQuit, MenuItems };
+    static constexpr const char* menuItems[] = {"Save", "Open", "Rename", "Export with samples", "New project", "Copy track or pattern", "Master volume", "Colours", "Audio buffer", "MIDI clock", "MIDI delay", "Help: all buttons", "Quit to Knulli"};
+    enum MenuEntry { MSave, MOpen, MRename, MExport, MNew, MCopy, MVolume, MColours, MBuffer, MMidiClock, MMidiDelay, MHelp, MQuit, MenuItems };
+    bool menuChanges(int item) const { return item == MVolume || item == MColours || item == MBuffer || item == MMidiClock || item == MMidiDelay; }   // ◀▶ changes these; A leaves the menu open
     // App settings, for every project: settings.txt beside the app (the projects folder's
     // parent), so an update that copies the app over leaves it alone. One "key=value" a line.
     int scheme = 0;
@@ -2979,8 +3010,11 @@ public:
         std::ifstream in(settingsPath());
         for (std::string line; std::getline(in, line);) {
             const auto eq = line.find('=');
-            if (eq == std::string::npos || line.substr(0, eq) != "colours") continue;
-            const std::string v = line.substr(eq + 1);
+            if (eq == std::string::npos) continue;
+            const std::string key = line.substr(0, eq), v = line.substr(eq + 1);
+            if (key == "midiclock") midiClock = std::clamp(std::atoi(v.c_str()), 0, (1 << MidiOuts) - 1);
+            if (key == "mididelay") midiDelay = std::clamp(std::atoi(v.c_str()), -50, 100);
+            if (key != "colours") continue;
             for (int i = 0; i < SchemeCount; i++) if (v == Schemes[i].name) scheme = i;
         }
         bufferSetting = readBufferSetting(settingsPath());
@@ -2989,7 +3023,7 @@ public:
     void saveSettings() {
         if (settingsPath().empty()) return;
         std::ofstream out(settingsPath(), std::ios::trunc);
-        out << "colours=" << Schemes[scheme].name << "\n" << "buffer=" << bufferSetting << "\n";
+        out << "colours=" << Schemes[scheme].name << "\n" << "buffer=" << bufferSetting << "\n" << "midiclock=" << midiClock << "\n" << "mididelay=" << midiDelay << "\n";
     }
     void menuButton(Btn b) {
         if (b == Up) menuItem = (menuItem + MenuItems - 1) % MenuItems;
@@ -3005,11 +3039,26 @@ public:
             say(bufferSetting == latencyFrames ? "Audio buffer " + std::to_string(bufferSetting) + " frames, as now"
                                                : "Audio buffer " + std::to_string(bufferSetting) + " frames from the next start");
         }
+        else if ((b == Left || b == Right) && menuItem == MMidiClock) {
+            // OFF, OUT 1, OUT 2, OUT 1+2, then the rest of the outs
+            static const int order[] = {0, 1, 2, 3, 4, 8, 15};
+            constexpr int n = int(sizeof order / sizeof order[0]);
+            int at = 0;
+            for (int k = 0; k < n; k++) if (order[k] == midiClock) at = k;
+            midiClock = order[(at + (b == Right ? 1 : -1) + n) % n];
+            engine->push({Command::MidiClock, midiClock});
+            saveSettings();
+        }
+        else if ((b == Left || b == Right) && menuItem == MMidiDelay) {
+            midiDelay = std::clamp(midiDelay + (b == Right ? 1 : -1), -50, 100);
+            if (midi) midi->setLatency(latencyFrames, midiDelay);
+            saveSettings();
+        }
         else if ((b == Left || b == Right) && menuItem == MVolume) {
             project.volume = std::clamp(project.volume + (b == Right ? 5 : -5), 0, 100);
             engine->push({Command::Volume, project.volume});
         } else if (b == A) {
-            if (menuItem == MVolume || menuItem == MColours || menuItem == MBuffer) return;   // these change with ◀▶; A leaves the menu open
+            if (menuChanges(menuItem)) return;
             menuOpen = false;
             if (menuItem == MCopy) openCopy(currentCopyPattern());
             else if (menuItem == MSave) saveProject();
@@ -3445,7 +3494,7 @@ public:
     }
 
     // S sample, # sliced sample (notes choose slices), B Braids, P Plaits, R Rings.
-    static std::string badge(const InstrumentSpec& s) { return s.type == "plaits" ? "P" : s.type == "braids" ? "B" : s.type == "rings" ? "R" : s.type == "bss" ? "b" : s.type == "acid" ? "3" : s.type == "fmkit" ? "F" : s.type == "rhodes" || s.type == "organ" || s.type == "piano" || s.type == "stab" || s.type == "hard" ? "K" : s.type == "mono" ? "M" : (s.path.empty() && s.demo < 0) ? " " : s.sliceKeys ? "#" : "S"; }
+    static std::string badge(const InstrumentSpec& s) { return s.type == "plaits" ? "P" : s.type == "braids" ? "B" : s.type == "rings" ? "R" : s.type == "bss" ? "b" : s.type == "acid" ? "3" : s.type == "fmkit" ? "F" : s.type == "rhodes" || s.type == "organ" || s.type == "piano" || s.type == "stab" || s.type == "hard" ? "K" : s.type == "mono" ? "M" : s.type == "midi" ? "~" : (s.path.empty() && s.demo < 0) ? " " : s.sliceKeys ? "#" : "S"; }
 
     void drawInstrument(Draw& d) {
         if (browsing) { drawBrowser(d); return; }
@@ -3480,7 +3529,13 @@ public:
             switch (fields[i]) {
             case IType: label = "TYPE"; value = s.isSynth() ? upper(engineTitle(s.synth.engine)) : "SAMPLE"; help = "Sample or a synth \x06 A+\x03\x01 changes"; break;
             case ISound:
-                if (s.isSynth()) { label = "MODEL"; value = std::to_string(s.synth.model + 1) + " " + plain(modelName(s.synth.engine, s.synth.model)); help = "A+\x03\x01 one model, A+\x04\x05 ten"; }
+                if (s.isSynth() && isMidiEngine(s.synth.engine)) {
+                    const int out = std::clamp(s.synth.controls[0], 0, MidiOuts - 1);
+                    const std::string there = midi ? midi->name(out) : std::string();
+                    label = "SENDS TO"; value = midiTarget(s.synth, false) + (there.empty() ? "" : " \x06 " + there);
+                    help = there.empty() ? "Nothing on out " + std::to_string(out + 1) + ": plug in a USB MIDI device" : "A sets the out and channel";
+                }
+                else if (s.isSynth()) { label = "MODEL"; value = std::to_string(s.synth.model + 1) + " " + plain(modelName(s.synth.engine, s.synth.model)); help = "A+\x03\x01 one model, A+\x04\x05 ten"; }
                 else { label = "SAMPLE"; value = s.path.empty() ? (s.demo >= 0 ? instrumentName(inst) : "none") : s.path.substr(s.path.find_last_of('/') + 1); help = s.path.empty() && s.demo < 0 ? "A browses " + samplesRoot : "A edits it: chops, trim, tempo \x06 another sample: A on the list"; }
                 break;
             case ILevel: label = "LEVEL"; value = (s.fx.level > 0 ? "+" : "") + std::to_string(s.fx.level) + " dB" + (levelMatched[size_t(inst)] ? " \x06 MATCHED" : ""); help = "Its loudness \x06 A matches it to the others \x06 A+\x04\x05 6 dB"; break;
@@ -3642,7 +3697,7 @@ public:
                     const BuiltInPreset& b = builtInPresets(p.engine)[at];
                     int ex = d.textAt(barX, y, b.name, cur ? pal::text : pal::soft);
                     if (!samePatch(p, b.patch)) d.textAt(ex + CellW, y, "edited", pal::amber);
-                    else d.textAt(ex + CellW, y, presetGroupNames[b.group], pal::faint);
+                    else if (!isMidiEngine(p.engine)) d.textAt(ex + CellW, y, presetGroupNames[b.group], pal::faint);
                 }
             } else if (f == SModel) {
                 std::string m = std::to_string(p.model + 1) + " " + plain(modelName(p.engine, p.model));
@@ -3674,6 +3729,11 @@ public:
                 if (f == SAttack || f == SDecay || f == SRelease) value += std::string(5 - value.size(), ' ') + envelopeTime(v);
                 d.textAt(valX, y, value, cur ? pal::text : pal::soft);
             }
+            y += CellH + 6;
+        }
+        if (isMidiEngine(p.engine)) {   // where it goes, as plugged in now
+            y += 6;
+            d.textAt(labelX, y, fit("Sends to " + midiTarget(p), 48), midi && !midi->name(p.controls[0]).empty() ? pal::soft : pal::amber);
             y += CellH + 6;
         }
         // What the current control does on this model.
@@ -3836,11 +3896,19 @@ public:
             if (cur) d.fill(0, y, ScreenW, CellH, pal::amber);
             if (n < 0) {
                 d.textAt(6 + 7 * CellW, y, "Init", cur ? pal::bg : pal::text);
-                d.textAt(6 + 25 * CellW, y, "a blank sound to start from", cur ? pal::bg : pal::faint);
+                d.textAt(6 + 25 * CellW, y, isMidiEngine(p.engine) ? "out 1, channel 1" : "a blank sound to start from", cur ? pal::bg : pal::faint);
                 continue;
             }
             const BuiltInPreset& b = list[n];
             bool firstOfGroup = n == 0 || list[n - 1].group != b.group;
+            if (isMidiEngine(p.engine)) {   // where each goes: the device on that out now
+                firstOfGroup = n == 0 || list[n - 1].patch.controls[0] != b.patch.controls[0];
+                const std::string there = midi ? midi->name(b.patch.controls[0]) : std::string();
+                d.textAt(6 + 7 * CellW, y, b.name, cur ? pal::bg : pal::text);
+                d.textAt(6 + 25 * CellW, y, there.empty() ? "nothing plugged in" : there, cur ? pal::bg : there.empty() ? pal::faint : pal::soft);
+                if (firstOfGroup && !cur) d.fill(6, y, ScreenW - 12, 1, pal::line);
+                continue;
+            }
             if (firstOfGroup || cur) d.textAt(6, y, presetGroupNames[b.group], cur ? pal::bg : pal::dim);
             d.textAt(6 + 7 * CellW, y, b.name, cur ? pal::bg : pal::text);
             const char* model = modelName(p.engine, b.patch.model);
@@ -3907,6 +3975,7 @@ public:
             case CPiano: label = "Piano..."; what = "house piano"; break;
             case CStab: label = "Stab..."; what = "chord stab, pad"; break;
             case CHard: label = "Hard..."; what = "hard stab, driven"; break;
+            case CMidi: label = "MIDI..."; what = "play a synth over USB"; break;
             case CEmpty: label = "Empty"; what = "clear this slot"; break;
             }
             d.textAt(x + 20, ry, label, cur ? pal::bg : pal::text);
@@ -4020,19 +4089,23 @@ public:
     }
 
     void drawMenu(Draw& d) {
-        drawOverlayBox(d, 150, 40, 340, 410);
-        d.textAt(170, 52, fit(name, 24), pal::dim);
+        drawOverlayBox(d, 150, 30, 340, 436);
+        d.textAt(170, 40, fit(name, 24), pal::dim);
         for (int i = 0; i < MenuItems; i++) {
-            int y = 84 + i * 30;
-            if (i == menuItem) d.fill(160, y - 4, 320, 26, pal::amber);
+            int y = 68 + i * 27;
+            if (i == menuItem) d.fill(160, y - 4, 320, 25, pal::amber);
             std::string label = menuItems[i];
             if (i == MVolume) label = "Master volume  \x03 " + std::to_string(project.volume) + "% \x01";
             if (i == MColours) label = "Colours        \x03 " + std::string(Schemes[scheme].name) + " \x01";
             if (i == MBuffer) label = "Audio buffer   \x03 " + std::to_string(bufferSetting) + " \x01" + (bufferSetting != latencyFrames ? " *" : "");
+            if (i == MMidiClock) label = "MIDI clock     \x03 " + midiClockName() + " \x01";
+            if (i == MMidiDelay) label = "MIDI delay     \x03 " + std::string(midiDelay > 0 ? "+" : "") + std::to_string(midiDelay) + " ms \x01";
             d.textAt(176, y, label, i == menuItem ? pal::bg : pal::text);
         }
-        d.textAt(170, 422, menuItem == MBuffer ? std::string(bufferSetting != latencyFrames ? "* from the next start" : bufferSetting == 256 ? "5 ms delay, may click" : "11 ms delay, steadier")
-                           : menuItem == MVolume || menuItem == MColours ? "\x03\x01 change \x06 B close" : "A choose \x06 B close", pal::faint);
+        d.textAt(170, 432, menuItem == MBuffer ? std::string(bufferSetting != latencyFrames ? "* from the next start" : bufferSetting == 256 ? "5 ms delay, may click" : "11 ms delay, steadier")
+                           : menuItem == MMidiClock ? std::string(midiClock && midi && midi->count() == 0 ? "No MIDI device plugged in" : "24 a beat, with Start and Stop")
+                           : menuItem == MMidiDelay ? std::string("+ later, - earlier, to line up the synth")
+                           : menuChanges(menuItem) ? "\x03\x01 change \x06 B close" : "A choose \x06 B close", pal::faint);
     }
 
     void draw(Draw& d) {
@@ -4296,6 +4369,13 @@ int main(int argc, char** argv) {
     app.audio = &audio;
     app.device = device;
     app.latencyFrames = have.samples;
+    // MIDI out: USB MIDI devices plugged in, timed to the audio buffer.
+    MidiOut midiOut(*app.engine);
+    midiOut.setLatency(have.samples, app.midiDelay);
+    audio.midi = &midiOut;
+    app.midi = &midiOut;
+    app.engine->push({Command::MidiClock, app.midiClock});
+    Uint32 lastMidiScan = SDL_GetTicks();
     printf("Audio: %d Hz, %d-frame buffer, output %s\n", have.freq, have.samples, getenv("AUDIODEV") ? getenv("AUDIODEV") : "default");
 
 
@@ -4335,6 +4415,11 @@ int main(int argc, char** argv) {
             } else if (frames > int(steps.size()) + 8 && SDL_TICKS_PASSED(SDL_GetTicks(), pressesDone + Uint32(waitMs))) capture = true;
         }
         frames++;
+        if (SDL_TICKS_PASSED(SDL_GetTicks(), lastMidiScan + 1500)) {   // a MIDI device plugged in or taken out
+            lastMidiScan = SDL_GetTicks();
+            const int before = midiOut.count();
+            if (midiOut.scan()) app.say(midiOut.count() > before ? "MIDI out " + std::to_string(midiOut.count()) + ": " + midiOut.name(midiOut.count() - 1) : "A MIDI device was taken out");
+        }
         app.handle(input);
         // Always a way out: hold Start + Select for two seconds.
         if (input.heldFor(Start) > 2000 && input.heldFor(Select) > 2000) { printf("Start + Select held: quitting.\n"); app.quit = true; }
@@ -4357,6 +4442,7 @@ int main(int argc, char** argv) {
     }
     printf("Quitting.\n");
     app.autosave(true);   // the last changes, kept for next time
+    if (midiOut.count()) { app.engine->push({Command::Stop}); SDL_Delay(60); }   // a synth's held notes let go, and a Stop
     SDL_CloseAudioDevice(device);
     for (auto* c : pads) SDL_GameControllerClose(c);
     SDL_DestroyRenderer(renderer);

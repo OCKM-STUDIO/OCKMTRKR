@@ -8,6 +8,8 @@ namespace tracker {
 
 constexpr int BssEngine = 3, AcidEngine = 4, FmKitEngine = 5;
 constexpr int RhodesEngine = 6, OrganEngine = 7, PianoEngine = 8, StabEngine = 9, HardEngine = 10, MonoEngine = 11;
+// MIDI out: no sound of its own. Its notes go to a synth plugged in over USB (project version 25).
+constexpr int MidiEngine = 12;
 constexpr int EngineControlCount = 16;   // the most any has
 // Mono, one voice a track, sliding from note to note: BSS, 03 and OCKM Mono.
 constexpr bool isBassEngine(int engine) { return engine == BssEngine || engine == AcidEngine || engine == MonoEngine; }
@@ -18,7 +20,8 @@ constexpr bool isKeysEngine(int engine) { return engine >= RhodesEngine && engin
 // Each note its own voice, ringing out by itself: the drums and the keys.
 constexpr bool ringsOut(int engine) { return isDrumEngine(engine) || isKeysEngine(engine); }
 // The engines whose sound is their own controls, below (not the Braids, Plaits and Rings knobs).
-constexpr bool usesControls(int engine) { return isBassEngine(engine) || ringsOut(engine); }
+constexpr bool isMidiEngine(int engine) { return engine == MidiEngine; }
+constexpr bool usesControls(int engine) { return isBassEngine(engine) || ringsOut(engine) || isMidiEngine(engine); }
 
 // A control: its id (kept in projects, never renamed), its name, its range and default, and
 // a switch's position names ("saw|square"), else "".
@@ -119,6 +122,11 @@ inline constexpr const char* monoDescriptions[MonoModels] = {
     "Sync lead: a hard-synced saw sweeping with the envelope.", "Analogue lead: three oscillators driven into a ladder, big and warm.",
     "Supersaw: seven detuned saws, from one saw to a hoover.", "Raw lead: a saw or square through a resonant filter, brighter."};
 
+// MIDI out: which output (the USB MIDI devices found, in order) and channel its notes go to.
+constexpr int MidiOuts = 4;
+inline constexpr EngineControl midiControls[] = {{"out", "Out", 0, MidiOuts - 1, 0, "1|2|3|4"}, {"channel", "Channel", 1, 16, 1, ""}};
+inline constexpr EnginePage midiPages[] = {{"MIDI", {0, 1, 0, 0}, 2}};
+
 inline constexpr int bssControlCount = int(sizeof bssControls / sizeof bssControls[0]);
 inline constexpr int acidControlCount = int(sizeof acidControls / sizeof acidControls[0]);
 inline constexpr int fmControlCount = int(sizeof fmControls / sizeof fmControls[0]);
@@ -133,17 +141,17 @@ constexpr int KeysControlCount = 5;
 constexpr const EngineControl* engineControls(int engine) {
     return engine == AcidEngine ? acidControls : engine == FmKitEngine ? fmControls : engine == RhodesEngine ? rhodesControls
         : engine == OrganEngine ? organControls : engine == PianoEngine ? pianoControls : engine == StabEngine ? stabControls
-        : engine == HardEngine ? hardControls : engine == MonoEngine ? monoControls : bssControls;
+        : engine == HardEngine ? hardControls : engine == MonoEngine ? monoControls : engine == MidiEngine ? midiControls : bssControls;
 }
 constexpr int engineControlCount(int engine) {
     return engine == AcidEngine ? acidControlCount : engine == BssEngine ? bssControlCount : engine == FmKitEngine ? fmControlCount
-        : isKeysEngine(engine) ? KeysControlCount : engine == MonoEngine ? 6 : 0;
+        : isKeysEngine(engine) ? KeysControlCount : engine == MonoEngine ? 6 : engine == MidiEngine ? 2 : 0;
 }
-constexpr const EnginePage* enginePages(int engine) { return engine == AcidEngine ? acidPages : engine == FmKitEngine ? fmPages : isKeysEngine(engine) ? keysPages : engine == MonoEngine ? monoPages : bssPages; }
+constexpr const EnginePage* enginePages(int engine) { return engine == AcidEngine ? acidPages : engine == FmKitEngine ? fmPages : isKeysEngine(engine) ? keysPages : engine == MonoEngine ? monoPages : engine == MidiEngine ? midiPages : bssPages; }
 template <class T, int N> constexpr int pageCountOf(const T (&)[N]) { return N; }
 constexpr int enginePageCount(int engine) {
     return engine == AcidEngine ? pageCountOf(acidPages) : engine == FmKitEngine ? pageCountOf(fmPages) : isKeysEngine(engine) ? pageCountOf(keysPages)
-        : engine == MonoEngine ? pageCountOf(monoPages) : pageCountOf(bssPages);
+        : engine == MonoEngine ? pageCountOf(monoPages) : engine == MidiEngine ? pageCountOf(midiPages) : pageCountOf(bssPages);
 }
 // T and B on a step (or in a table) move these: the basses' cutoff and envelope depth; a
 // drum's Tone and Morph; the keys' first two knobs; OCKM Mono's first two.
@@ -203,6 +211,7 @@ inline const char* engineHelp(int engine, int k) {
         return k >= 1 && k <= 3 ? (k == 1 ? "The engine's first knob. T on a step moves it." : k == 2 ? "The engine's second knob. B on a step moves it." : "The engine's third knob.")
              : k >= 0 && k < 6 ? mono[k] : "";
     }
+    if (engine == MidiEngine) return k == 0 ? "Out - which USB MIDI device: the first found is 1, the next 2." : k == 1 ? "Channel - the MIDI channel its notes go out on." : "";
     if (isKeysEngine(engine)) return k == 4 ? "Level - its loudness, in dB." : k >= 0 && k < 4 ? keys[engine - RhodesEngine][k] : "";
     return k >= 0 && k < bssControlCount ? bss[k] : "";
 }
@@ -222,6 +231,6 @@ constexpr bool pagesHoldEveryControl(int engine) {
     return total == engineControlCount(engine);
 }
 static_assert(pagesHoldEveryControl(BssEngine) && pagesHoldEveryControl(AcidEngine) && pagesHoldEveryControl(FmKitEngine)
-    && pagesHoldEveryControl(RhodesEngine) && pagesHoldEveryControl(MonoEngine), "a control missing from its engine's pages");
+    && pagesHoldEveryControl(RhodesEngine) && pagesHoldEveryControl(MonoEngine) && pagesHoldEveryControl(MidiEngine), "a control missing from its engine's pages");
 
 } // namespace tracker

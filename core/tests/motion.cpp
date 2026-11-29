@@ -184,7 +184,7 @@ int main() {
         const std::string text = writeProject(p);
         Project back; std::string why;
         if (!parseProject(text, back, why)) { printf("%s\n", why.c_str()); assert(false); }
-        assert(back.version == 24 && back.motions == p.motions && back.motionNames == p.motionNames && back.patternMotions == p.patternMotions);
+        assert(back.version == 25 && back.motions == p.motions && back.motionNames == p.motionNames && back.patternMotions == p.patternMotions);
         assert(writeProject(back) == text);
         {std::string bad = text; const auto at = bad.find("\"target\": \"reso\""); bad.replace(at, 16, "\"target\": \"rezo\""); assert(!parseProject(bad, back, why));}
         {std::string bad = text; const auto at = bad.find("[-1, -1, -1, 4,"); bad.replace(at, 15, "[-1, -1, -1, 5,"); assert(!parseProject(bad, back, why));}   // M06 isn't there

@@ -153,7 +153,7 @@ static NSArray* motionDictionaries(const std::array<Motion,Motions>& motions,con
     return list;
 }
 static NSDictionary* normalizeProject(id p){
-    if(![p isKindOfClass:NSDictionary.class]||!projectInteger(p[@"version"],1,24))return nil;
+    if(![p isKindOfClass:NSDictionary.class]||!projectInteger(p[@"version"],1,25))return nil;
     int version=[p[@"version"]intValue];
     BOOL edits=version>=9;NSMutableDictionary* input=[p mutableCopy];if(edits)input[@"version"]=@8;
     // Version 22: BSS and 03 instruments (their controls under "bass"); 23: FM Kit too, and
@@ -163,7 +163,7 @@ static NSDictionary* normalizeProject(id p){
     if(version>=22&&[input[@"instruments"]isKindOfClass:NSArray.class]){
         NSMutableArray* bank=[input[@"instruments"] mutableCopy];
         for(NSUInteger i=0;i<bank.count;i++){id inst=bank[i];if(![inst isKindOfClass:NSDictionary.class]||![inst[@"type"]isKindOfClass:NSString.class])continue;
-            const int engine=synthEngineOf([inst[@"type"]UTF8String]);if(!usesControls(engine))continue;if(ringsOut(engine)&&version<23)return nil;
+            const int engine=synthEngineOf([inst[@"type"]UTF8String]);if(!usesControls(engine))continue;if(ringsOut(engine)&&version<23)return nil;if(isMidiEngine(engine)&&version<25)return nil;
             id patch=inst[@"synth"];if(![patch isKindOfClass:NSDictionary.class]||![patch[@"engine"]isEqual:inst[@"type"]])return nil;
             id b=patch[version>=23?@"controls":@"bass"];if(![b isKindOfClass:NSDictionary.class])return nil;
             for(int k=0;k<engineControlCount(engine);k++){const auto& c=engineControls(engine)[k];if(b[@(c.id)]&&!projectInteger(b[@(c.id)],c.min,c.max))return nil;}
@@ -257,7 +257,7 @@ static NSDictionary* normalizeProject(id p){
     const NSUInteger patternCount=[result[@"patterns"]count];
     if(version>=24){std::array<Motion,Motions> motions;std::vector<std::array<int,Tracks>> byPattern;if(!motionsFromProject(p,patternCount,motions,byPattern))return nil;result[@"motions"]=p[@"motions"];result[@"patternMotions"]=p[@"patternMotions"];}
     else{result[@"motions"]=@[];NSMutableArray* none=[NSMutableArray array];for(NSUInteger i=0;i<patternCount;i++){NSMutableArray* row=[NSMutableArray array];for(int t=0;t<Tracks;t++)[row addObject:@(-1)];[none addObject:row];}result[@"patternMotions"]=none;}
-    result[@"patternLengths"]=lengths;result[@"instruments"]=instruments;result[@"version"]=@24;return result;
+    result[@"patternLengths"]=lengths;result[@"instruments"]=instruments;result[@"version"]=@25;return result;
 }
 
 // A project's sample on this Mac: at its saved path; else relative to the project's folder (an
