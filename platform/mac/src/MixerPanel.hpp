@@ -61,7 +61,7 @@
         }
         mixerLevels=levels;mixerPans=pans;mixerMutes=mutes;mixerSolos=solos;mixerHeaders=headers;mixerLevelLabels=levelLabels;mixerPanLabels=panLabels;mixerMeters=meters;
         mixerStatus=label(@"",NSMakeRect(20,78,1024,22));mixerStatus.font=[NSFont systemFontOfSize:12];
-        label(@"[ / ] track · Tab control · Arrows ±1 · Shift-arrows ±10 · M mute · S solo · Space play/stop · Return/Esc back",NSMakeRect(20,54,1024,22));
+        label(@"[ / ] track · Tab control · Arrows ±1 · Shift-arrows ±10 · M mute · S solo · Space play/stop · Escape: Pattern",NSMakeRect(20,54,1024,22));
         mixerMasterLabel=label(@"Master",NSMakeRect(20,20,110,22));
         mixerMaster=[[KeyboardSlider alloc]initWithFrame:NSMakeRect(132,17,220,26)];mixerMaster.minValue=0;mixerMaster.maxValue=100;mixerMaster.tag=-1;mixerMaster.continuous=YES;mixerMaster.target=self;mixerMaster.action=@selector(mixerMasterChanged:);[mixerMaster setAccessibilityLabel:@"Master volume"];[view addSubview:mixerMaster];[order addObject:mixerMaster];
         NSButton* hear=[NSButton buttonWithTitle:@"Clear mute / solo" target:self action:@selector(mixerHearAll:)];hear.frame=NSMakeRect(390,15,185,30);hear.bezelStyle=NSBezelStyleRounded;hear.tag=-1;[view addSubview:hear];[order addObject:hear];
@@ -69,5 +69,7 @@
         mixerWindow.effectControls=order;[mixerWindow center];
     }
     [self adoptTab:TabMixer from:mixerWindow];
-    mixerWindow.activeTrack=selectedTrack;[self syncMixerControls];[self showTab:TabMixer];[self.window makeKeyAndOrderFront:nil];[self.window makeFirstResponder:mixerLevels[selectedTrack]];
+    // The handheld's mixer, drawn, in front of the old panel (which goes in the last step).
+    if(!mixerScreen){mixerScreen=[[InstrumentScreen alloc]initWithFrame:tabHost.bounds];mixerScreen.tracker=self;mixerScreen.area=TabMixer;mixerScreen.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;[mixerScreen setAccessibilityLabel:@"Mixer"];[tabHost addSubview:mixerScreen];tabViews[@(TabMixer)]=mixerScreen;mixStrip=selectedTrack;}
+    mixerWindow.activeTrack=selectedTrack;[self syncMixerControls];[self showTab:TabMixer];[self.window makeKeyAndOrderFront:nil];[self.window makeFirstResponder:mixerScreen];
 }

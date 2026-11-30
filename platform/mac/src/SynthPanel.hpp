@@ -35,13 +35,20 @@ static NSString* favouritesKey(int kind){return kind==PlaitsEngine?@"plaitsFavou
     [self resumeAudio];[self markChanged];[self syncControls];return YES;
 }
 -(void)createSynth:(id)sender {if([self createSynthAtSlot:selectedInstrument]){[self.window makeFirstResponder:synthCategory];[self message:@"Synth ready. Choose a category, then a model. Command-4, 5 and 6 are the Braids, Plaits and Rings pages. Command-P auditions."];}}
--(void)showBraidsPage:(id)sender {synthPage=BraidsEngine;synthCategoryIndex=0;[self syncSynthControls];}
--(void)showPlaitsPage:(id)sender {synthPage=PlaitsEngine;synthCategoryIndex=0;[self syncSynthControls];}
--(void)showRingsPage:(id)sender {synthPage=RingsEngine;synthCategoryIndex=0;[self syncSynthControls];}
--(void)showBssPage:(id)sender {synthPage=BssEngine;synthCategoryIndex=0;[self syncSynthControls];}
--(void)showAcidPage:(id)sender {synthPage=AcidEngine;synthCategoryIndex=0;[self syncSynthControls];}
--(void)showFmKitPage:(id)sender {synthPage=FmKitEngine;synthCategoryIndex=0;[self syncSynthControls];}
--(void)synthEnginePageChanged:(id)sender {NSInteger i=std::clamp((int)synthEnginePage.indexOfSelectedItem,0,(int)(sizeof enginePageOrder/sizeof enginePageOrder[0])-1);synthPage=enginePageOrder[i];synthCategoryIndex=0;[self syncSynthControls];}
+// Source: what the slot plays. Item 0 is the sample (or Empty), which opens the Library; an engine
+// puts that engine in the slot straight away (asking first if steps use a different sound).
+-(void)synthEnginePageChanged:(id)sender {
+    const NSInteger i=synthEnginePage.indexOfSelectedItem;
+    if(i<=0){[self syncSynthControls];[self browse:nil];return;}
+    const int kind=enginePageOrder[std::clamp((int)i-1,0,(int)(sizeof enginePageOrder/sizeof enginePageOrder[0])-1)];
+    const BOOL synth=engine.samples[selectedInstrument].synth;const int uses=[self usesOfInstrument:selectedInstrument];
+    if(synth&&synthPatches[selectedInstrument].engine!=kind&&uses&&!testMode){
+        NSAlert* alert=[NSAlert new];alert.messageText=[NSString stringWithFormat:@"Change instrument %02d to %@?",selectedInstrument+1,engineName(kind)];
+        alert.informativeText=[NSString stringWithFormat:@"%d steps use this instrument. They will all play the new sound. Choose an empty slot to keep this one.",uses];
+        [alert addButtonWithTitle:@"Change"];[alert addButtonWithTitle:@"Cancel"];if([alert runModal]!=NSAlertFirstButtonReturn){[self syncSynthControls];return;}
+    }
+    [self useSynthEngine:kind];[self syncSynthControls];
+}
 -(void)useSynthEngine:(int)kind {
     kind=validEngine(kind);
     if(self->engine.samples[selectedInstrument].synth){
@@ -92,9 +99,12 @@ static NSString* favouritesKey(int kind){return kind==PlaitsEngine?@"plaitsFavou
 }
 -(void)synthCategoryChanged:(id)sender {synthCategoryIndex=(int)synthCategory.indexOfSelectedItem;[self syncSynthControls];}
 -(void)syncSynthControls {
-    if(!synthWindow)return;[self syncSynthPresetMenu];
+    if(!synthWindow)return;
+    for(NSView* v in sampleModeHidden)v.hidden=NO;sampleModeHidden=nil;   // the engine's own rows decide again below
+    [self syncSynthPresetMenu];
     [synthInstrument removeAllItems];[synthInstrument addItemsWithTitles:[self instrumentSlotTitles]];[synthInstrument selectItemAtIndex:selectedInstrument];
     BOOL enabled=engine.samples[selectedInstrument].synth;auto p=synthPatches[selectedInstrument];
+    if(enabled&&synthPage!=p.engine){synthPage=validEngine(p.engine);synthCategoryIndex=0;}
     const int page=validEngine(synthPage),slotKind=enabled?validEngine(p.engine):BraidsEngine;BOOL onPage=enabled&&slotKind==page;
     NSMutableIndexSet* pageStars=[self favouritesFor:page];NSArray* pagePresets=[self presetList:page];
     BOOL favourite=enabled&&[[self favouritesFor:slotKind] containsIndex:p.model];
@@ -106,7 +116,10 @@ static NSString* favouritesKey(int kind){return kind==PlaitsEngine?@"plaitsFavou
     synthBrowserInstrument=selectedInstrument;synthBrowserModel=enabled?p.model:-1;
     NSString* pageName=engineName(page);
     synthCreate.enabled=!enabled;synthCreate.title=enabled?[NSString stringWithFormat:@"%@ instrument ready",engineName(slotKind)]:engine.samples[selectedInstrument].empty()?[NSString stringWithFormat:@"Create %@ in this slot",pageName]:[NSString stringWithFormat:@"Replace this slot with %@…",pageName];
-    {int at=0;for(int i=0;i<(int)(sizeof enginePageOrder/sizeof enginePageOrder[0]);i++)if(enginePageOrder[i]==page)at=i;[synthEnginePage selectItemAtIndex:at];}
+    [synthEnginePage itemAtIndex:0].title=engine.samples[selectedInstrument].empty()?@"Empty · choose a sample or an engine":[NSString stringWithFormat:@"Sample · %@",names[selectedInstrument]];
+    {int at=0;if(enabled)for(int i=0;i<(int)(sizeof enginePageOrder/sizeof enginePageOrder[0]);i++)if(enginePageOrder[i]==slotKind)at=i+1;[synthEnginePage selectItemAtIndex:at];}
+    // Engines with their own controls: Preset sits under Source, the controls under it.
+    {const CGFloat y=usesControls(page)?818:742;[synthPresetLabel setFrameOrigin:NSMakePoint(20,y+4)];[synthPresetMenu setFrameOrigin:NSMakePoint(160,y)];}
     // BSS, 03 and FM Kit: their controls in place of the model browser and tone sliders.
     const BOOL controlPage=usesControls(page);
     for(NSView* v in browserViews)v.hidden=controlPage;
@@ -166,6 +179,7 @@ static NSString* favouritesKey(int kind){return kind==PlaitsEngine?@"plaitsFavou
     synthWindow.title=[NSString stringWithFormat:@"%@ · OCKM TRKR",pageName];
     if(controlPage){synthSliders[6].hidden=synthLabels[6].hidden=synthSliders[7].hidden=synthLabels[7].hidden=YES;synthDescription.stringValue=!enabled?(page==MonoEngine?@"Create OCKM Mono in the slot, or pick one of OCKM GENERATOR's basses and leads. It plays one note at a time on each track.":isKeysEngine(page)?@"Create these keys in the slot, or pick one of OCKM GENERATOR's sounds. Each note rings out by itself; a chord goes across the note columns.":page==FmKitEngine?@"Create a drum in the slot, or pick one of OCKM FM Kit's: eight kits, a preset for each drum.":@"Create this bass in the slot, or pick a built-in preset. BSS and 03 play one note at a time on each track."):!onPage?@"This page is another engine. Use it in this slot with Shift and its number (⇧⌘7, ⇧⌘8, ⇧⌘9), or pick one of its presets.":page==MonoEngine?[NSString stringWithFormat:@"OCKM Mono · %s One note at a time on each track. A on a step: ACC accent, SLD slide, BTH both. TIM and COL move the first two knobs.",monoDescriptions[std::clamp(p.controls[0],0,MonoModels-1)]]:isKeysEngine(page)?[NSString stringWithFormat:@"OCKM GENERATOR's %@: each note rings out by itself, and a chord goes across the note columns. TIM moves %s, COL %s.",engineName(page),engineControls(page)[0].name,engineControls(page)[1].name]:page==FmKitEngine?@"OCKM FM Kit: one drum, ringing out by itself. The note tunes it from C4. TIM moves Tone, COL Morph.":page==BssEngine?@"OCKM BSS's soft bass, one note at a time on each track. A on a step: ACC accent, SLD slide from the note before, BTH both. TIM moves the cutoff, COL the env amount.":@"OCKM-03's acid bass, one note at a time on each track. A on a step: ACC accent, SLD slide from the note before, BTH both. TIM moves the cutoff, COL the env mod.";return;}
     synthDescription.stringValue=!enabled?@"Samples, Braids, Plaits and Rings share the same 48 slots. A pattern step stores only the slot number. Choosing a model fills this slot and keeps that engine.":!hasModels?@"No favourites on this page yet. Save a preset with Command-Shift-P, or star a model with Command-Shift-F. Browsing does not change the sound.":!onPage?@"This page is another engine. Choose a model to fill the slot with it. The current sound stays until you do.":@"Notes set pitch. OFF releases the envelope. TIM and COL automate the second and third tone controls. Each engine keeps its own patches.";
+    [self syncSoundChooser];
 }
 -(void)synthChanged:(id)sender {
     int chosenModel=-1;
@@ -193,17 +207,18 @@ static NSString* favouritesKey(int kind){return kind==PlaitsEngine?@"plaitsFavou
 -(void)buildSynthWindow {
     if(synthWindow)return;
     synthBrowserInstrument=-1;synthBrowserModel=-1;
-    synthWindow=[[SynthWindow alloc]initWithContentRect:NSMakeRect(0,0,720,900) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
+    synthWindow=[[SynthWindow alloc]initWithContentRect:NSMakeRect(0,0,720,1000) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
     synthWindow.title=@"Braids · OCKM TRKR";synthWindow.releasedWhenClosed=NO;synthWindow.trackerWindow=self.window;synthWindow.cancelTarget=self;synthWindow.cancelAction=@selector(synthDone:);synthWindow.synthTarget=self;synthWindow.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];NSView* content=synthWindow.contentView;
     auto label=[&](NSString* title,NSRect rect){NSTextField* l=[NSTextField labelWithString:title];l.frame=rect;l.maximumNumberOfLines=3;l.lineBreakMode=NSLineBreakByWordWrapping;l.cell.wraps=YES;l.cell.scrollable=NO;[content addSubview:l];return l;};
-    synthEnginePage=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(20,856,250,32) pullsDown:NO];[synthEnginePage addItemsWithTitles:@[@"Braids page  ⌥⌘4",@"Plaits page  ⌥⌘5",@"Rings page  ⌥⌘6",@"BSS page  ⌥⌘7",@"03 page  ⌥⌘8",@"FM Kit page  ⌥⌘9",@"Rhodes page",@"Organ page",@"Piano page",@"Stab page",@"Hard stab page",@"Mono page"]];synthEnginePage.target=self;synthEnginePage.action=@selector(synthEnginePageChanged:);[synthEnginePage setAccessibilityLabel:@"Synth engine page"];[content addSubview:synthEnginePage];
-    synthCreate=[NSButton buttonWithTitle:@"Create synth in this slot" target:self action:@selector(createSynth:)];synthCreate.frame=NSMakeRect(280,856,420,32);synthCreate.bezelStyle=NSBezelStyleRounded;[content addSubview:synthCreate];
+    NSTextField* sourceLabel=label(@"Source",NSMakeRect(20,860,130,24));
+    synthEnginePage=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(160,856,540,32) pullsDown:NO];[synthEnginePage addItemsWithTitles:@[@"Sample",@"Braids  ⌥⌘4",@"Plaits  ⌥⌘5",@"Rings  ⌥⌘6",@"BSS  ⌥⌘7",@"03  ⌥⌘8",@"FM Kit  ⌥⌘9",@"Rhodes",@"Organ",@"Piano",@"Stab",@"Hard stab",@"Mono"]];synthEnginePage.target=self;synthEnginePage.action=@selector(synthEnginePageChanged:);[synthEnginePage setAccessibilityLabel:@"Source: what this slot plays"];[content addSubview:synthEnginePage];
+    synthCreate=[NSButton buttonWithTitle:@"Create synth in this slot" target:self action:@selector(createSynth:)];synthCreate.frame=NSMakeRect(280,856,420,32);synthCreate.bezelStyle=NSBezelStyleRounded;synthCreate.hidden=YES;[content addSubview:synthCreate];   // Source does this now
     synthInstrument=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(20,818,680,30) pullsDown:NO];synthInstrument.target=self;synthInstrument.action=@selector(synthInstrumentChanged:);[content addSubview:synthInstrument];
-    label(@"Presets · ⌥⌘3",NSMakeRect(20,784,130,24));synthPresetMenu=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(160,780,350,30) pullsDown:NO];synthPresetMenu.target=self;synthPresetMenu.action=@selector(synthPresetChanged:);[synthPresetMenu setAccessibilityLabel:@"Synth presets, saved and built-in"];[content addSubview:synthPresetMenu];synthWindow.presetControl=synthPresetMenu;
-    synthSavePreset=[NSButton buttonWithTitle:@"Save… ⇧⌘P" target:self action:@selector(saveSynthPreset:)];synthSavePreset.frame=NSMakeRect(520,780,180,30);synthSavePreset.bezelStyle=NSBezelStyleRounded;[content addSubview:synthSavePreset];
-    NSTextField* categoryLabel=label(@"Category · ⌥⌘1",NSMakeRect(20,740,130,24));synthCategory=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(160,736,540,30) pullsDown:NO];synthCategory.target=self;synthCategory.action=@selector(synthCategoryChanged:);[synthCategory setAccessibilityLabel:@"Synth category"];[content addSubview:synthCategory];synthWindow.categoryControl=synthCategory;
-    NSTextField* modelLabel=label(@"Model · ⌥⌘2",NSMakeRect(20,698,130,24));synthModel=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(160,694,390,30) pullsDown:NO];synthModel.target=self;synthModel.action=@selector(synthChanged:);[synthModel setAccessibilityLabel:@"Synth model"];[content addSubview:synthModel];synthWindow.modelControl=synthModel;
-    synthFavourite=[NSButton buttonWithTitle:@"☆ Favourite" target:self action:@selector(toggleSynthFavourite:)];synthFavourite.frame=NSMakeRect(560,694,140,30);synthFavourite.bezelStyle=NSBezelStyleRounded;[content addSubview:synthFavourite];
+    synthPresetLabel=label(@"Preset · ⌥⌘3",NSMakeRect(20,746,130,24));synthPresetMenu=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(160,742,350,30) pullsDown:NO];synthPresetMenu.target=self;synthPresetMenu.action=@selector(synthPresetChanged:);[synthPresetMenu setAccessibilityLabel:@"Synth presets, saved and built-in"];[content addSubview:synthPresetMenu];synthWindow.presetControl=synthPresetMenu;
+    synthSavePreset=[NSButton buttonWithTitle:@"Save… ⇧⌘P" target:self action:@selector(saveSynthPreset:)];synthSavePreset.frame=NSMakeRect(520,742,180,30);synthSavePreset.bezelStyle=NSBezelStyleRounded;[content addSubview:synthSavePreset];
+    NSTextField* categoryLabel=label(@"Category · ⌥⌘1",NSMakeRect(20,822,130,24));synthCategory=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(160,818,540,30) pullsDown:NO];synthCategory.target=self;synthCategory.action=@selector(synthCategoryChanged:);[synthCategory setAccessibilityLabel:@"Synth category"];[content addSubview:synthCategory];synthWindow.categoryControl=synthCategory;
+    NSTextField* modelLabel=label(@"Model · ⌥⌘2",NSMakeRect(20,784,130,24));synthModel=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(160,780,390,30) pullsDown:NO];synthModel.target=self;synthModel.action=@selector(synthChanged:);[synthModel setAccessibilityLabel:@"Synth model"];[content addSubview:synthModel];synthWindow.modelControl=synthModel;
+    synthFavourite=[NSButton buttonWithTitle:@"☆ Favourite" target:self action:@selector(toggleSynthFavourite:)];synthFavourite.frame=NSMakeRect(560,780,140,30);synthFavourite.bezelStyle=NSBezelStyleRounded;[content addSubview:synthFavourite];
     synthModelHelp=label(@"",NSMakeRect(20,634,680,48));
     NSMutableArray* sliders=[NSMutableArray array];NSMutableArray* labels=[NSMutableArray array];NSArray* titles=@[@"Timbre",@"Colour",@"Attack",@"Decay",@"Sustain",@"Release"];int yPositions[]={588,506,350,312,274,236};
     for(int i=0;i<6;i++){
@@ -216,23 +231,30 @@ static NSString* favouritesKey(int kind){return kind==PlaitsEngine?@"plaitsFavou
     // BSS, 03 and FM Kit: one slider a control, in their pages' order, from just under the presets.
     NSMutableArray* bSliders=[NSMutableArray array];NSMutableArray* bLabels=[NSMutableArray array];
     for(int k=0;k<EngineControlCount;k++){
-        CGFloat y=732-k*31;[bLabels addObject:label(@"",NSMakeRect(20,y,155,25))];
+        CGFloat y=780-k*31;[bLabels addObject:label(@"",NSMakeRect(20,y,155,25))];
         NSSlider* slider=[[KeyboardSlider alloc]initWithFrame:NSMakeRect(180,y,520,25)];slider.minValue=0;slider.maxValue=100;slider.continuous=YES;slider.target=self;slider.action=@selector(bassSliderChanged:);slider.hidden=YES;[content addSubview:slider];[bSliders addObject:slider];
         ((NSTextField*)bLabels.lastObject).hidden=YES;
     }
     bassSliders=bSliders;bassLabels=bLabels;
     synthTimbreHelp=label(@"",NSMakeRect(180,548,520,36));synthColourHelp=label(@"",NSMakeRect(180,466,520,36));
     browserViews=@[categoryLabel,synthCategory,modelLabel,synthModel,synthFavourite];
+    // A sample's settings take the synth's place: root note, one-shot, slices on keys (from the
+    // Pattern area's old bank), and what the sample is.
     synthDescription=label(@"",NSMakeRect(20,160,680,62));
-    label(@"⌥⌘4–⌥⌘9: Braids, Plaits, Rings, BSS, 03, FM Kit page · ⇧ with it: use that engine in this slot\n⌥⌘1: category · ⌥⌘2: model · ⌥⌘3: presets · ⇧⌘P: save preset\nTab / Shift-Tab: controls · Arrows: ±1 · Shift-arrows: ±10 · ⌘P: audition\n⇧⌘F: star model · Escape: back to pattern",NSMakeRect(20,68,680,88)).maximumNumberOfLines=4;
+    label(@"⌥⌘4–⌥⌘9: play Braids, Plaits, Rings, BSS, 03 or FM Kit in this slot\n⌥⌘1: category · ⌥⌘2: model · ⌥⌘3: presets · ⇧⌘P: save preset\nTab / Shift-Tab: controls · Arrows: ±1 · Shift-arrows: ±10 · ⌘P: audition\n⇧⌘F: star model · Escape: Pattern",NSMakeRect(20,68,680,88)).maximumNumberOfLines=4;
     synthAuditionButton=[NSButton buttonWithTitle:@"Audition C4 · ⌘P" target:self action:@selector(synthAudition:)];synthAuditionButton.frame=NSMakeRect(20,20,200,32);synthAuditionButton.bezelStyle=NSBezelStyleRounded;[content addSubview:synthAuditionButton];
     NSButton* silence=[NSButton buttonWithTitle:@"Silence" target:self action:@selector(panic:)];silence.frame=NSMakeRect(235,20,140,32);silence.bezelStyle=NSBezelStyleRounded;[content addSubview:silence];
     NSButton* done=[NSButton buttonWithTitle:@"Back to pattern" target:self action:@selector(synthDone:)];done.frame=NSMakeRect(390,20,310,32);done.bezelStyle=NSBezelStyleRounded;done.keyEquivalent=@"\r";[content addSubview:done];
-    NSMutableArray* order=[NSMutableArray arrayWithObjects:synthEnginePage,synthInstrument,synthCreate,synthPresetMenu,synthSavePreset,synthCategory,synthModel,synthFavourite,synthSliders[0],synthSliders[1],synthSliders[6],synthSliders[7],nil];
+    [self buildSoundChooser:content];
+    NSMutableArray* order=[NSMutableArray arrayWithObjects:soundModeBar,rootMenu,oneShot,sliceKeys,synthCategory,synthModel,synthFavourite,synthPresetMenu,synthSavePreset,synthSliders[0],synthSliders[1],synthSliders[6],synthSliders[7],nil];
+    [order insertObjects:engineButtons atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(4,engineButtons.count)]];[order insertObject:soundList atIndex:4+engineButtons.count];
     for(int i=2;i<6;i++)[order addObject:synthSliders[i]];[order addObjectsFromArray:bassSliders];[order addObjectsFromArray:@[synthAuditionButton,silence,done]];synthWindow.effectControls=order;[synthWindow center];
 }
 -(void)showSynth:(id)sender {
     if(!engine.samples[selectedInstrument].synth&&!engine.samples[selectedInstrument].empty()){NSInteger empty=[self freeInstrument];if(empty>=0)selectedInstrument=(int)empty;}
     if(engine.samples[selectedInstrument].synth)synthPage=synthPatches[selectedInstrument].engine;
-    [self buildSynthWindow];[self syncControls];[self showInstrumentSection:SectionSound];[self.window makeFirstResponder:engine.samples[selectedInstrument].synth?synthCategory:synthCreate];
+    [self buildSynthWindow];[self syncControls];[self openInstrumentScreen];
+    // Synth… (⇧⌘S): a synth slot's Sound page; otherwise "what goes here?" on its synths, as on the handheld.
+    if(engine.samples[selectedInstrument].synth){screenPage=1;synthRow=0;controlPage=0;}else{screenListFocus=YES;chooserOpen=YES;chooserFamily=CSynth;chooserItem=0;}
+    [instrumentScreen setNeedsDisplay:YES];
 }

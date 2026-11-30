@@ -86,22 +86,33 @@ int main(){@autoreleasepool {
     assert(normalizeProject([v project]));[v shutdown];
     puts("PASS: field navigation, track pages, selection anchors, note spacing, decimal entry, clipped block paste, undo/redo, note-only paste, transpose, field deletion, duplication, fill ramps, one-step undo/redo, preserved notes, edge bounds, input validation, automation persistence");
     // The six areas: Mixer and Song open in their tabs; Pattern's controls hide while another
-    // shows and come back as they were (the instrument bank stays hidden if it was).
+    // shows and come back as they were (one hidden before stays hidden).
     {TrackerView* t=[[TrackerView alloc]initWithFrame:NSMakeRect(0,0,1000,840)];
      assert(t->currentTab==TabPattern&&t->tabHost.hidden&&!t->gridScroll.hidden);
-     [t toggleBank:nil];NSMutableArray* bank=[NSMutableArray array];for(NSView* c in t->patternTabViews)if(c.hidden)[bank addObject:c];assert(bank.count>0);
-     [t showMixer:nil];assert(t->currentTab==TabMixer&&!t->tabHost.hidden&&t->gridScroll.hidden&&[t->mixerLevels[0] isDescendantOf:t->tabHost]&&!t->mixerLevels[0].hidden);
+     NSArray* bank=@[];assert([t->patternTabViews containsObject:t->gridScroll]);   // Pattern is the grid alone now
+     [t showMixer:nil];assert(t->currentTab==TabMixer&&!t->tabHost.hidden&&t->gridScroll.hidden&&[t->mixerScreen isDescendantOf:t->tabHost]&&!t->mixerScreen.hidden);   // the handheld's mixer, drawn
      for(NSView* c in t->patternTabViews)assert(c.hidden);
-     [t showSong:nil];assert(t->currentTab==TabSong&&[t->songTable isDescendantOf:t->tabHost]&&!t->mixerLevels[0].window.isVisible);
-     for(NSView* c in t->tabHost.subviews)assert(c.hidden==![t->songTable isDescendantOf:c]);
+     [t showSong:nil];assert(t->currentTab==TabSong&&[t->songScreen isDescendantOf:t->tabHost]&&!t->mixerLevels[0].window.isVisible);
+     for(NSView* c in t->tabHost.subviews)assert(c.hidden==![t->songScreen isDescendantOf:c]);
+     {auto k=[&](unsigned short code,NSString* chars,NSEventModifierFlags flags){return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:flags timestamp:0 windowNumber:0 context:nil characters:chars charactersIgnoringModifiers:chars isARepeat:NO keyCode:code];};
+      const NSUInteger entries=t->songOrder.count;t->songRow=0;[t songScreenKey:k(7,@"x",0)];assert(t->songOrder.count==entries+1&&t->songRow==1&&[t->songOrder[1] isEqual:t->songOrder[0]]);   // X: another below
+      const NSUInteger patternsBefore=t->patterns.size();for(NSUInteger n=0;n<patternsBefore;n++)[t songScreenKey:k(124,@"",NSEventModifierFlagOption)];assert(t->patterns.size()==patternsBefore+1&&[t->songOrder[1]intValue]==(int)patternsBefore);   // past the last: a new pattern
+      [t songScreenKey:k(51,@"",0)];assert(t->songOrder.count==entries);}
      for(int a=0;a<TrackerTabs;a++){[t chooseTab:a];assert(t->currentTab==a&&t->tabBar.selectedSegment==a);}
      [t showTab:TabPattern];assert(!t->gridScroll.hidden);for(NSView* c in t->patternTabViews)assert(c.hidden==[bank containsObject:c]);
-     [t showTab:TabJam];[t toggleBank:nil];assert(t->currentTab==TabPattern);for(NSView* c in t->patternTabViews)if([bank containsObject:c])assert(!c.hidden);
+     {auto k=[&](unsigned short code,NSString* chars,NSEventModifierFlags flags){return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:flags timestamp:0 windowNumber:0 context:nil characters:chars charactersIgnoringModifiers:chars isARepeat:NO keyCode:code];};
+      [t showMixer:nil];t->mixStrip=3;[t mixerScreenKey:k(126,@"",NSEventModifierFlagOption)];assert(t->trackMix[3].level==105);   // ⌥↑: louder by 5%
+      [t mixerScreenKey:k(46,@"m",0)];assert(t->trackMix[3].mute);[t mixerScreenKey:k(46,@"m",0)];assert(!t->trackMix[3].mute);
+      [t mixerScreenKey:k(1,@"s",0)];assert(t->trackMix[3].solo);[t mixerScreenKey:k(1,@"s",0)];assert(!t->trackMix[3].solo);   // alone, then all back
+      t->mixStrip=DelayStrip;t->returnParam=2;const int fb=t->delaySettings.feedback;[t mixerScreenKey:k(124,@"",NSEventModifierFlagOption)];assert(t->delaySettings.feedback==fb+1);   // the delay's feedback
+      [t mixerScreenKey:k(51,@"",0)];assert(t->delaySettings.feedback==DelaySettings{}.feedback);t->trackMix[3]=TrackMix{};[t sendTrackMix:3];}
+     {ensureScheme();assert(!strcmp(ui::Schemes[macSchemeIndex].name,"NEON"));   // NEON unless you pick another
+      [t buildSettingsWindow];[t->colourMenu selectItemWithTitle:@"AMBER"];[t colourChanged:nil];assert(!strcmp(ui::Schemes[macSchemeIndex].name,"AMBER")&&[accent() isEqual:palAmber]);useMacScheme(defaultScheme());}
      [t mixerKey:@"m" track:2];assert(t->trackMix[2].mute);
      // The Instrument area: Effects, Table and the synth are its sections; the list picks the instrument.
-     [t showEffects:nil];assert(t->currentTab==TabInstrument&&t->currentSection==SectionEffects&&[t->effectsInstrument isDescendantOf:t->tabHost]&&!t->effectsWindow.isVisible);
-     [t showTable:nil];assert(t->currentSection==SectionTable&&[t->tableInstrument isDescendantOf:t->tabHost]);
-     [t showSynth:nil];assert(t->currentSection==SectionSound&&[t->synthCategory isDescendantOf:t->tabHost]);
+     [t showEffects:nil];assert(t->currentTab==TabInstrument&&!t->instrumentScreen.hidden&&!t->screenListFocus&&[t screenFields][size_t(t->screenRow)]==IFilter&&!t->effectsWindow.isVisible);   // Effects…: the FILTER row
+     [t showTable:nil];assert(t->screenPage==2);   // Shape…: the Shape page
+     [t showSynth:nil];assert(t->screenPage==1||t->chooserFamily==CSynth);t->chooserOpen=NO;t->screenPage=0;   // Synth…: the Sound page, or the synths to choose from
      [t->instrumentTable selectRowIndexes:[NSIndexSet indexSetWithIndex:9] byExtendingSelection:NO];assert(t->selectedInstrument==9);
      [t->instrumentMenu selectItemAtIndex:2];[t instrument:t->instrumentMenu];assert(t->instrumentTable.selectedRow==2);
      {TrackerWindow* w=[[TrackerWindow alloc]initWithContentRect:NSMakeRect(0,0,1000,840) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:YES];w.contentView=t;w.tracker=t;
@@ -128,9 +139,46 @@ int main(){@autoreleasepool {
      [t duplicatePattern:nil];assert([t motionOfPattern:(int)t->patterns.size()-1 track:5]==2&&[[t project][@"patternMotions"]count]==t->patterns.size());
      {Project back;std::string why;NSData* saved=[NSJSONSerialization dataWithJSONObject:[t project] options:0 error:nil];assert(parseProject(std::string((const char*)saved.bytes,saved.length),back,why));assert(back.patternMotions[0][5]==2&&back.motionNames[2]=="SWEEP");}
      [t showTab:TabPattern];[t showTrackFx:nil];assert(t->currentTab==TabProject);
+     {auto k=[&](unsigned short code,NSString* chars,NSEventModifierFlags flags){return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:flags timestamp:0 windowNumber:0 context:nil characters:chars charactersIgnoringModifiers:chars isARepeat:NO keyCode:code];};
+      [t chooseTab:TabProject];t->projLevel=0;t->projOnStrip=NO;t->projListRow=0;
+      const int len=t->patternLengths[0];[t projectScreenKey:k(124,@"",NSEventModifierFlagOption)];assert(t->patternLengths[0]==std::min(Rows,len+1));[t projectScreenKey:k(123,@"",NSEventModifierFlagOption)];   // ⌥→: a step longer
+      [t projectScreenKey:k(36,@"\r",0)];assert(t->projLevel==1&&t->selectedPattern==0);t->projPatRow=PRTracks+2;[t projectScreenKey:k(36,@"\r",0)];assert(t->projLevel==2&&t->selectedTrack==2);   // into track 03
+      t->projTrackRow=TRFx1;t->projFxField=0;[t projectScreenKey:k(124,@"",NSEventModifierFlagOption)];assert(t->trackEffects[2][0].type!=TFOff);[t projectScreenKey:k(51,@"",0)];assert(t->trackEffects[2][0].type==TFOff);
+      assert([t projectEscape]&&t->projLevel==1);assert([t projectEscape]&&t->projLevel==0);assert(![t projectEscape]);
+      t->projOnStrip=YES;t->projStripItem=STempo;const NSInteger bpm=t->tempo.integerValue;[t projectScreenKey:k(126,@"",NSEventModifierFlagOption)];assert(t->tempo.integerValue==bpm+10);t->tempo.integerValue=bpm;[t tempo:nil];t->projOnStrip=NO;t->selectedTrack=0;}
+     // The Instrument area, as on the handheld: the slot list, its rows, the "what goes here?" menu.
+     {auto k=[&](unsigned short code,NSString* chars,NSEventModifierFlags flags){return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:flags timestamp:0 windowNumber:0 context:nil characters:chars charactersIgnoringModifiers:chars isARepeat:NO keyCode:code];};
+      [t chooseTab:TabInstrument];assert(!t->screenSubpage&&!t->instrumentScreen.hidden&&t->screenListFocus);
+      [t screenMoveSlot:9];assert(t->selectedInstrument==9&&!t->engine.samples[9].synth&&t->engine.samples[9].empty());
+      [t instrumentScreenKey:k(36,@"\r",0)];assert(t->chooserOpen&&[t choices].front()==CSample);   // an empty slot: what goes here?
+      [t instrumentScreenKey:k(125,@"",0)];[t instrumentScreenKey:k(36,@"\r",0)];assert(t->chooserOpen&&t->chooserFamily==CSynth);   // Synth… lists its engines
+      [t instrumentScreenKey:k(36,@"\r",0)];assert(!t->chooserOpen&&t->engine.samples[9].synth&&t->synthPatches[9].engine==PlaitsEngine&&t->screenPage==1&&t->presetOpen&&[t presetOf]==0);   // Plaits, its presets open, on the first
+      assert([t instrumentEscape]&&t->chooserOpen&&!t->engine.samples[9].synth&&t->engine.samples[9].empty());   // Escape: the slot as it was, back in the menu
+      [t instrumentScreenKey:k(36,@"\r",0)];[t instrumentScreenKey:k(125,@"",0)];[t instrumentScreenKey:k(125,@"",0)];assert([t presetOf]==2);   // again; ↓↓ hears the third
+      [t instrumentScreenKey:k(36,@"\r",0)];assert(!t->presetOpen&&t->screenPage==1&&[t presetOf]==2);   // Return keeps it: the Sound page
+      t->synthRow=2;const int harmonics=t->synthPatches[9].harmonics;[t instrumentScreenKey:k(124,@"",NSEventModifierFlagOption)];assert(t->synthPatches[9].harmonics==std::min(100,harmonics+1));   // ⌥→ on HARMONICS
+      assert([t instrumentEscape]&&t->screenPage==0&&!t->instrumentScreen.hidden);   // Escape: back to the rows
+      [t instrumentScreenKey:k(124,@"",0)];assert(!t->screenListFocus);
+      auto fields=[t screenFields];const int cutoff=int(std::find(fields.begin(),fields.end(),ICutoff)-fields.begin());t->screenRow=cutoff;
+      const int before=t->instrumentEffects[9].cutoff;[t instrumentScreenKey:k(126,@"",NSEventModifierFlagOption)];assert(t->instrumentEffects[9].cutoff==std::min(100,before+10));   // ⌥↑: by 10
+      t->screenRow=int(std::find(fields.begin(),fields.end(),IEq)-fields.begin());[t instrumentScreenKey:k(36,@"\r",0)];assert([t screenFields].size()==fields.size()+4);   // EQ opens its bands
+      t->screenRow=0;[t instrumentScreenKey:k(124,@"",NSEventModifierFlagOption)];assert(t->synthPatches[9].engine==RingsEngine);   // TYPE: Plaits → Rings
+      [t instrumentScreenKey:k(123,@"",NSEventModifierFlagOption)];[t instrumentScreenKey:k(123,@"",NSEventModifierFlagOption)];[t instrumentScreenKey:k(123,@"",NSEventModifierFlagOption)];assert(!t->engine.samples[9].synth);   // … back past Braids to Sample
+      // SHAPE: the handheld's page; ⌥→ on PRESET picks the first ready-made shape. MOTION: the list, + New, its editor.
+      [t setSlotType:PlaitsEngine];fields=[t screenFields];t->screenRow=int(std::find(fields.begin(),fields.end(),IShape)-fields.begin());
+      [t instrumentScreenKey:k(36,@"\r",0)];assert(t->screenPage==2&&t->shapeRow==-1);t->shapeCol=4;[t instrumentScreenKey:k(124,@"",NSEventModifierFlagOption)];assert(t->instrumentTables[9].on&&shapePresetOf(t->instrumentTables[9])==0);
+      assert([t instrumentEscape]&&t->screenPage==0);
+      t->screenRow=int(std::find(fields.begin(),fields.end(),IMotion)-fields.begin());[t instrumentScreenKey:k(36,@"\r",0)];assert(t->motionListOpen&&[t motionsHere].empty());
+      [t instrumentScreenKey:k(36,@"\r",0)];assert(t->screenPage==3&&t->motionData[size_t(t->motionEditing)].used&&t->motionData[size_t(t->motionEditing)].engine==PlaitsEngine);
+      t->mRow=-1;t->mCol=0;[t instrumentScreenKey:k(124,@"",NSEventModifierFlagOption)];assert(t->motionData[size_t(t->motionEditing)].lanes[0].target>=0);   // a control for lane 1
+      t->mRow=3;[t instrumentScreenKey:k(36,@"\r",0)];assert(t->motionData[size_t(t->motionEditing)].lanes[0].values[3]!=MotionBlank);   // Return writes a step
+      assert([t instrumentEscape]&&t->screenPage==0&&t->motionListOpen&&[t motionsHere].size()==1);assert([t instrumentEscape]&&!t->motionListOpen);
+      [t deleteMotionNow:t->motionEditing];
+      [t emptySlot];[t screenMoveSlot:0];[t showTab:TabPattern];}
      // The Motion section: this engine's motions; a new one; its lanes; steps typed, nudged, drawn and
      // blanked; it saves as the handheld reads it.
      {t->selectedInstrument=0;[t syncControls];[t showInstrumentSection:SectionMotion];assert(t->currentSection==SectionMotion&&t->motionView&&[t->motionGrid isDescendantOf:t->tabHost]);
+      [t syncControls];assert(t->motionView.frame.origin.y==NSMaxY(t->sectionHeads[@(SectionMotion)].frame));   // Motion stays under its heading on the page, not on top of Sound
       assert(t->motionSlot==5&&[t motionShown]);   // the samples motion from the project
       [t newMotionHere:nil];const int m=t->motionSlot;assert(m==0&&t->motionData[0].used&&t->motionData[0].engine==MotionSamples&&t->motionData[0].lanes[0].target==MotionLowPass);
       [t->motionTargets[0] selectItemWithTag:MotionVolume];[t motionTargetChanged:t->motionTargets[0]];assert(t->motionData[0].lanes[0].target==MotionVolume);

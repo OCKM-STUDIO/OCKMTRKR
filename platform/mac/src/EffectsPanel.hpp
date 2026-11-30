@@ -90,4 +90,5 @@
         effectsWindow.effectControls=order;effectsWindow.initialFirstResponder=effectsInstrument;[effectsWindow center];
     }
 }
--(void)showEffects:(id)sender {[self showInstrumentSection:SectionEffects];[self syncEffectsControls];[self.window makeFirstResponder:effectsInstrument];}
+// Effects… (⌘E): the Instrument screen, on its FILTER row (the effects are rows there, as on the handheld).
+-(void)showEffects:(id)sender {[self openInstrumentScreen];screenListFocus=NO;auto f=[self screenFields];screenRow=int(std::find(f.begin(),f.end(),IFilter)-f.begin());[instrumentScreen setNeedsDisplay:YES];}

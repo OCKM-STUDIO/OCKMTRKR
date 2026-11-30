@@ -85,4 +85,5 @@ static int tableValueFrom(int fx,NSString* text){if(!fx)return 0;const int v=tex
         tableWindow.effectControls=order;tableWindow.initialFirstResponder=tableInstrument;[tableWindow center];
     }
 }
--(void)showTable:(id)sender {[self showInstrumentSection:SectionTable];[self syncTableControls];[self.window makeFirstResponder:tableInstrument];}
+// Shape… (⌘T): the Instrument screen's Shape page.
+-(void)showTable:(id)sender {[self openInstrumentScreen];screenPage=2;if(!instrumentTables[selectedInstrument].on){shapeRow=-1;shapeCol=0;}[instrumentScreen setNeedsDisplay:YES];}

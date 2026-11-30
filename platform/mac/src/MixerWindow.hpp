@@ -24,7 +24,7 @@
 @end
 @implementation TrackMeter
 -(void)drawRect:(NSRect)dirty {
-    [color(.08,.12,.14)setFill];NSRectFill(self.bounds);
+    [pal(palPanel)setFill];NSRectFill(self.bounds);
     // -48 dB .. 0 dB gives quieter tracks useful visible movement.
     float height=self.level>0?std::clamp((20*std::log10(self.level)+48)/48.f,0.f,1.f):0;
     [(self.level>=1?NSColor.systemOrangeColor:accent())setFill];

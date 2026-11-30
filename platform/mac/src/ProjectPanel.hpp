@@ -42,7 +42,7 @@ static NSArray* noMotionRow(){NSMutableArray* row=[NSMutableArray array];for(int
         t.dataSource=self;t.delegate=self;[t setAccessibilityLabel:name];scroll.documentView=t;[v addSubview:scroll];return t;};
     // The patterns.
     label(@"PATTERNS",NSMakeRect(20,578,200,18)).textColor=accent();
-    patternsTable=table(NSMakeRect(20,150,300,420),@[@[@"pattern",@"Pattern",@175],@[@"rows",@"Rows",@45],@[@"song",@"In song",@60]],@"Patterns");
+    patternsTable=table(NSMakeRect(20,150,300,420),@[@[@"pattern",@"Pattern",@150],@[@"rows",@"Rows",@45],@[@"song",@"In song",@60]],@"Patterns");
     NSButton* add=button(@"+ New",NSMakeRect(20,110,95,32),@selector(newPattern:));
     NSButton* copy=button(@"Duplicate",NSMakeRect(118,110,100,32),@selector(duplicatePattern:));
     NSButton* edit=button(@"Edit ⌘2",NSMakeRect(221,110,100,32),@selector(editProjectPattern:));
@@ -50,7 +50,6 @@ static NSArray* noMotionRow(){NSMutableArray* row=[NSMutableArray array];for(int
     projectNewLength=[[NSPopUpButton alloc]initWithFrame:NSMakeRect(20,44,300,30) pullsDown:NO];
     for(int i=1;i<=Rows;i++)[projectNewLength addItemWithTitle:[NSString stringWithFormat:@"%d %@%@",i,i==1?@"row":@"rows",i%16==0?[NSString stringWithFormat:@" · %d %@",i/16,i==16?@"bar":@"bars"]:@""]];
     projectNewLength.target=self;projectNewLength.action=@selector(projectNewLengthChanged:);[projectNewLength setAccessibilityLabel:@"Length new patterns start at"];[v addSubview:projectNewLength];
-    label(@"Shared delay and reverb: Instrument › Effects (⌘E)",NSMakeRect(20,14,300,18)).textColor=NSColor.secondaryLabelColor;
     // The chosen pattern: its name and length, then its tracks.
     const CGFloat x=340,w=width-x-20;
     projectPatternLabel=label(@"PATTERN 01",NSMakeRect(x,578,120,18));projectPatternLabel.textColor=accent();
@@ -67,15 +66,29 @@ static NSArray* noMotionRow(){NSMutableArray* row=[NSMutableArray array];for(int
     // Its effects: the Track Effects window's contents.
     [self buildTrackFxWindow];
     NSView* fx=trackFxWindow.contentView;trackFxWindow.contentView=[NSView new];[self dropReturnKeys:fx];
-    for(NSView* c in fx.subviews)if([c isKindOfClass:NSButton.class]&&[[(NSButton*)c title]isEqual:@"Back to pattern"])c.hidden=YES;   // it's an area now
     trackFxTrack.hidden=YES;   // the tracks table picks the track
-    fx.frame=NSMakeRect(x-20,0,640,330);[v addSubview:fx];
+    for(NSView* c in fx.subviews)if([c isKindOfClass:NSTextField.class]&&[[(NSTextField*)c stringValue]hasPrefix:@"TRACK EFFECTS"]){NSTextField* h=(NSTextField*)c;h.stringValue=@"TRACK EFFECTS · on everything this track plays, in every pattern";h.font=[NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightBold];h.textColor=accent();}
+    fx.frame=NSMakeRect(x-20,-20,640,330);[v addSubview:fx];   // its empty bottom row (the old Back button) below the edge
+    // Fill the area: the headings stay at the top, the two lists take the height, and the chosen
+    // track's row and effects stay at the foot.
+    const CGFloat height=tabHost.bounds.size.height,rise=height-605;
+    v.frame=NSMakeRect(0,0,width,height);v.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
+    for(NSView* c in v.subviews){
+        if(c==fx)continue;
+        if(c.frame.origin.y>=560){[c setFrameOrigin:NSMakePoint(c.frame.origin.x,c.frame.origin.y+rise)];c.autoresizingMask=NSViewMinYMargin;}
+        else if(c.frame.origin.y>=340&&c.frame.origin.y<360)[c setFrameOrigin:NSMakePoint(c.frame.origin.x,c.frame.origin.y-38)];
+    }
+    patternsTable.enclosingScrollView.frame=NSMakeRect(20,150,300,height-185);patternsTable.enclosingScrollView.autoresizingMask=NSViewHeightSizable;
+    tracksTable.enclosingScrollView.frame=NSMakeRect(x,346,w,height-394);tracksTable.enclosingScrollView.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
     NSMutableArray* order=[NSMutableArray arrayWithObjects:patternsTable,add,copy,edit,projectNewLength,projectPatternName,projectPatternLength,tracksTable,projectTrackName,fewer,more,projectTrackMotion,nil];
     for(NSView* c in trackFxWindow.effectControls)if(c!=trackFxTrack&&![c isKindOfClass:NSButton.class])[order addObject:c];
     projectControls=order;
-    tabViews[@(TabProject)]=v;v.frame=NSMakeRect(0,tabHost.bounds.size.height-v.frame.size.height,v.frame.size.width,v.frame.size.height);[tabHost addSubview:v];
+    tabViews[@(TabProject)]=v;[tabHost addSubview:v];
     [self syncProjectTab];
-    return v;
+    // The handheld's Project screen, drawn, in front of the old panel (which goes in the last step).
+    projectScreen=[[InstrumentScreen alloc]initWithFrame:tabHost.bounds];projectScreen.tracker=self;projectScreen.area=TabProject;projectScreen.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;[projectScreen setAccessibilityLabel:@"Project"];
+    [tabHost addSubview:projectScreen];tabViews[@(TabProject)]=projectScreen;v.hidden=YES;projListRow=selectedPattern;
+    return projectScreen;
 }
 -(void)syncProjectTab {
     if(!patternsTable||currentTab!=TabProject)return;

@@ -37,10 +37,10 @@ int main(){@autoreleasepool {
     assert(![v->synthWindow performKeyEquivalent:coded(@"1",18,NSEventModifierFlagCommand)]);   // Command-1 is the Project area now
     [v->synthPreferences setObject:@[@(-1),@47,@3,@3,@"bad",@1.5,@46] forKey:@"braidsFavouriteModels"];
     [other loadSynthFavourites];assert(other->synthFavourites.count==2&&[other->synthFavourites containsIndex:3]&&[other->synthFavourites containsIndex:46]);
-    // The Plaits page is a catalogue. Choosing a model fills the slot with that engine and that model's own id.
+    // Source is what the slot plays: Option-Command-5 puts Plaits in it, and its models follow.
     int braidsModel=v->synthPatches[4].model;assert(braidsModel==46&&v->synthPatches[4].engine==BraidsEngine);
     assert([v->synthWindow performKeyEquivalent:coded(@"4",21,NSEventModifierFlagCommand|NSEventModifierFlagOption)]);assert(v->synthPage==BraidsEngine&&v->synthPatches[4].model==46);
-    assert([v->synthWindow performKeyEquivalent:coded(@"5",23,NSEventModifierFlagCommand|NSEventModifierFlagOption)]);assert(v->synthPage==PlaitsEngine&&v->synthPatches[4].engine==BraidsEngine&&v->synthPatches[4].model==46);
+    assert([v->synthWindow performKeyEquivalent:coded(@"5",23,NSEventModifierFlagCommand|NSEventModifierFlagOption)]);assert(v->synthPage==PlaitsEngine&&v->synthPatches[4].engine==PlaitsEngine&&v->synthEnginePage.indexOfSelectedItem==2);
     NSInteger plaitsRow=[v->synthModel indexOfItemWithRepresentedObject:@8];assert(plaitsRow>=0);[v->synthModel selectItemAtIndex:plaitsRow];[v synthChanged:v->synthModel];
     assert(v->synthPatches[4].engine==PlaitsEngine&&v->synthPatches[4].model==8);assert([v->names[4] containsString:@"Virtual analog"]);assert([v->synthSliders[0].accessibilityLabel isEqual:@"Harmonics"]);
     assert([v->synthWindow performKeyEquivalent:coded(@"$",21,NSEventModifierFlagCommand|NSEventModifierFlagOption|NSEventModifierFlagShift)]);assert(v->synthPatches[4].engine==BraidsEngine&&v->synthPatches[4].model==1);
@@ -48,7 +48,7 @@ int main(){@autoreleasepool {
     assert([v->synthWindow performKeyEquivalent:key(@"p",NSEventModifierFlagCommand)]);assert(v->synthPage==PlaitsEngine&&v->synthPatches[4].model==0);
     [v->synthPreferences setObject:@[@(-1),@24,@8] forKey:@"plaitsFavouriteModels"];[other loadSynthFavourites];assert(other->plaitsFavourites.count==1&&[other->plaitsFavourites containsIndex:8]&&other->synthFavourites.count==2);
     [v->synthPreferences removePersistentDomainForName:domain];[v->synthWindow close];[v shutdown];[other shutdown];
-    puts("PASS: all 47 stable model IDs, non-destructive category browsing, parameter help, isolated favourite persistence, empty favourites, project round-trip, keyboard focus/star shortcuts, Plaits page and engine switching");
+    puts("PASS: all 47 stable model IDs, non-destructive category browsing, parameter help, isolated favourite persistence, empty favourites, project round-trip, keyboard focus/star shortcuts, Source and engine switching");
     // BSS and 03: their pages show a slider for every control instead of the model browser.
     {TrackerView* b=[[TrackerView alloc]initWithFrame:NSMakeRect(0,0,1000,840)];[b buildSynthWindow];b->selectedInstrument=6;
      [b useBssEngine:nil];assert(b->synthPatches[6].engine==BssEngine&&b->synthPage==BssEngine);
@@ -65,21 +65,24 @@ int main(){@autoreleasepool {
      NSSlider* drum=nil;for(NSSlider* s in b->bassSliders)if(!s.hidden&&s.tag==0)drum=s;assert(drum&&drum.maxValue==7&&[[b->bassLabels[[b->bassSliders indexOfObject:drum]] stringValue] hasSuffix:@"kick"]);
      assert([b recallSynthPresetID:@"builtin:5:19"]&&b->synthPatches[6].controls==builtInPresets(FmKitEngine)[19].patch.controls&&b->synthPatches[6].controls[0]==3);   // Warehouse Closed Hat
      assert(!b->synthSavePreset.enabled);
-     // The keys: a page each, picked from the page menu; four knobs and a level.
-     [b->synthEnginePage selectItemAtIndex:8];[b synthEnginePageChanged:nil];assert(b->synthPage==PianoEngine);
-     [b useSynthEngine:PianoEngine];assert(b->synthPatches[6].engine==PianoEngine);
+     // The keys: picked from Source, which puts the engine in the slot; four knobs and a level.
+     [b->synthEnginePage selectItemAtIndex:9];[b synthEnginePageChanged:nil];assert(b->synthPage==PianoEngine&&b->synthPatches[6].engine==PianoEngine);
      shown=0;for(NSSlider* s in b->bassSliders)shown+=!s.hidden;assert(shown==KeysControlCount);
      assert([b recallSynthPresetID:@"builtin:8:2"]&&b->synthPatches[6].controls==builtInPresets(PianoEngine)[2].patch.controls);
      assert([[b project][@"instruments"][6][@"type"]isEqual:@"piano"]&&[[b project][@"instruments"][6][@"synth"][@"controls"][@"snap"]intValue]==60);
      // OCKM Mono: its knobs named for the engine it's set to; a new engine starts from its own knobs.
-     [b->synthEnginePage selectItemAtIndex:11];[b synthEnginePageChanged:nil];assert(b->synthPage==MonoEngine);
-     [b useSynthEngine:MonoEngine];assert(b->synthPatches[6].engine==MonoEngine);
+     [b->synthEnginePage selectItemAtIndex:12];[b synthEnginePageChanged:nil];assert(b->synthPage==MonoEngine&&b->synthPatches[6].engine==MonoEngine);
      NSSlider* type=nil;for(NSSlider* s in b->bassSliders)if(!s.hidden&&s.tag==0)type=s;assert(type&&type.maxValue==MonoModels-1);
      type.doubleValue=5;[b bassSliderChanged:type];assert(b->synthPatches[6].controls[0]==5&&b->synthPatches[6].controls[2]==monoDefaults[5][1]);
      BOOL named=NO;for(NSTextField* l in b->bassLabels)named=named||(!l.hidden&&[l.stringValue hasPrefix:@"Character"]);assert(named);
      assert([b recallSynthPresetID:@"builtin:11:27"]&&b->synthPatches[6].controls==builtInPresets(MonoEngine)[27].patch.controls);   // Hoover
      assert([[b project][@"instruments"][6][@"type"]isEqual:@"mono"]);
-     [b showBraidsPage:nil];assert(!b->synthCategory.hidden&&!b->synthSliders[0].hidden&&b->bassSliders[0].hidden);
+     [b useBraidsEngine:nil];assert(b->soundRows.count>SynthModels&&!b->synthSliders[0].hidden&&b->bassSliders[0].hidden);   // Braids: presets, then its models, in the list
+     {NSUInteger row=0;for(;row<b->soundRows.count;row++)if([b->soundRows[row][@"model"]isEqual:@5])break;assert(row<b->soundRows.count);
+      [b->soundList selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:NO];assert(b->synthPatches[6].engine==BraidsEngine&&b->synthPatches[6].model==5);   // a model row plays that model
+      NSUInteger preset=0;for(;preset<b->soundRows.count;preset++)if(b->soundRows[preset][@"id"])break;assert(preset<b->soundRows.count);
+      [b->soundList selectRowIndexes:[NSIndexSet indexSetWithIndex:preset] byExtendingSelection:NO];assert([b->synthPresetOrigins[@6] isEqual:b->soundRows[preset][@"id"]]);   // a preset row recalls it
+      b->soundModeBar.selectedSegment=0;[b soundModeChanged:nil];assert(!b->sampleSettingsView.hidden&&b->soundList.enclosingScrollView.hidden&&b->synthPatches[6].engine==BraidsEngine);}   // Sample side: nothing changes until a sample is chosen
      [b->synthWindow close];[b shutdown];
      puts("PASS: BSS and 03 pages: every control as a slider, presets, engine switching");}
 }return 0;}

@@ -160,21 +160,21 @@ static int chopFromNumberKey(unsigned short keyCode, BOOL shift) {
 -(BOOL)isFlipped{return YES;}
 -(BOOL)acceptsFirstResponder{return YES;}
 -(void)drawRect:(NSRect)rect {
-    SampleEditor* e=self.editor;[[NSColor colorWithCalibratedWhite:.07 alpha:1]setFill];NSRectFill(self.bounds);if(!e->source||e->zoomEnd<=e->zoomStart)return;
+    SampleEditor* e=self.editor;[pal(palBar) setFill];NSRectFill(self.bounds);if(!e->source||e->zoomEnd<=e->zoomStart)return;
     int frames=int(e->source->size()/2),start=e->draft.start,end=e->draft.end<0?frames:e->draft.end;double width=self.bounds.size.width,height=self.bounds.size.height,span=e->zoomEnd-e->zoomStart;
     auto x=[&](int frame){return (frame-e->zoomStart)*width/span;};
-    [[NSColor colorWithCalibratedRed:.1 green:.23 blue:.18 alpha:1]setFill];NSRectFill(NSMakeRect(x(start),0,x(end)-x(start),height));
+    [pal(palSelect) setFill];NSRectFill(NSMakeRect(x(start),0,x(end)-x(start),height));
     if(e->selectedSlice>=0){int sliceStart=0,sliceEnd=0;if([e sliceBounds:e->selectedSlice start:&sliceStart end:&sliceEnd]){[[NSColor colorWithCalibratedRed:.15 green:.35 blue:.55 alpha:.45]setFill];NSRectFill(NSMakeRect(x(sliceStart),0,std::max(1.,x(sliceEnd)-x(sliceStart)),height));}}
     NSBezierPath* wave=[NSBezierPath bezierPath];const auto& pcm=*e->source;
     for(int px=0;px<int(width);px++){int first=e->zoomStart+int(px*span/width),last=std::min(frames,e->zoomStart+int((px+1)*span/width)+1);float peak=0;
         for(int f=first;f<last;f++)peak=std::max({peak,std::abs(pcm[size_t(f)*2]),std::abs(pcm[size_t(f)*2+1])});peak=std::min(1.f,peak);
         [wave moveToPoint:NSMakePoint(px,height*.5-peak*(height*.42))];[wave lineToPoint:NSMakePoint(px,height*.5+peak*(height*.42))];
-    }[[NSColor colorWithCalibratedRed:.55 green:.97 blue:.64 alpha:1]setStroke];[wave stroke];
+    }[pal(palAmber) setStroke];[wave stroke];
     // Fade overlays follow playback direction, including reversed samples.
     int leftFade=e->draft.reverse?e->draft.fadeOut:e->draft.fadeIn,rightFade=e->draft.reverse?e->draft.fadeIn:e->draft.fadeOut;
     NSBezierPath* fades=[NSBezierPath bezierPath];if(leftFade){[fades moveToPoint:NSMakePoint(x(start),height-10)];[fades lineToPoint:NSMakePoint(x(start+leftFade),10)];}if(rightFade){[fades moveToPoint:NSMakePoint(x(end-rightFade),10)];[fades lineToPoint:NSMakePoint(x(end),height-10)];}    [[NSColor colorWithCalibratedRed:1 green:.75 blue:.3 alpha:1]setStroke];fades.lineWidth=2;[fades stroke];
     [e drawBarMarksInWidth:width height:height];
-    for(int i=0;i<(int)e->draft.chops.size();i++){CGFloat cx=x(e->draft.chops[i]);BOOL selected=e->selectedChop==i;NSColor* chop=selected?[NSColor colorWithCalibratedRed:1 green:.78 blue:.35 alpha:1]:[NSColor colorWithCalibratedRed:.35 green:.86 blue:1 alpha:1];
+    for(int i=0;i<(int)e->draft.chops.size();i++){CGFloat cx=x(e->draft.chops[i]);BOOL selected=e->selectedChop==i;NSColor* chop=selected?pal(palGold):pal(palBlue);
         [chop setStroke];NSBezierPath* marker=[NSBezierPath bezierPath];[marker moveToPoint:NSMakePoint(cx,0)];[marker lineToPoint:NSMakePoint(cx,height)];marker.lineWidth=selected?3:1.5;[marker stroke];
         text([NSString stringWithFormat:@"%d",i+1],cx+4,8,11,chop,true);
     }
@@ -218,12 +218,12 @@ static int chopFromNumberKey(unsigned short keyCode, BOOL shift) {
 -(NSRect)tabRect {return NSMakeRect(0,self.endMarker?self.bounds.size.height-25:0,self.bounds.size.width,25);}
 -(NSView*)hitTest:(NSPoint)point {NSPoint p=[self convertPoint:point fromView:self.superview];return NSPointInRect(p,self.bounds)&&(NSPointInRect(p,[self tabRect])||std::abs(p.x-self.markerX)<6)?self:nil;}
 -(void)drawRect:(NSRect)rect {
-    BOOL selected=self.window.firstResponder==self;NSColor* color=selected?[NSColor colorWithCalibratedRed:1 green:.78 blue:.35 alpha:1]:[NSColor colorWithCalibratedRed:.66 green:.95 blue:.78 alpha:1];
+    BOOL selected=self.window.firstResponder==self;NSColor* color=selected?pal(palGold):pal(palGreen);
     [color setStroke];NSBezierPath* line=[NSBezierPath bezierPath];[line moveToPoint:NSMakePoint(self.markerX,0)];[line lineToPoint:NSMakePoint(self.markerX,self.bounds.size.height)];line.lineWidth=selected?3:1.5;[line stroke];
     [color setFill];[[NSBezierPath bezierPathWithRoundedRect:[self tabRect] xRadius:4 yRadius:4]fill];
     SampleEditor* e=self.editor;int frame=self.endMarker?(e->draft.end<0?int(e->source->size()/2):e->draft.end):e->draft.start;
     NSString* title=self.endMarker?@"END":@"START";if(frame<e->zoomStart)title=[@"‹ " stringByAppendingString:title];else if(frame>e->zoomEnd)title=[title stringByAppendingString:@" ›"];
-    [title drawAtPoint:NSMakePoint(7,[self tabRect].origin.y+5) withAttributes:@{NSFontAttributeName:[NSFont boldSystemFontOfSize:11],NSForegroundColorAttributeName:NSColor.blackColor}];
+    [title drawAtPoint:NSMakePoint(7,[self tabRect].origin.y+5) withAttributes:@{NSFontAttributeName:[NSFont boldSystemFontOfSize:11],NSForegroundColorAttributeName:pal(palBg)}];
 }
 -(void)mouseDown:(NSEvent*)event {
     SampleEditor* e=self.editor;if(![e commitFields])return;[self.window makeFirstResponder:self];
@@ -249,12 +249,12 @@ static int chopFromNumberKey(unsigned short keyCode, BOOL shift) {
 -(NSRect)tabRect {return NSMakeRect(0,self.endEdge?self.bounds.size.height-25:0,self.bounds.size.width,25);}
 -(NSView*)hitTest:(NSPoint)point {if(self.hidden)return nil;NSPoint p=[self convertPoint:point fromView:self.superview];return NSPointInRect(p,self.bounds)&&(NSPointInRect(p,[self tabRect])||std::abs(p.x-self.markerX)<6)?self:nil;}
 -(void)drawRect:(NSRect)rect {
-    BOOL selected=self.window.firstResponder==self;NSColor* color=selected?[NSColor colorWithCalibratedRed:.45 green:.82 blue:1 alpha:1]:[NSColor colorWithCalibratedRed:.55 green:.75 blue:.95 alpha:1];
+    BOOL selected=self.window.firstResponder==self;NSColor* color=selected?pal(palBlue):pal(palSoft);
     [color setStroke];NSBezierPath* line=[NSBezierPath bezierPath];[line moveToPoint:NSMakePoint(self.markerX,0)];[line lineToPoint:NSMakePoint(self.markerX,self.bounds.size.height)];line.lineWidth=selected?3:1.5;[line stroke];
     [color setFill];[[NSBezierPath bezierPathWithRoundedRect:[self tabRect] xRadius:4 yRadius:4]fill];
     SampleEditor* e=self.editor;int frame=0,other=0;if(self.endEdge)[e sliceBounds:e->selectedSlice start:&other end:&frame];else [e sliceBounds:e->selectedSlice start:&frame end:&other];
     NSString* title=self.endEdge?@"END":@"START";if(frame<e->zoomStart)title=[@"‹ " stringByAppendingString:title];else if(frame>e->zoomEnd)title=[title stringByAppendingString:@" ›"];
-    [title drawAtPoint:NSMakePoint(6,[self tabRect].origin.y+5) withAttributes:@{NSFontAttributeName:[NSFont boldSystemFontOfSize:11],NSForegroundColorAttributeName:NSColor.blackColor}];
+    [title drawAtPoint:NSMakePoint(6,[self tabRect].origin.y+5) withAttributes:@{NSFontAttributeName:[NSFont boldSystemFontOfSize:11],NSForegroundColorAttributeName:pal(palBg)}];
 }
 -(void)mouseDown:(NSEvent*)event {
     SampleEditor* e=self.editor;if(![e commitFields])return;[self.window makeFirstResponder:self];
@@ -275,9 +275,9 @@ static int chopFromNumberKey(unsigned short keyCode, BOOL shift) {
 @implementation SampleEditor
 -(id)initWithTarget:(id<SampleEditTarget>)owner {
     SampleEditWindow* window=[[SampleEditWindow alloc]initWithContentRect:NSMakeRect(0,0,860,790) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
-    if(!(self=[super initWithWindow:window]))return nil;target=owner;selectedChop=-1;selectedSlice=-1;bpm=120;window.editor=self;window.delegate=self;window.title=@"Sample Editor · OCKM TRKR";window.releasedWhenClosed=NO;window.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];undoEdits=[NSMutableArray array];redoEdits=[NSMutableArray array];NSView* content=window.contentView;
+    if(!(self=[super initWithWindow:window]))return nil;target=owner;selectedChop=-1;selectedSlice=-1;bpm=120;window.editor=self;window.delegate=self;window.title=@"Sample Editor · OCKM TRKR";window.releasedWhenClosed=NO;window.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];window.backgroundColor=pal(palBg);undoEdits=[NSMutableArray array];redoEdits=[NSMutableArray array];NSView* content=window.contentView;
     auto label=[&](NSString* title,NSRect frame){NSTextField* v=[NSTextField labelWithString:title];v.frame=frame;v.maximumNumberOfLines=3;v.lineBreakMode=NSLineBreakByWordWrapping;v.cell.wraps=YES;v.cell.scrollable=NO;[content addSubview:v];return v;};
-    titleLabel=label(@"",NSMakeRect(20,732,820,42));
+    titleLabel=label(@"",NSMakeRect(20,732,820,42));titleLabel.font=[NSFont monospacedSystemFontOfSize:14 weight:NSFontWeightMedium];titleLabel.textColor=pal(palAmber);   // as the Instrument screen's headings
     label(@"1–0 plays chops 1–10. ⇧1–0 plays chops 11–20, and selects that slice. K drops a marker while ⌘P plays, without zooming. ⌥Tab / ⌥⇧Tab moves between chops. ⇧⌘P previews the selected chop.",NSMakeRect(20,688,820,42));
     waveform=[[SampleWaveform alloc]initWithFrame:NSMakeRect(20,482,820,204)];waveform.editor=self;[waveform setAccessibilityLabel:@"Original waveform with trim handles, chop markers, and bar marks."];[content addSubview:waveform];
     auto button=[&](NSString* title,NSRect frame,SEL action){NSButton* b=[NSButton buttonWithTitle:title target:self action:action];b.frame=frame;b.bezelStyle=NSBezelStyleRounded;[content addSubview:b];return b;};
@@ -426,7 +426,7 @@ static int chopFromNumberKey(unsigned short keyCode, BOOL shift) {
         for(int i=first;i<=last;i++){if(i%4==0)continue;double frame=i*beat;if(frame<zoomStart||frame>zoomEnd||frame>frames)continue;CGFloat px=x(frame);[beats moveToPoint:NSMakePoint(px,14)];[beats lineToPoint:NSMakePoint(px,height)];}beats.lineWidth=1;[beats stroke];}
     int first=std::max(0,(int)std::floor((zoomStart-1)/bar)),last=(int)std::ceil(zoomEnd/bar);
     for(int i=first;i<=last;i++){double frame=i*bar;if(frame>frames+0.5||frame<zoomStart-1||frame>zoomEnd+1)continue;BOOL pattern=i%2==0;CGFloat px=x(frame);
-        NSColor* color=pattern?[NSColor colorWithCalibratedRed:1 green:.86 blue:.45 alpha:.95]:[NSColor colorWithCalibratedWhite:1 alpha:.5];
+        NSColor* color=pattern?pal(palGold):pal(palDim);
         [color setStroke];NSBezierPath* line=[NSBezierPath bezierPath];[line moveToPoint:NSMakePoint(px,0)];[line lineToPoint:NSMakePoint(px,height)];line.lineWidth=pattern?2:1;[line stroke];
         if((pattern&&pixelsPerBar<18)||(!pattern&&pixelsPerBar<46))continue;labeled=YES;
         BOOL atEnd=frame>=frames-1;NSString* name=[self barMarkForBar:i+1 atEnd:atEnd];
