@@ -39,6 +39,8 @@ To update, copy the new version over the old one. Your projects and settings are
 
 **To quit**, choose **MENU → Quit to Knulli**, or hold **START** and **SELECT** together for two seconds.
 
+**Battery.** While anything is playing or sounding, or you're pressing buttons, OCKM TRKR runs the handheld's processor at full speed so the audio never stutters. Three seconds after it goes quiet, it lets the processor slow down and redraws the screen less often, which saves a lot of battery while you think. The first button you press brings it straight back to full speed. Even so, quit OCKM TRKR before putting the handheld to sleep, and switch it off from Knulli's menu (or hold the power button) rather than with a short press, which only puts it to sleep and still uses the battery.
+
 <!-- SCREENSHOT: Knulli's Ports list with OCKM TRKR's picture -->
 <!-- SCREENSHOT: the loading screen -->
 

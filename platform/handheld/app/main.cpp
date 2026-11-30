@@ -30,6 +30,7 @@
 #include "Draw.hpp"
 #include "Input.hpp"
 #include "MidiOut.hpp"
+#include "Power.hpp"
 #include "edit/PatternEdit.hpp"
 #include "synth/BuiltInPresets.hpp"
 #include "engine/Stretch.hpp"
@@ -141,6 +142,7 @@ struct Audio {
     float playLevel = 1;   // the instrument's LEVEL
     std::atomic<int> playFrame{-1};
     MidiOut* midi = nullptr;   // told when each buffer is rendered, to time the MIDI it makes
+    std::atomic<bool> extraSounding{false};   // a preview or the sample editor playing, past the engine
 };
 
 void audioCallback(void* user, Uint8* stream, int bytes) {
@@ -166,6 +168,7 @@ void audioCallback(void* user, Uint8* stream, int bytes) {
         }
         a->playFrame.store(pf >= end ? -1 : pf, std::memory_order_relaxed);
     }
+    a->extraSounding.store(a->previewPos + 1 < a->preview.size() || a->playFrame.load(std::memory_order_relaxed) >= 0, std::memory_order_relaxed);
     double spent = double(SDL_GetPerformanceCounter() - start) / double(SDL_GetPerformanceFrequency());
     float load = float(spent / (frames / Rate)), seen = a->worst.load();
     while (load > seen && !a->worst.compare_exchange_weak(seen, load)) {}
@@ -4397,7 +4400,11 @@ int main(int argc, char** argv) {
     size_t step = 0;
     int frames = 0;
     Uint32 pressesDone = 0;
+    Power power;
     while (!app.quit && !stopRequested) {
+        // Resting (nothing sounding, no buttons for three seconds): about ten frames a second,
+        // and a button wakes it at once.
+        if (shot.empty() && power.resting()) SDL_WaitEventTimeout(nullptr, int(Power::RestFrameMs));
         input.beginFrame();
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
@@ -4420,6 +4427,7 @@ int main(int argc, char** argv) {
             const int before = midiOut.count();
             if (midiOut.scan()) app.say(midiOut.count() > before ? "MIDI out " + std::to_string(midiOut.count()) + ": " + midiOut.name(midiOut.count() - 1) : "A MIDI device was taken out");
         }
+        power.update(!shot.empty() || input.active() || !app.engine->idle.load(std::memory_order_relaxed) || audio.extraSounding.load(std::memory_order_relaxed));
         app.handle(input);
         // Always a way out: hold Start + Select for two seconds.
         if (input.heldFor(Start) > 2000 && input.heldFor(Select) > 2000) { printf("Start + Select held: quitting.\n"); app.quit = true; }

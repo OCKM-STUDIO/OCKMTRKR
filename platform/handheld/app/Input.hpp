@@ -111,6 +111,8 @@ public:
         if (heldBtn >= 0) pendingRelease.push_back(Btn(heldBtn));
     }
     bool held(Btn b) const { return down[b]; }
+    // In use this frame: a press, a release, or anything held.
+    bool active() const { if (!pressed_.empty() || !released_.empty()) return true; for (bool d : down) if (d) return true; return false; }
     const std::vector<Btn>& pressed() const { return pressed_; }
     const std::vector<Btn>& released() const { return released_; }
     // How long a button has been held, in milliseconds (0 if it isn't).

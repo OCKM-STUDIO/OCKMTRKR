@@ -577,6 +577,12 @@ public:
     float squeeze=1;   // audio thread only: see reportLoad
     // Updated once per render: voices sounding, and their cost as a share of the budget (0 when unlimited).
     std::atomic<int> voicesSounding{0};
+    // Idle: stopped, no voice sounding, nothing held on the live bus, and the output silent
+    // (under -120 dB) for a second, so every tail has rung out. Then a render only keeps the
+    // clock: no mixer, no effects, just silence, which costs next to nothing. The platform can
+    // let the processor slow down while it is so. Any command wakes it, before its frames.
+    std::atomic<bool> idle{false};
+    long quietFrames=0;   // audio thread only
     // The jam as last stepped, for the screen: each track's clip (-1 stopped), what's waiting
     // (-2 nothing, -1 a stop, else a pattern), its next row, and the clock in steps.
     std::array<std::atomic<int>,Tracks> jamClip{},jamCued{},jamPosition{};
@@ -611,7 +617,19 @@ public:
     void render(float* out,unsigned frames) {
         if(overflow.exchange(false)){resetVoices();playing=false;read.store(write.load(std::memory_order_acquire));}
         auto r=read.load(std::memory_order_relaxed),w=write.load(std::memory_order_acquire);
+        const bool woken=r!=w;
         while(r!=w){command((*queue)[r]);r=(r+1)%queue->size();}read.store(r,std::memory_order_release);
+        if(woken)quietFrames=0;
+        if(!woken&&quietFrames>=long(Rate)&&!playing.load(std::memory_order_relaxed)&&!live.effects()&&throwLevel<=0
+           &&std::none_of(voices.begin(),voices.end(),[](const Voice& v){return v.active;})){
+            std::fill(out,out+size_t(frames)*2,0.f);
+            for(unsigned i=0;i<frames;i++,frameClock++)midiClockFrame();   // a clock sent while stopped keeps going
+            framesDone.store(frameClock,std::memory_order_release);
+            if(!idle.load(std::memory_order_relaxed)){peak=0;for(auto& m:trackPeaks)m.store(0,std::memory_order_relaxed);voicesSounding.store(0,std::memory_order_relaxed);}
+            idle.store(true,std::memory_order_relaxed);
+            return;
+        }
+        idle.store(false,std::memory_order_relaxed);
         float p=0;std::array<float,Tracks> meterPeaks{};
         for(unsigned i=0;i<frames;i++,frameClock++) {
             midiClockFrame();
@@ -735,6 +753,7 @@ public:
             p=std::max({p,std::abs(out[2*i]),std::abs(out[2*i+1])});
         }
         framesDone.store(frameClock,std::memory_order_release);
+        quietFrames=p<1e-6f?quietFrames+long(frames):0;
         peak=p;for(int t=0;t<Tracks;t++)trackPeaks[t].store(meterPeaks[t],std::memory_order_relaxed);
         int sounding=0;float used=fxCost;for(const auto& v:voices)if(v.active&&!v.stolen){sounding++;used+=v.cost;}
         voicesSounding.store(sounding,std::memory_order_relaxed);voiceLoad.store(budget.limited()?used/budgetLimit():0.f,std::memory_order_relaxed);
