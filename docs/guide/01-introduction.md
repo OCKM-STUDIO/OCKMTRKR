@@ -1,6 +1,6 @@
 # 1. What OCKM TRKR is
 
-> **OCKM TRKR is in beta.** The features are locked while it's tested: what this guide describes is what you get, and nothing new will be added until the beta ends. Details may still change before the first full release. Your feedback is welcome, especially about anything that confuses you or doesn't work as described.
+> **OCKM TRKR is in beta.** The features are locked while it's tested: what this guide describes is what you get, and nothing new will be added until the beta ends. Details may still change before the first full release. Your feedback is welcome, especially about anything that confuses you or doesn't work as described. Send it as a [GitHub issue](https://github.com/OCKM-STUDIO/OCKMTRKR/issues).
 
 OCKM TRKR is a tracker: a music sequencer where you write notes in a grid that runs from top to bottom, one row at a time. It plays samples and has a set of built-in synths.
 

@@ -63,10 +63,11 @@ To build it yourself, see [Building and testing](docs/dev/building.md).
 
 ## Beta testing
 
-Thank you for trying it. When something goes wrong, please send:
+Thank you for trying it. Please report bugs and suggestions as [GitHub issues](https://github.com/OCKM-STUDIO/OCKMTRKR/issues), one issue a problem. When something goes wrong, include:
 
 - **what you did and what happened**, and what you expected instead;
 - **the project file** (`.trkr`);
+- **which device** (Mac or handheld) and which beta version;
 - **on the handheld, the log**: `ockmtrkr/log.txt` in the ports folder, from the session where it went wrong (it's replaced each time the app starts).
 
 Suggestions are welcome too, but new features will wait until after the beta.

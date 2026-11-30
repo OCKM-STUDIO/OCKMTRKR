@@ -2,7 +2,7 @@
 
 > **OCKM TRKR is in beta.** The features are locked for beta testing: this guide describes what's there now, and nothing new will be added until the beta ends. Some details may still change before the first full release. If something doesn't work as the guide says, or you'd like something to work differently, please send your feedback.
 
-<!-- CHECK: where should beta testers send feedback (an email address, a form, GitHub issues)? Add it here and in chapter 1. -->
+Report bugs and send suggestions as [GitHub issues](https://github.com/OCKM-STUDIO/OCKMTRKR/issues). [Reporting a bug](13-practicalities.md#reporting-a-bug) says what to include.
 
 *Updated 30 November 2026. First drafted 28 November 2026.*
 

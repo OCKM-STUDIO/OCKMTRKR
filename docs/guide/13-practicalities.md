@@ -230,4 +230,4 @@ This is a beta, so bugs are expected, and every report helps. When something goe
 
 If the handheld crashed or froze, the project as it was a few seconds before is in `ockmtrkr/projects/.recovery.trkr` (a hidden file). Send that too.
 
-<!-- CHECK: where should beta testers send reports (an email address, a form, a forum)? And is there anything from the Mac worth asking for, such as a crash report from Console? -->
+Open a [GitHub issue](https://github.com/OCKM-STUDIO/OCKMTRKR/issues) for each problem, and attach the files to it. Zip a folder first, as GitHub won't take one on its own. If the Mac app crashed, macOS offers to send Apple a report: click **Report…** and copy the text into the issue too.
