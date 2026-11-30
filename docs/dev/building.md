@@ -90,7 +90,7 @@ SDL_AUDIODRIVER=dummy ./build/bench/platform/handheld/ockm-trkr --press "SELECT+
 ## The guide's pictures
 
 - **The demo project.** `examples/Guide demo.trkr` is made by `core/bench/make_guide_demo.cpp`. Run `./build/bench/core/make_guide_demo examples` to remake it.
-- **Handheld screens.** Take them with `--shot` as above. They're 640 × 480.
+- **Handheld screens.** `tools/guide-shots.sh` retakes them all in the NEON colour scheme, into `docs/images` (pass another scheme's name to use that instead). They're 640 × 480.
 - **Mac screens.** The Mac editor test draws each of the six areas with a project loaded:
 
   ```bash
