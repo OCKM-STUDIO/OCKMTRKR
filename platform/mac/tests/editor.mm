@@ -227,6 +227,9 @@ int main(){@autoreleasepool {
       assert([t jamKey:press(51,@"\x7f",NSEventModifierFlagShift,NO)]);run();assert(!t->engine.jamActive);
       [t jamKey:press(6,@"z",0,NO)];[t showTab:TabPattern];assert(t->liveHeld==0);}   // leaving lets go
      // A look at each area, when asked for (OCKM_SNAPSHOTS=folder).
+     // OCKM_SNAPSHOT_PROJECT=file.trkr: that project in the pictures (the user guide's demo).
+     if(const char* file=getenv("OCKM_SNAPSHOT_PROJECT"))if(getenv("OCKM_SNAPSHOTS")){NSData* d=[NSData dataWithContentsOfFile:@(file)];id json=d?[NSJSONSerialization JSONObjectWithData:d options:0 error:nil]:nil;assert(json&&[t restoreProject:json]);[t showTab:TabPattern];[t message:@""];
+         NSWindow* w=[[NSWindow alloc]initWithContentRect:t.frame styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];w.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];w.contentView=t;[w orderFront:nil];[w makeKeyWindow];}
      if(const char* dir=getenv("OCKM_SNAPSHOTS"))for(int a=0;a<TrackerTabs;a++){[t chooseTab:a];[t layoutSubtreeIfNeeded];NSBitmapImageRep* rep=[t bitmapImageRepForCachingDisplayInRect:t.bounds];[t cacheDisplayInRect:t.bounds toBitmapImageRep:rep];
          [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:[NSString stringWithFormat:@"%s/area%d.png",dir,a] atomically:YES];}
      printf("PASS: the six areas: tabs, Mixer and Song inside, Pattern's controls kept as they were\n");}

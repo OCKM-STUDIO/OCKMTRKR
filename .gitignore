@@ -2,6 +2,7 @@ build/
 vendor/tracker-ce/
 .DS_Store
 *.trkr
+!examples/*.trkr
 *.trackermac
 # Test projects are part of the repo; everyone's own projects stay out.
 !tests/fixtures/*.trkr

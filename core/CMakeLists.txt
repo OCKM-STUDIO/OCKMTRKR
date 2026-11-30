@@ -80,6 +80,9 @@ target_link_libraries(voice_bench PRIVATE ockm_core)
 # The Shape demo: a small project and its audio (see bench/make_shape_demo.cpp).
 add_executable(make_shape_demo bench/make_shape_demo.cpp)
 target_link_libraries(make_shape_demo PRIVATE ockm_core)
+# The user guide's demo project (see bench/make_guide_demo.cpp).
+add_executable(make_guide_demo bench/make_guide_demo.cpp)
+target_link_libraries(make_guide_demo PRIVATE ockm_core)
 
 # Renders every built-in synth preset to WAV for listening (see bench/preset_render.cpp).
 add_executable(preset_render bench/preset_render.cpp)
