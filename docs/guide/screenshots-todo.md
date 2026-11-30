@@ -1,76 +1,50 @@
-# Screenshots to take
+# Screenshots still to take
 
-Each one is also marked in its chapter with an HTML comment (`<!-- SCREENSHOT: … -->`) where it should go.
+Most screens are in the guide now, in `docs/images`. They come from the demo project, `examples/Guide demo.trkr`; [building.md](../dev/building.md#the-guides-pictures) says how to make them again.
 
-A tip: make one demo project first, with named patterns (INTRO, GROOVE, DROP…), named tracks (KICK, HATS, BASS, CHORDS…), an 03 bass with a motion, a chopped drum loop, a Rhodes and a few song entries. Then every screenshot comes from the same project and the guide feels like one story.
+Each picture still missing is marked in its chapter with an HTML comment (`<!-- SCREENSHOT: … -->`), listed here. Some need a real device or a sample loaded (the Ports list, the sample editor, System Settings), so they can't be made automatically.
 
-Handheld screenshots at the native 640 × 480. Mac screenshots of the window only (⇧⌘4, then Space).
+## 02-how-it-is-organised.md
 
-## Getting around (chapter 3)
+- [ ] a diagram version of this tree, for the website
 
-- [ ] Handheld: the top bar and tab bar, Pattern selected, playing (so P03 R12 shows).
-- [ ] Mac: the tab bar and the transport strip.
+## 04-project.md
 
-## Project (chapter 4)
+- [ ] handheld Project, inside a track, cursor on MOTION
 
-- [ ] Handheld: PATTERNS level, four or five named patterns, one played by the song several times.
-- [ ] Handheld: inside a track, cursor on MOTION, a motion assigned.
-- [ ] Mac: Project area with a pattern and a track chosen, a motion and a track effect showing.
+## 06-instrument.md
 
-## Pattern (chapter 5)
+- [ ] handheld "what goes here?" menu, open on Bass…
+- [ ] handheld EQ box, MID chosen
 
-- [ ] Handheld: playing, four tracks with notes, cursor on an effect value so the info line explains it.
-- [ ] Mac: a busy pattern, one track with two note columns.
+## 08-jam.md
 
-## Instrument (chapter 6)
+- [ ] handheld Jam with L2 held, showing the live effect hints and the underlined tracks
 
-- [ ] Handheld: list on the left with a mix of type letters (S, #, b, 3, F, K), a sample's settings on the right.
-- [ ] Mac: Instrument area, an 03 showing its Sound section.
+## 10-samples.md
 
-## Mixer (chapter 7)
+- [ ] handheld sample browser, inside a folder, previewing
+- [ ] Mac Library, filtered to kicks
+- [ ] handheld sample editor, a drum loop chopped into 8, cursor on CHOPS
+- [ ] Mac sample editor, a loop with chops and bar lines
 
-- [ ] Handheld: playing, one track soloed, cursor on the RV strip so its settings show underneath.
-- [ ] Mac: Mixer area, playing, meters moving.
+## 11-synths.md
 
-## Jam (chapter 8)
+- [ ] handheld preset list open over the synth editor
+- [ ] Mac synth editor on the Instrument screen, a Plaits with its PRESET, MODEL and tone rows
+- [ ] handheld synth editor for a MIDI out instrument, OUT and CHANNEL rows and the "Sends to" line naming the device
 
-- [ ] Handheld: three or four tracks playing from different patterns, one clip blinking (waiting to launch).
-- [ ] Handheld: L2 held, showing the live-effect hints and the underlined tracks.
-- [ ] Mac: Jam area, playing.
+## 12-shaping-the-sound.md
 
-## Song (chapter 9)
+- [ ] handheld instrument settings, the SHAPE row on ARP MINOR
+- [ ] handheld Shape page, Arp minor: TSP 0 3 7 looping at 1/32, PRESET ARP MINOR at the top right
+- [ ] Mac Shape page on the Instrument screen, the same arpeggio
+- [ ] handheld motion list over the instrument settings, two 03 motions and + New motion
+- [ ] handheld EQ box open over the instrument settings
 
-- [ ] Handheld: about ten entries with a few repeats, playing.
-- [ ] Mac: Song area.
+## 13-practicalities.md
 
-## Samples (chapter 10)
-
-- [ ] Handheld: the sample browser inside a folder, previewing.
-- [ ] Mac: the Library, filtered to kicks.
-- [ ] Handheld: the sample editor, a drum loop chopped into 8, cursor on CHOPS.
-- [ ] Mac: the sample editor, a loop with chops and bar lines.
-
-## Synths (chapter 11)
-
-- [ ] Handheld: synth editor, an 03 on its MAIN page.
-- [ ] Handheld: the preset list open over the synth editor.
-- [ ] Mac: Sound section, Plaits page, with the Category and Model menus.
-
-## Shaping the sound (chapter 12)
-
-- [ ] Handheld: table with an arpeggio (TSP 0, 4, 7, looping at 1/32).
-- [ ] Mac: Table section, the same arpeggio.
-- [ ] Handheld: motion editor, an 03 motion with cutoff, env mod and resonance lanes, playing (green arrow showing).
-- [ ] Handheld: the EQ box open. (Not yet marked in the chapter.)
-- [ ] Handheld: a track's FX 1 set to a phaser. (Not yet marked in the chapter.)
-
-## Practicalities (chapter 13)
-
-- [ ] Knulli's Ports list with OCKM TRKR's picture.
-- [ ] The loading screen.
-
-## Diagrams to draw
-
-- [ ] Chapter 2: the project tree (project → patterns → tracks → steps; instruments; song; motions; mixer).
-- [ ] Chapter 12: the signal path (note → instrument → filter → drive → EQ → sends → track effects → level and pan → master).
-- [ ] Chapter 8: a jam grid sketch showing clips of different lengths looping against each other.
+- [ ] System Settings, Privacy & Security, with the Open Anyway button for OCKM TRKR
+- [ ] Knulli's Ports list with OCKM TRKR's picture
+- [ ] the loading screen
+- [ ] Mac Export Audio sheet

@@ -8,12 +8,13 @@ Here is what's inside a project, from the biggest part to the smallest.
 PROJECT
 ├── Patterns (up to 32)
 │   └── 16 tracks each
-│       └── steps: note, instrument, velocity, effect
-├── Song: the patterns in order
-├── Instruments (48 slots): samples or synths
-│   ├── Table: shapes every note the instrument plays
-│   └── Effects: filter, drive, EQ, sends
-├── Motions (up to 32): controls that move with the pattern
+│       └── steps (up to 64): note, instrument, velocity, effect
+├── Tracks: a name, note columns and two track effects, the same in every pattern
+├── Song: the patterns in order (up to 128 entries)
+├── Instruments (48 slots): samples, synths or MIDI out
+│   ├── Shape: runs on every note the instrument plays
+│   └── Effects: filter, drive, EQ, delay and reverb sends
+├── Motions (M01–M32): controls that move with the pattern
 └── Mixer: a level, pan, mute and solo for each track
 ```
 
@@ -25,7 +26,7 @@ A **pattern** is a short loop of music, usually a bar or two. It has **16 tracks
 
 Each row is one **step**. Four steps make a beat, so 16 steps is one bar. A pattern can be 1 to 64 steps long. New patterns start at 32 steps (two bars), and you can change that.
 
-A project can hold up to 32 patterns. A verse, a chorus and a break are three patterns.
+A project can hold up to 32 patterns, numbered 01 to 32. A verse, a chorus and a break are three patterns.
 
 ## Tracks and steps
 
@@ -38,11 +39,11 @@ A **track** is one lane in a pattern: the kick, say, or the bass. On each step a
 
 A track plays one note at a time. If you need chords, a track can have up to four **note columns**, each playing its own note. There's also a chord effect that plays a whole chord from one note.
 
-A track's name, its number of note columns and its track effects are the same in every pattern. Its notes are different in each.
+A track's name, its number of note columns and its two **track effects** (such as chorus, phaser or delay) are the same in every pattern. Its notes, and the motion it runs, are different in each.
 
 ## The song
 
-The **song** is the patterns in the order they play: intro, verse, verse, chorus, and so on. Each entry in the song plays one pattern once. A pattern can appear as many times as you like. Change the pattern and every place it appears changes too.
+The **song** is the patterns in the order they play: intro, verse, verse, chorus, and so on. It can have up to 128 entries. Each entry in the song plays one pattern once. A pattern can appear as many times as you like. Change the pattern and every place it appears changes too.
 
 ## The jam
 
@@ -52,25 +53,28 @@ The song and the jam are two ways of playing the same patterns. You use one or t
 
 ## Instruments
 
-An **instrument** is a sound. The project has **48 instrument slots**. Each slot holds one of:
+An **instrument** is a sound. The project has **48 instrument slots**, 01 to 48. Each slot holds one of:
 
 - a **sample**: an audio file, played at different pitches, or cut into slices;
-- a **synth**: one of the built-in sound engines, such as an acid bass, a Rhodes or an FM kick.
+- a **synth**: one of the built-in sound engines, such as an acid bass, a Rhodes or an FM kick;
+- a **MIDI out** instrument, which plays a hardware synth plugged into the handheld's USB port (handheld only).
 
 Any track can play any instrument, and a track can change instrument from step to step.
 
 Each instrument also has its own:
 
 - **effects**: a filter, drive, a three-band EQ, and sends to the shared delay and reverb;
-- **table**: a short list of rows that runs on every note it plays, for arpeggios, gates and pitch drops.
+- **shape**: a short list of up to 16 rows that runs on every note it plays, for arpeggios, gates, wobbles and pitch drops. You can start from a ready-made one, such as *Arp minor*, *Gate 1/16* or *Pitch drop*.
+
+A single step can also play its note with a ready-made shape of its own, using the **S** step effect, without changing the instrument.
 
 ## Motions
 
-A **motion** moves an instrument's controls in time with the pattern: the cutoff rising over a bar, say, or the resonance stepping up and down.
+A **motion** moves up to four of an instrument's controls in time with the pattern: the cutoff rising over a bar, say, or the resonance stepping up and down. It can be up to 64 steps long.
 
-A table belongs to each note and starts again with every note. A motion belongs to the bar: step 5 of the pattern is step 5 of the motion, whatever the notes are doing.
+A shape belongs to each note and starts again with every note. A motion belongs to the bar: step 5 of the pattern is step 5 of the motion, whatever the notes are doing. A shorter motion loops.
 
-A project can hold up to 32 motions. You choose which motion each track runs in each pattern.
+A project can hold up to 32 motions, M01 to M32. Each is made for one kind of sound: a motion made for the 03 bass moves any 03 instrument, and one made for samples moves any sample. You choose which motion each track runs in each pattern, and the **M** step effect switches to another from any step.
 
 ## The mixer
 

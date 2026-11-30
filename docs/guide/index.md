@@ -1,6 +1,10 @@
 # OCKM TRKR user guide
 
-*First draft, 28 November 2026.*
+> **OCKM TRKR is in beta.** The features are locked for beta testing: this guide describes what's there now, and nothing new will be added until the beta ends. Some details may still change before the first full release. If something doesn't work as the guide says, or you'd like something to work differently, please send your feedback.
+
+<!-- CHECK: where should beta testers send feedback (an email address, a form, GitHub issues)? Add it here and in chapter 1. -->
+
+*Updated 30 November 2026. First drafted 28 November 2026.*
 
 This guide is for musicians who are new to OCKM TRKR. It starts with how the app is organised, then walks through each screen, then goes into the sounds and the controls in detail.
 
@@ -27,7 +31,7 @@ You don't need to have used a tracker before. If you have, skim the first two ch
 
 10. [Samples](10-samples.md)
 11. [Synths](11-synths.md)
-12. [Shaping the sound: step effects, tables, motion and effects](12-shaping-the-sound.md)
+12. [Shaping the sound: step effects, shapes, motion and effects](12-shaping-the-sound.md)
 
 **Part 4: Practicalities**
 
@@ -49,4 +53,4 @@ On the handheld:
 - **SELECT**, **START** and **MENU** are the small buttons.
 - **L1**, **R1**, **L2** and **R2** are the shoulder buttons.
 
-On the Mac, **⌘** is Command, **⌥** is Option and **⇧** is Shift.
+On the Mac, **⌘** is Command, **⌥** is Option and **⇧** is Shift. **←→↑↓** are the arrow keys.
