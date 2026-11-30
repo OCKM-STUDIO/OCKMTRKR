@@ -4,7 +4,7 @@
 //
 // So far: the screen framework, the Pattern screen, and the Instrument screen
 // with its sample browser. Song, Synth, Sample editor, Mixer and Project
-// screens are placeholders. Button map: docs/HANDHELD_PLAN.md and the
+// screens are placeholders. Button map: docs/dev/HANDHELD_PLAN.md and the
 // approved design canvas. Saving comes later.
 
 #include <SDL.h>

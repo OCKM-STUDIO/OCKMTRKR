@@ -1,4 +1,6 @@
-# OCKM TRKR
+# OCKM TRKR: detailed notes (developer reference)
+
+> **Note (30 November 2026):** this was the project README until the beta. It is a long, detailed reference written mostly about the Mac app before its rework into six tabs, and parts of it are out of date (for example the Scope section, the Table name, now Shape, and the Mac's old panels). For how the app works now, read the [user guide](../guide/index.md). For building and testing, read [building.md](building.md).
 
 A personal macOS sampler with Braids, Plaits and Rings synthesizers and a simplified tracker interface. This first prototype is a new native Mac implementation; it does **not** run the Polyend firmware, original UI, sequencer, or audio engine. The upstream source was inspected and is retained under `vendor/tracker-ce` as a reference for future porting work (commit `998b06d40bd0d99de9ce92874bf2732298ca3fa7`). No Polyend code or proprietary synth libraries are linked. The MIT-licensed Braids and Plaits DSP by Emilie Gillet are vendored separately and built into the app; see THIRD_PARTY_NOTICES.md for pinned revisions and the documented local Braids fix.
 
@@ -372,7 +374,7 @@ Edits apply to **every step in every pattern using that instrument slot**. Apply
 
 The app and adapter use the MIT licence in `LICENSE`; Braids/stmlib retain their original MIT notices in `vendor/braids` and `THIRD_PARTY_NOTICES.md`. The notices are also copied into the built app. Everything needed for the Mac build is local: Xcode Command Line Tools are the only build prerequisite; no network downloads or sample packs are required.
 
-The source lives in the `OCKM-STUDIO/OCKMTRKR` repository. The platform-neutral engine and synth adapters are in `core/`, the Mac app (source, tests, icon, `Info.plist`) is in `platform/mac/`, and the vendored DSP is in `vendor/braids` and `vendor/plaits`. See `docs/ARCHITECTURE.md` for the layout and the handheld plan. Exclude `build`, the reference-only `vendor/tracker-ce`, local projects, personal samples, recovery data and Sample Play's catalogue. `.gitignore` covers the generated build and local project files. The default sample folder is relative to the current user's home; **Choose file…** works on Macs without that library. Distributing a signed/notarized app is a separate later step.
+The source lives in the `OCKM-STUDIO/OCKMTRKR` repository. The platform-neutral engine and synth adapters are in `core/`, the Mac app (source, tests, icon, `Info.plist`) is in `platform/mac/`, and the vendored DSP is in `vendor/braids` and `vendor/plaits`. See `docs/dev/ARCHITECTURE.md` for the layout and the handheld plan. Exclude `build`, the reference-only `vendor/tracker-ce`, local projects, personal samples, recovery data and Sample Play's catalogue. `.gitignore` covers the generated build and local project files. The default sample folder is relative to the current user's home; **Choose file…** works on Macs without that library. Distributing a signed/notarized app is a separate later step.
 
 ## Verification
 
