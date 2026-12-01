@@ -116,6 +116,12 @@ int main(){@autoreleasepool {
      assert([n startNewProject]);assert([[n project]isEqual:fresh]);assert(!n->changed);assert(!n->projectURL);assert(!n->patternUndo.canUndo);assert(n->patterns.size()==1);
      NSDictionary* saved=[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfURL:n->recoveryURL] options:0 error:nil];assert([saved[@"savedProjectPath"]isEqual:@""]&&![saved[@"hasUnsavedChanges"]boolValue]);
      [n shutdown];puts("PASS: New Project resets to launch state, clears path and undo, writes recovery");}
+    // The shared fixture that core/tests/project.cpp reads must be a project the Mac accepts,
+    // and saving it again must give back the same project.
+    {TrackerView* f=[[TrackerView alloc]initWithFrame:NSMakeRect(0,0,1000,800)];f->recoveryURL=[dir URLByAppendingPathComponent:@"Fixture.trackermac"];
+     NSDictionary* fixture=[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfFile:@"tests/fixtures/demo-v12.trackermac"] options:0 error:nil];assert(fixture);
+     assert([f restoreProject:fixture]);assert([[f project]isEqual:fixture]);
+     [f shutdown];puts("PASS: tests/fixtures/demo-v12.trackermac opens on the Mac and saves back unchanged");}
     // Unwritable destination leaves recovery pending.
     a->recoveryURL=[wav URLByAppendingPathComponent:@"bad.trackermac"];[a markChanged];assert(![a writeRecovery]);assert(a->recoveryPending);
     [a shutdown];[b shutdown];[c shutdown];

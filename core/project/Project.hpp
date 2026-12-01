@@ -1,0 +1,278 @@
+#pragma once
+// OCKM TRKR projects (.trackermac) in plain C++: read, find samples, load into the Engine.
+// Reads versions 8 to 12, as saved by the Mac app since patterns gained a bank and
+// note columns. Older projects: open and save them once on the Mac.
+// The checks mirror the Mac's normalizeProject (platform/mac/src/ProjectFormat.hpp).
+#include <array>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <sstream>
+#include <string>
+#include <vector>
+#include "engine/Engine.hpp"
+#include "project/Json.hpp"
+#include "project/Wav.hpp"
+
+namespace tracker {
+
+struct InstrumentSpec {
+    std::string type = "sample";   // "sample", "braids" or "plaits"
+    std::string path;              // where the Mac found the sample; empty for demos and synths
+    int root = 60, demo = -1;
+    bool oneShot = false;
+    InstrumentFX fx;
+    SynthPatch synth;
+    SampleEdit edit;
+    bool isSynth() const { return type != "sample"; }
+};
+
+struct Project {
+    int version = 12, bpm = 120, volume = 80, swing = 50;
+    DelaySettings delay;
+    std::array<TrackMix, Tracks> mixer{};
+    std::array<InstrumentSpec, Instruments> instruments{};
+    std::vector<PatternData> patterns;
+    std::vector<int> patternLengths;
+    std::array<int, Tracks> columns{};
+    std::vector<int> song;
+};
+
+namespace project_detail {
+inline bool fail(std::string& error, const std::string& why) { error = why; return false; }
+}
+
+inline bool parseProject(const std::string& text, Project& out, std::string& error) {
+    using project_detail::fail;
+    Json p;
+    std::string why;
+    if (!parseJson(text, p, why)) return fail(error, "That file isn't valid JSON (" + why + ").");
+    if (!p.isObject() || !p["version"].isInt(1, 12)) return fail(error, "That isn't an OCKM TRKR project (supported versions: 8 to 12).");
+    const int version = p["version"].toInt();
+    if (version < 8) return fail(error, "This project is from an older OCKM TRKR (version " + std::to_string(version) + "). Open it on the Mac and save it once to update it.");
+    const int maxEffect = version >= 11 ? int(Slice) : int(Colour);
+    Project r;
+    r.version = version;
+
+    if (!p["bpm"].isInt(40, 240) || !p["volume"].isInt(0, 100) || !p["swing"].isInt(50, 75)) return fail(error, "The tempo, volume or swing is out of range.");
+    r.bpm = p["bpm"].toInt(); r.volume = p["volume"].toInt(); r.swing = p["swing"].toInt();
+
+    const Json& d = p["delay"];
+    if (!d["division"].isInt(0, 4) || !d["feedback"].isInt(0, 85) || !d["mix"].isInt(0, 100)) return fail(error, "The delay settings are out of range.");
+    r.delay = {d["division"].toInt(), d["feedback"].toInt(), d["mix"].toInt()};
+
+    const Json& mix = p["mixer"];
+    if (!mix.isArray() || mix.size() != size_t(Tracks)) return fail(error, "The mixer needs 16 tracks.");
+    for (int t = 0; t < Tracks; t++) {
+        const Json& m = mix[size_t(t)];
+        if (!m["level"].isInt(0, MaxTrackLevel) || !m["pan"].isInt(0, 100) || !m["mute"].isInt(0, 1) || !m["solo"].isInt(0, 1)) return fail(error, "Mixer track " + std::to_string(t + 1) + " is out of range.");
+        r.mixer[size_t(t)] = {m["level"].toInt(), m["pan"].toInt(), m["mute"].toInt() != 0, m["solo"].toInt() != 0};
+    }
+
+    const Json& bank = p["instruments"];
+    if (!bank.isArray() || bank.size() != size_t(Instruments)) return fail(error, "The project needs 48 instruments.");
+    for (int i = 0; i < Instruments; i++) {
+        const Json& in = bank[size_t(i)];
+        const std::string where = "Instrument " + std::to_string(i + 1);
+        InstrumentSpec& s = r.instruments[size_t(i)];
+        if (!in["path"].isString() || !in["root"].isInt(0, 127) || !in["oneShot"].isInt(0, 1) || !in["demo"].isInt(-1, 3)) return fail(error, where + " is not valid.");
+        if (!in["filter"].isInt(0, 2) || !in["cutoff"].isInt(0, 100) || !in["send"].isInt(0, 100)) return fail(error, where + " has effects out of range.");
+        s.path = in["path"].string; s.root = in["root"].toInt(); s.oneShot = in["oneShot"].toInt() != 0; s.demo = in["demo"].toInt();
+        if (!s.path.empty() && s.demo != -1) return fail(error, where + " has both a sample and a demo sound.");
+        s.fx = {in["filter"].toInt(), in["cutoff"].toInt(), in["send"].toInt()};
+        s.type = in["type"].string;
+        const bool plaits = s.type == "plaits", braids = s.type == "braids";
+        if (s.type != "sample" && !braids && !(plaits && version >= 12)) return fail(error, where + " has an unknown type.");
+        const Json& patch = in["synth"];
+        if (!patch.isObject() || !patch["model"].isInt(0, (plaits ? PlaitsModels : SynthModels) - 1)) return fail(error, where + " has an invalid synth model.");
+        for (const char* key : {"timbre", "colour", "attack", "decay", "sustain", "release"})
+            if (!patch[key].isInt(0, 100)) return fail(error, where + " has synth settings out of range.");
+        if (patch.has("harmonics") && !patch["harmonics"].isInt(0, 100)) return fail(error, where + " has synth settings out of range.");
+        if (plaits && !patch.has("harmonics")) return fail(error, where + " is missing Plaits harmonics.");
+        if ((braids || plaits) && (!s.path.empty() || s.demo != -1 || s.oneShot || s.root != 60)) return fail(error, where + " mixes a synth with sample settings.");
+        SynthPatch& sp = s.synth;
+        sp.model = patch["model"].toInt(); sp.timbre = patch["timbre"].toInt(); sp.colour = patch["colour"].toInt();
+        sp.attack = patch["attack"].toInt(); sp.decay = patch["decay"].toInt(); sp.sustain = patch["sustain"].toInt(); sp.release = patch["release"].toInt();
+        if (patch.has("harmonics")) sp.harmonics = patch["harmonics"].toInt();
+        sp.engine = plaits ? PlaitsEngine : BraidsEngine;
+
+        if (version >= 9) {
+            const Json& e = in["sampleEdit"];
+            if (!e.isObject()) return fail(error, where + " is missing its sample edit.");
+            for (const char* key : {"start", "fadeIn", "fadeOut"}) if (!e[key].isInt(0, 2884096)) return fail(error, where + " has a sample edit out of range.");
+            if (!e["end"].isInt(-1, 2884096) || !e["reverse"].isInt(0, 1) || !e["normalize"].isInt(0, 1)) return fail(error, where + " has a sample edit out of range.");
+            s.edit.start = e["start"].toInt(); s.edit.end = e["end"].toInt(); s.edit.fadeIn = e["fadeIn"].toInt(); s.edit.fadeOut = e["fadeOut"].toInt();
+            s.edit.reverse = e["reverse"].toInt() != 0; s.edit.normalize = e["normalize"].toInt() != 0;
+            if (version >= 11) {
+                const Json& chops = e["chops"];
+                if (!chops.isArray() || chops.size() > size_t(MaxChops)) return fail(error, where + " has too many chops.");
+                int previous = s.edit.start;
+                for (const Json& marker : chops.array) {
+                    if (!marker.isInt(previous + 1, s.edit.end == -1 ? 2884096 : s.edit.end - 1)) return fail(error, where + " has chops out of order.");
+                    previous = marker.toInt();
+                    s.edit.chops.push_back(previous);
+                }
+            }
+            if (s.edit.end != -1 && !validSampleEdit(s.edit, s.edit.end)) return fail(error, where + " has an invalid sample edit.");
+            if ((s.isSynth() || (s.path.empty() && s.demo < 0)) && s.edit != SampleEdit{}) return fail(error, where + " has a sample edit but no sample.");
+        }
+    }
+
+    const Json& patterns = p["patterns"];
+    const Json& counts = p["columns"];
+    const Json& song = p["song"];
+    if (!patterns.isArray() || !patterns.size() || patterns.size() > size_t(MaxPatterns)) return fail(error, "The project needs 1 to 32 patterns.");
+    if (!counts.isArray() || counts.size() != size_t(Tracks)) return fail(error, "The project needs note-column counts for 16 tracks.");
+    if (!song.isArray() || !song.size() || song.size() > size_t(MaxSong)) return fail(error, "The song needs 1 to 128 entries.");
+    for (int t = 0; t < Tracks; t++) {
+        if (!counts[size_t(t)].isInt(1, NoteColumns)) return fail(error, "A track has an invalid number of note columns.");
+        r.columns[size_t(t)] = counts[size_t(t)].toInt();
+    }
+    for (const Json& entry : song.array) {
+        if (!entry.isInt(0, int(patterns.size()) - 1)) return fail(error, "The song refers to a missing pattern.");
+        r.song.push_back(entry.toInt());
+    }
+    for (const Json& rows : patterns.array) {
+        if (!rows.isArray() || rows.size() != size_t(Rows)) return fail(error, "Each pattern needs 32 rows.");
+        PatternData data{};
+        for (int row = 0; row < Rows; row++) {
+            const Json& tracks = rows[size_t(row)];
+            if (!tracks.isArray() || tracks.size() != size_t(Tracks)) return fail(error, "Each row needs 16 tracks.");
+            for (int t = 0; t < Tracks; t++) {
+                const Json& cols = tracks[size_t(t)];
+                if (!cols.isArray() || cols.size() != size_t(NoteColumns)) return fail(error, "Each track needs 4 note columns.");
+                for (int col = 0; col < NoteColumns; col++) {
+                    const Json& c = cols[size_t(col)];
+                    if (!c.isArray() || c.size() != 5 || !c[0].isInt(-2, 127) || !c[1].isInt(1, 127) || !c[2].isInt(-1, Instruments - 1) || !c[3].isInt(0, maxEffect))
+                        return fail(error, "A pattern cell is out of range.");
+                    int effect = c[3].toInt();
+                    if (!c[4].isInt(0, effect == Offset ? 99 : effect == Slice ? MaxSlices : 100)) return fail(error, "A pattern effect value is out of range.");
+                    if (c[0].toInt() >= 0 && c[2].toInt() < 0) return fail(error, "A note has no instrument.");
+                    if (col >= r.columns[size_t(t)] && (c[0].toInt() != -1 || c[2].toInt() != -1 || effect != 0)) return fail(error, "A hidden note column holds notes.");
+                    data[size_t(row)][size_t(t)][size_t(col)] = {c[0].toInt(), c[1].toInt(), c[2].toInt(), effect, c[4].toInt()};
+                }
+            }
+        }
+        r.patterns.push_back(data);
+    }
+    if (version >= 10) {
+        const Json& lengths = p["patternLengths"];
+        if (!lengths.isArray() || lengths.size() != patterns.size()) return fail(error, "The pattern lengths don't match the patterns.");
+        for (const Json& l : lengths.array) {
+            if (!l.isInt(1, Rows)) return fail(error, "A pattern length is out of range.");
+            r.patternLengths.push_back(l.toInt());
+        }
+    } else r.patternLengths.assign(r.patterns.size(), Rows);
+    out = std::move(r);
+    return true;
+}
+
+inline bool readProjectFile(const std::string& path, Project& out, std::string& error) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) { error = "The project file could not be opened."; return false; }
+    std::stringstream text;
+    text << in.rdbuf();
+    return parseProject(text.str(), out, error);
+}
+
+// Finds a project's samples on this machine. Projects store the Mac's absolute
+// paths, so a sample is found at that path if it exists, otherwise by its file
+// name anywhere under the search folders (the project's own folder first).
+class SampleFinder {
+    std::vector<std::filesystem::path> folders;
+    std::map<std::string, std::filesystem::path> byName;
+    bool indexed = false;
+    void index() {
+        indexed = true;
+        namespace fs = std::filesystem;
+        for (const auto& folder : folders) {
+            std::error_code ec;
+            for (fs::recursive_directory_iterator it(folder, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
+                if (it->is_regular_file(ec)) byName.emplace(it->path().filename().string(), it->path());
+            }
+        }
+    }
+public:
+    void addFolder(const std::string& folder) { if (!folder.empty()) folders.emplace_back(folder); indexed = false; byName.clear(); }
+    std::string find(const std::string& macPath) {
+        namespace fs = std::filesystem;
+        std::error_code ec;
+        if (fs::is_regular_file(macPath, ec)) return macPath;
+        // The Mac saves POSIX paths, so the file name is the text after the last '/'.
+        std::string name = macPath.substr(macPath.find_last_of('/') + 1);
+        if (!indexed) index();
+        auto it = byName.find(name);
+        // A sample converted to WAV for this device keeps its name with a .wav ending.
+        if (it == byName.end()) it = byName.find(fs::path(name).stem().string() + ".wav");
+        return it == byName.end() ? std::string() : it->second.string();
+    }
+};
+
+// Trim, fade and chop positions are in 48 kHz frames of the decoded sample. This
+// decoder can differ from the Mac's by a frame or two, so pull edits that overrun
+// the end back inside it.
+inline SampleEdit fitEdit(SampleEdit e, int frames) {
+    if (e.end > frames) e.end = frames;
+    if (e.start >= (e.end == -1 ? frames : e.end)) e.start = 0;
+    constrainChops(e, frames);
+    int length = (e.end == -1 ? frames : e.end) - e.start;
+    e.fadeIn = std::min(e.fadeIn, std::max(0, length - 1));
+    e.fadeOut = std::min(e.fadeOut, std::max(0, length - 1));
+    return e;
+}
+
+// Builds the 48 instruments' sounds: samples from disk, demo sounds, synths.
+// Missing samples are reported in `missing` and left silent rather than failing.
+inline bool loadProjectSamples(const Project& p, SampleFinder& finder, std::array<Sample, Instruments>& samples,
+                               std::vector<std::string>& missing, std::string& error) {
+    for (int i = 0; i < Instruments; i++) {
+        const InstrumentSpec& spec = p.instruments[size_t(i)];
+        Sample s;
+        if (spec.isSynth()) s.synth = true;
+        else if (!spec.path.empty()) {
+            std::string found = finder.find(spec.path), why;
+            if (found.empty() || !loadWav(found, s, why)) {
+                std::string name = spec.path.substr(spec.path.find_last_of('/') + 1);
+                missing.push_back("Instrument " + std::to_string(i + 1) + ": " + name + (found.empty() ? " (not found)" : " (" + why + ")"));
+                s = Sample{};
+            }
+        } else if (spec.demo >= 0) s = demo(spec.demo);
+        s.root = spec.root;
+        s.oneShot = spec.oneShot;
+        if (!s.synth && !s.pcm.empty() && spec.edit != SampleEdit{}) {
+            Sample processed;
+            SampleEdit edit = fitEdit(spec.edit, int(s.pcm.size() / 2));
+            if (!prepareSampleEdit(s, edit, processed)) { error = "Instrument " + std::to_string(i + 1) + "'s sample edits don't fit its sample."; return false; }
+            s = std::move(processed);
+        }
+        samples[size_t(i)] = std::move(s);
+    }
+    return true;
+}
+
+// Loads a project into the engine, as the Mac does on open. Audio must be stopped.
+// Playback is left stopped; push Command::Play or Command::PlaySong to start.
+inline void applyProject(Engine& e, const Project& p, std::array<Sample, Instruments>&& samples) {
+    e.push({Command::Stop});
+    e.samples = std::move(samples);
+    for (int i = 0; i < Instruments; i++) {
+        Command c{Command::SynthParameters, i};
+        c.patch = p.instruments[size_t(i)].synth;
+        e.push(c);
+        const auto& fx = p.instruments[size_t(i)].fx;
+        e.push({Command::InstrumentEffects, i, fx.filter, fx.cutoff, fx.send});
+    }
+    for (int t = 0; t < Tracks; t++) {
+        const auto& m = p.mixer[size_t(t)];
+        e.push({Command::TrackMixer, t, m.level, m.pan, int(m.mute), int(m.solo)});
+    }
+    e.push({Command::DelayEffects, p.delay.division, p.delay.feedback, p.delay.mix});
+    e.installPatterns(p.patterns, p.patternLengths);
+    for (int i = 0; i < int(p.song.size()); i++) e.push({Command::SongEntry, i, p.song[size_t(i)]});
+    e.push({Command::SongLength, int(p.song.size())});
+    e.push({Command::Swing, p.swing});
+    e.push({Command::Tempo, p.bpm});
+    e.push({Command::Volume, p.volume});
+}
+
+} // namespace tracker

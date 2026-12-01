@@ -1,0 +1,40 @@
+#pragma once
+#include <array>
+#include "synth/BraidsSynth.hpp"
+#include "synth/PlaitsSynth.hpp"
+
+namespace tracker {
+
+// A load-based voice limit. Each voice costs what its sound takes to render on
+// the target device, in % of one core. When a new note would push the total
+// over `total`, the engine frees room first: fading voices, then the oldest.
+// total == 0 means no budget: only the engine's 64 voices limit polyphony (the Mac).
+struct VoiceBudget {
+    float total = 0;
+    float sample = 0;
+    std::array<float, SynthModels> braids{};
+    std::array<float, PlaitsModels> plaits{};
+    bool limited() const { return total > 0; }
+};
+
+// Anbernic RG40XXV (Allwinner H700, Cortex-A53 at 1.6 GHz) running Knulli Scarab,
+// measured with `voice_bench` on 24 November 2026: 256-frame buffers, one core.
+// The port must run at the `performance` CPU governor for these to hold.
+// The engine's fixed cost with no voices was 9.1%; the budget keeps the average
+// load under 70%, leaving the rest for spikes.
+inline VoiceBudget rg40xxvBudget() {
+    VoiceBudget b;
+    b.total = 60;
+    b.sample = 1.1f;   // 57 voices fit under 70% at 64.8% average
+    b.braids = {2.60f, 2.92f, 2.81f, 3.24f, 2.71f, 2.79f, 2.78f, 2.70f, 2.66f, 2.87f,
+                3.10f, 2.89f, 2.84f, 2.59f, 2.79f, 2.62f, 2.52f, 2.67f, 2.72f, 2.63f,
+                2.67f, 2.68f, 2.57f, 2.88f, 2.97f, 2.61f, 2.59f, 2.56f, 2.77f, 2.52f,
+                2.60f, 2.64f, 3.31f, 3.09f, 2.72f, 2.88f, 2.80f, 2.60f, 2.78f, 2.70f,
+                2.78f, 2.60f, 2.44f, 2.33f, 2.78f, 2.44f, 2.48f};
+    b.plaits = {3.32f, 3.35f, 2.61f, 2.57f, 2.58f, 3.34f, 3.05f, 1.66f, 2.91f, 2.50f,
+                3.28f, 3.66f, 5.02f, 2.71f, 3.26f, 1.75f, 3.55f, 3.08f, 4.02f, 3.52f,
+                3.13f, 3.03f, 3.51f, 3.07f};
+    return b;
+}
+
+} // namespace tracker

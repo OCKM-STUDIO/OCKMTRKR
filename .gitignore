@@ -2,6 +2,8 @@ build/
 vendor/tracker-ce/
 .DS_Store
 *.trackermac
+# Test projects are part of the repo; everyone's own projects stay out.
+!tests/fixtures/*.trackermac
 *.dSYM/
 __pycache__/
 

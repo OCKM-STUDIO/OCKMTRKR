@@ -1,0 +1,165 @@
+// Plain C++ project reading: JSON, the .trackermac format, WAV samples, finding
+// samples by name, and playing a loaded project in the engine.
+// tests/fixtures/demo-v12.trackermac is checked on the Mac by platform/mac/tests/persistence.mm.
+#include "project/Project.hpp"
+#include <cassert>
+#include <cstdio>
+#include <filesystem>
+#include <unistd.h>
+using namespace tracker;
+namespace fs = std::filesystem;
+
+static std::string readText(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    std::stringstream s;
+    s << in.rdbuf();
+    return s.str();
+}
+
+static void writeInt16Wav(const std::string& path, int rate, int channels, const std::vector<int16_t>& data) {
+    FILE* f = fopen(path.c_str(), "wb");
+    assert(f);
+    auto put32 = [&](uint32_t v) { fwrite(&v, 4, 1, f); };
+    auto put16 = [&](uint16_t v) { fwrite(&v, 2, 1, f); };
+    uint32_t bytes = uint32_t(data.size() * 2);
+    fwrite("RIFF", 1, 4, f); put32(36 + bytes + 12); fwrite("WAVE", 1, 4, f);
+    fwrite("LIST", 1, 4, f); put32(4); fwrite("INFO", 1, 4, f);   // a chunk to skip
+    fwrite("fmt ", 1, 4, f); put32(16); put16(1); put16(uint16_t(channels)); put32(uint32_t(rate));
+    put32(uint32_t(rate * channels * 2)); put16(uint16_t(channels * 2)); put16(16);
+    fwrite("data", 1, 4, f); put32(bytes);
+    fwrite(data.data(), 2, data.size(), f);
+    fclose(f);
+}
+
+static double energy(Engine& e, int frames) {
+    std::vector<float> b(size_t(frames) * 2);
+    e.render(b.data(), unsigned(frames));
+    double sum = 0;
+    for (float x : b) { assert(std::isfinite(x) && std::abs(x) <= 1); sum += double(x) * x; }
+    return sum / b.size();
+}
+
+int main() {
+    // JSON: escapes, Unicode, numbers, nesting and errors.
+    {
+        Json j;
+        std::string error;
+        assert(parseJson(R"({"a":[1,-2.5,3e2,true,false,null],"s":"x\"\\\/\né🎵","o":{}})", j, error));
+        assert(j["a"].size() == 6 && j["a"][1].number == -2.5 && j["a"][2].number == 300 && j["a"][3].boolean && j["a"][5].type == Json::Null);
+        assert(j["s"].string == "x\"\\/\n\xC3\xA9\xF0\x9F\x8E\xB5");
+        assert(j["o"].isObject() && !j["o"].size() && j["missing"]["deeper"].type == Json::Null);
+        assert(j["a"][0].isInt(0, 1) && !j["a"][1].isInt(-5, 5) && j["a"][3].isInt(1, 1));
+        for (const char* bad : {"", "{", "[1,]", "{\"a\" 1}", "\"unterminated", "[1] x", "tru", "01x", "{\"a\":\"\x01\"}"})
+            assert(!parseJson(bad, j, error) && !error.empty());
+        std::string deep(100, '[');
+        assert(!parseJson(deep, j, error));
+        printf("PASS: JSON reader\n");
+    }
+
+    // The shared fixture, saved in the Mac's format.
+    Project p;
+    std::string error;
+    const std::string fixture = readText("tests/fixtures/demo-v12.trackermac");
+    assert(!fixture.empty());
+    assert(parseProject(fixture, p, error));
+    assert(p.version == 12 && p.bpm == 124 && p.volume == 80 && p.swing == 56);
+    assert(p.delay.division == 1 && p.delay.feedback == 35 && p.delay.mix == 40);
+    assert(p.mixer[1].level == 80 && p.mixer[1].pan == 30 && p.mixer[3].level == 120 && !p.mixer[0].mute);
+    assert(p.patterns.size() == 2 && (p.patternLengths == std::vector<int>{32, 16}) && (p.song == std::vector<int>{0, 1, 0, 1}));
+    assert(p.columns[3] == 2 && p.columns[0] == 1);
+    assert(p.instruments[0].demo == 0 && p.instruments[0].edit.normalize && (p.instruments[0].edit.chops == std::vector<int>{21600, 43200, 64800}));
+    assert(p.instruments[3].fx.filter == 1 && p.instruments[3].fx.cutoff == 55 && p.instruments[3].fx.send == 30);
+    assert(p.instruments[4].type == "braids" && p.instruments[4].synth.model == 9 && p.instruments[4].synth.engine == BraidsEngine);
+    assert(p.instruments[5].type == "plaits" && p.instruments[5].synth.model == 12 && p.instruments[5].synth.harmonics == 70 && p.instruments[5].synth.engine == PlaitsEngine);
+    const Cell& kick = p.patterns[0][0][0][0];
+    assert(kick.note == 36 && kick.velocity == 120 && kick.instrument == 1);
+    assert(p.patterns[0][0][3][1].note == 64 && p.patterns[0][30][3][0].note == -2);
+    assert(p.patterns[1][2][5][0].effect == Slice && p.patterns[1][2][5][0].value == 1);
+    printf("PASS: reads the version 12 fixture field for field\n");
+
+    // Projects the reader must refuse, with a reason.
+    auto refuses = [&](std::string text, const char* from, const char* to, const char* expect) {
+        size_t at = text.find(from);
+        assert(at != std::string::npos);
+        text.replace(at, strlen(from), to);
+        Project q;
+        std::string why;
+        assert(!parseProject(text, q, why));
+        if (why.find(expect) == std::string::npos) printf("unexpected reason: %s\n", why.c_str());
+        assert(why.find(expect) != std::string::npos);
+    };
+    refuses(fixture, "\"version\": 12", "\"version\": 7", "Open it on the Mac");
+    refuses(fixture, "\"bpm\": 124", "\"bpm\": 300", "tempo");
+    refuses(fixture, "\"song\": [", "\"song\": [9,", "missing pattern");
+    refuses(fixture, "\"type\": \"plaits\"", "\"type\": \"organ\"", "unknown type");
+    refuses(fixture, "\"version\": 12", "\"version\": 11", "unknown type");   // Plaits needs version 12
+    { Project q; std::string why; assert(!parseProject("[1, 2]", q, why) && why.find("isn't an OCKM TRKR project") != std::string::npos); }
+    refuses(fixture, "\"bpm\"", "\"bpm\" ,", "valid JSON");
+    printf("PASS: refuses old, damaged and out-of-range projects\n");
+
+    // WAV: a 44.1 kHz mono 16-bit file converts to 48 kHz stereo at the right length.
+    const fs::path dir = fs::temp_directory_path() / ("ockm-project-test-" + std::to_string(::getpid()));
+    fs::create_directories(dir / "kit" / "drums");
+    {
+        std::vector<int16_t> ramp(44100);
+        for (size_t i = 0; i < ramp.size(); i++) ramp[i] = int16_t(std::lround(16000 * std::sin(i * 0.05)));
+        writeInt16Wav((dir / "kit" / "drums" / "tone.wav").string(), 44100, 1, ramp);
+        Sample s;
+        std::string why;
+        assert(loadWav((dir / "kit" / "drums" / "tone.wav").string(), s, why));
+        assert(s.pcm.size() == 48000 * 2);
+        assert(std::abs(s.pcm[0]) < 1e-6 && s.pcm[2 * 100] == s.pcm[2 * 100 + 1]);
+        assert(std::abs(s.pcm[2 * 480] - 16000 / 32768.f * std::sin(441 * 0.05)) < .01);
+        // Float round trip through writeWav.
+        std::vector<float> stereo = {0.f, .5f, -.25f, 1.f};
+        assert(writeWav((dir / "f.wav").string(), stereo));
+        Sample back;
+        assert(loadWav((dir / "f.wav").string(), back, why) && back.pcm == stereo);
+        // Not a WAV.
+        { std::ofstream((dir / "x.aif").string()) << "FORM...."; }
+        assert(!loadWav((dir / "x.aif").string(), back, why) && why.find("WAV") != std::string::npos);
+        printf("PASS: WAV loading, 44.1 kHz mono to 48 kHz stereo, float round trip\n");
+    }
+
+    // Samples are found by name under the project's folder when the Mac path doesn't exist.
+    {
+        SampleFinder finder;
+        finder.addFolder(dir.string());
+        assert(finder.find("/Users/someone/Music/Samples/tone.wav") == (dir / "kit" / "drums" / "tone.wav").string());
+        assert(finder.find("/Users/someone/Music/nothing.wav").empty());
+        assert(finder.find("/Users/someone/Music/tone.aif") == (dir / "kit" / "drums" / "tone.wav").string());   // converted copy
+        Project q = p;
+        q.instruments[6].path = "/Users/someone/Music/Samples/tone.wav";
+        q.instruments[6].edit.end = 48002;   // two frames past the end: pulled back in
+        q.instruments[7].path = "/Users/someone/Music/missing.wav";
+        std::array<Sample, Instruments> samples;
+        std::vector<std::string> missing;
+        assert(loadProjectSamples(q, finder, samples, missing, error));
+        assert(samples[6].pcm.size() == 48000 * 2 && samples[6].edit.end == 48000);
+        assert(missing.size() == 1 && missing[0].find("missing.wav") != std::string::npos && samples[7].empty());
+        printf("PASS: finds samples by file name, fits edits, reports missing files\n");
+    }
+
+    // The fixture plays: demo sounds, slices and both synths, through the song order.
+    {
+        SampleFinder finder;
+        std::array<Sample, Instruments> samples;
+        std::vector<std::string> missing;
+        assert(loadProjectSamples(p, finder, samples, missing, error) && missing.empty());
+        assert(samples[0].slices.size() == 4 && samples[4].synth && samples[5].synth);
+        Engine e;
+        applyProject(e, p, std::move(samples));
+        e.push({Command::PlaySong, 0, 0});
+        double first = energy(e, 4800);
+        assert(e.bpm == 124 && first > 1e-5 && e.playing && e.songPosition == 0);
+        // One pattern of 32 sixteenth notes at 124 BPM is about 3.9 s; the second is 16 rows.
+        energy(e, int(Rate * 4.2));
+        assert(e.songPosition == 1 && e.playingPattern == 1);
+        double second = energy(e, int(Rate * 1.5));
+        assert(second > 1e-5);
+        printf("PASS: the fixture plays through its song order (%.2e, %.2e)\n", first, second);
+    }
+
+    fs::remove_all(dir);
+    return 0;
+}
