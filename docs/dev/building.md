@@ -12,7 +12,7 @@ This page is for people working on the code. If you want to use OCKM TRKR, read 
 | `vendor/` | Third-party DSP: Braids, Plaits, Rings and stmlib by Emilie Gillet (MIT). `vendor/tracker-ce` is kept for reference only and is never built or linked. |
 | `docs/guide/` | The user guide. |
 | `docs/images/` | Screenshots for the README and the guide. |
-| `docs/dev/` | Developer notes: the architecture, the handheld plan, older handover notes and the old README. |
+| `docs/dev/` | Developer notes: the architecture, the handheld plan, and open questions about the guide. |
 | `examples/` | Demo projects. |
 | `tools/` | The handheld build script and the project bundler. |
 

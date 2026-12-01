@@ -2,51 +2,9 @@
 
 Status: started 24 November 2026. OCKM TRKR is the first OCKM app to go onto the handheld. The goal is the full OCKM suite running on it.
 
-## Where we are (end of 25 November 2026)
+## Where we are
 
-**Done:**
-- Knulli Scarab runs on the RG40XXV. The core tests pass, the voice budget is confirmed on the device, and the clicks turned out to be the CPU's clock speed.
-- `core/project` reads Mac projects (v8–12) and WAV samples. `ockm-play` plays "My pattern" on the device.
-- The fixed player (speaker output `sysdefault:CARD=audiocodec`, quitting by reading the buttons directly, a 10-minute timer) is copied to the device.
-
-**Update, 26 November 2026: solved by a factory reset.** After Simon reset the handheld to Knulli's factory settings, OCKM TRKR Player works from the Ports menu. The cause was probably something left over on the device from testing. The notes below are kept in case it comes back.
-
-**The earlier problem: started from Knulli's Ports menu, the player froze.**
-- Its log (`ockmtrkr/log.txt`) shows the audio never starts: the row stays at 0, there are no voices, and the worst buffer is 0%. The main loop then stops after one button press, so it can't be quit. It stayed running, holding the speaker (`/dev/snd/pcmC0D0p`).
-- Started from SSH, the same program plays. Without a window, sound is heard (earlier tests). With a window, the bars moved but there was no sound, though the stuck menu copy was still holding the speaker at the time. Starting a window from SSH while the menu is showing made the screen flicker; a reboot cleared it.
-- Both `pipewire` and `wireplumber` are running, and an `alsamixer` (process 2765) was also seen running.
-
-**Next:** find out how Knulli launches ports: the environment it passes and how it hands over the screen and sound (look at a working port such as GrainBrick, and Knulli's port launcher). Then make the player fit:
-- if the audio hasn't started within a second, try the next output;
-- log which threads are waiting where if it stalls;
-- never hold the device if it can't play.
-
-Until then, start it from SSH with `--no-window` to hear it:
-
-```
-P=/userdata/roms/ports/ockmtrkr; AUDIODEV=sysdefault:CARD=audiocodec $P/ockm-play --no-window --seconds 60 --budget rg40xxv "$P/projects"
-```
-
-If a stuck copy is running (`pgrep -l ockm-play`), stop it with `kill <pid>`, or `kill -9 <pid>` if it won't go. Turn on SSH keys next time (`ssh-keygen -t ed25519`, then `ssh-copy-id root@<ip>`).
-
-**Not explained yet:** once, choosing OCKM TRKR Player opened "an old trivia game" that couldn't be quit, and `pkill ockm-play` dropped the SSH session.
-
-**Branches** (local only, not pushed): `core/split` (pull request 1, open), then `handheld/bench`, then `core/voice-budget`, which holds everything since.
-
-**Then:** the button map and screen mock-ups (milestone 5), cutting the engine's 9% fixed cost, possibly more cores, and moving the Mac onto `core/project`.
-
-**Playing a project on the device** (milestone 3):
-
-1. On the Mac: `zsh tools/build-handheld.sh` builds everything in Docker and assembles `build/knulli/`.
-2. `python3 tools/bundle-project.py <project.trkr> build/knulli/ockmtrkr/projects` copies a project and its samples (converting non-WAV samples to WAV).
-3. `scp -r build/knulli/* root@<handheld-ip>:/userdata/roms/ports/`, then pick **OCKM TRKR Player** in Ports. It plays the first project in `ockmtrkr/projects` alphabetically. Quit with Start + Select, or hold any button for 3 seconds. The log, with every button press, is `ockmtrkr/log.txt`.
-
-**Then:**
-- cut the engine's 9% fixed cost;
-- consider rendering voices on more than one core;
-- carry on with milestone 2 (`core/project`, `core/edit`) and milestone 3 (the headless SDL2 player).
-
-To rebuild the device package: `build/handheld-tests` is built in Docker (image `ockm-linux-check`, with cmake installed in the container at run time, `-mcpu=cortex-a53`, `-static-libstdc++ -static-libgcc`), and the binaries are copied into `build/handheld-tests/ockm-tests/` with `run-tests.sh`. Copy the folder over with `scp -r … root@<handheld-ip>:/userdata/`.
+OCKM TRKR runs on the RG40XXV under Knulli as a port, and is in beta (30 November 2026). [building.md](building.md) says how to build it and copy it to a handheld. The notes below record how it got there: the device, the choices made, and the measurements behind them.
 
 ---
 
@@ -83,7 +41,7 @@ Development targets **Knulli** (release Scarab, 20260511):
 - **Write it to its own microSD card** with Raspberry Pi Imager or balenaEtcher, and put it in TF1. Leave TF2 empty for the first boot. The first boot takes several minutes.
 - **Keep the stock card safe and unchanged.** Putting it back returns the device to exactly how it shipped, for example to sell it.
 - **Wi-Fi:** Start, then Network settings. Knulli can't join networks set to the WPA2/WPA3 mixed mode on H700 devices, so use WPA2, or try `WIRELESS_HYBRID_FIX` under System Settings, Services.
-- **SSH:** turn it on in System Settings, Services, SSH. The login is `root`, and the password is shown under System settings, Security (`linux` by default). Then connect with `ssh root@knulli`, or use the IP address shown in Network settings.
+- **SSH:** turn it on in System Settings, Services, SSH. The login is `root`, and the password is shown under System settings, Security (`linux` by default). Then connect with `ssh root@<handheld-ip>`, using the IP address shown in Network settings. Change the default password if the handheld joins a network you don't control.
 
 Why Knulli: the port brief assumes it, it has a proper ports folder, its SDL2 is newer than the stock system's, and GrainBrick already runs on it on this device.
 
@@ -110,7 +68,7 @@ Why Knulli: the port brief assumes it, it has a proper ports folder, its SDL2 is
 | 2 | Core split: `core/` and `platform/mac/`, CMake, CI | In progress. OCKM-STUDIO/OCKMTRKR pull request 1 is open; `core/project` and `core/edit` are still to do |
 | 3 | Headless Linux: SDL2 audio out, the project format, a WAV loader; plays a Mac project | Done 24 November 2026: `core/project` (JSON, `.trkr` and older `.trackermac` projects, v8–12, WAV, sample finder) and `ockm-play`. Plays "My pattern" on the RG40XXV: 5–6 voices, 12–14% of the budget, worst audio buffer 19–29% (once 44%). SDL 2.32.8 chose ALSA audio and the Mali video driver, and recognises the "Anbernic RG40XX-V Controller" |
 | 4 | Device benchmark, packaged as a Knulli port, used to set voice limits | Not started |
-| 5 | UX design: button map and screen mock-ups, for Simon to review before any UI is built | Approved 26 November 2026 (design canvas). Shoulders chop samples; QWERTY keyboard for names |
+| 5 | UX design: button map and screen mock-ups, reviewed before any UI was built | Approved 26 November 2026 (design canvas). Shoulders chop samples; QWERTY keyboard for names |
 | 6 | Handheld UI v1 in `platform/handheld/` (SDL2, 640×480, buttons only) | Started 26 November 2026 on branch `handheld/ui`. Done: the screen framework, the Pattern screen (editing, blocks, play, follow and cue), the Instrument screen with its "what goes here?" menu and sample picker, the Synth editor with built-in presets (Plaits, Braids and, since 26 November, Rings), slices on keys with TUNE, FINE and the K pitch effect (format 14), the Sample editor (chop by tapping R1 as it plays, auto chop into equal parts or by transients, trim, fades, reverse, normalise, slices to pattern; and since 26 November a loop BPM with Sync and Stretch, tempo and pitch independent, rendered in the background with Signalsmith Stretch), B as back, help and menu; instrument levels matched on load; the Mixer (16 tracks and master: level, pan, mute, solo, meters), the Project screen (tempo, swing, master, shared delay), the Song screen (order, lengths, new and copied patterns, play from an entry). Still to come, in order: the naming keyboard, then saving and Export with samples |
 | 7 | Later: granular instrument, USB audio input | Not started |
 
@@ -158,7 +116,7 @@ SDL maps the RG40XXV as a game controller. Raw joystick buttons seen so far: L1 
 
    At full speed the worst buffer is within 3% of the average, so the engine itself is steady. The spikes come from the processor slowing down when it's lightly loaded and taking time to speed up again. Real-time priority alone doesn't fix it.
 
-   **What the app must do:** while it runs, set the `performance` governor, and put the setting back on exit, in the port's launcher script. Run the audio at real-time priority. Full speed costs some battery and warmth; check how much once the app runs.
+   **What the app does:** it runs the audio at real-time priority and sets the `performance` governor while it's busy (playing, sounding or being used). After 3 seconds idle it puts the system's own governor back and redraws the screen less often, to save the battery (`platform/handheld/app/Power.hpp`, 30 November 2026). The launcher restores the governor on exit.
 
    **Voice limits** under 70% average load at full speed: samples 57, Braids 18–19 (heaviest model, Struck bell), Plaits 12 (heaviest model, Harmonic oscillator). Most Plaits models allow 16–24. Mixed sounds fall in between. The UI runs on another core, so it doesn't share this budget.
 

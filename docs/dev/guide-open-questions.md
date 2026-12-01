@@ -1,4 +1,4 @@
-# Open questions for Simon
+# Open questions about the user guide
 
 The guide was brought up to date with the beta on 30 November 2026. These are the questions still open. Each is also marked in its chapter with `<!-- CHECK: … -->`, which doesn't show when the Markdown is rendered.
 
